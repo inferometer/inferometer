@@ -72,16 +72,17 @@ Every release archive contains the helper next to `inferometer`:
 
 | Archive target | Helper | Backend | Runtime dependency |
 |---|---|---|---|
-| `linux_amd64` | `ibgpu` | Vulkan | `libvulkan.so.1`, a GPU driver ICD, glibc 2.35+ |
-| `linux_arm64` | `ibgpu` | Vulkan | `libvulkan.so.1`, a GPU driver ICD, glibc 2.35+ |
+| `linux_amd64` | `ibgpu` | Vulkan | `libvulkan.so.1`, a GPU driver ICD, glibc 2.34+ |
+| `linux_arm64` | `ibgpu` | Vulkan | `libvulkan.so.1`, a GPU driver ICD, glibc 2.34+ |
 | `windows_amd64` | `ibgpu.exe` | Vulkan | `vulkan-1.dll` from the GPU driver (static MSVC runtime) |
 | `darwin_amd64` | `ibgpu` (universal) | Metal | Metal, built into macOS |
 | `darwin_arm64` | `ibgpu` (universal) | Metal | Metal, built into macOS |
 
-The Vulkan builds load the loader dynamically through volk, so neither build nor run time needs the Vulkan SDK. A machine with
-no Vulkan loader/driver (headless server, container, VM without GPU passthrough) still runs `inferometer`; `ibgpu` exits 1 and
-the client leaves the GPU microbenchmark fields null. The Metal helper is a universal arm64+x86_64 binary; it needs no
-MoltenVK and no Swift toolchain at run time. Windows arm64 is not a client release target, so no `ibgpu.exe` is built for it.
+The Vulkan builds load the loader dynamically through volk, so neither build nor run time needs the Vulkan SDK. Linux helpers
+are built on Ubuntu 22.04 (glibc 2.34 floor) and the Windows helper links the MSVC runtime statically. A machine with no Vulkan
+loader/driver (headless server, container, VM without GPU passthrough) still runs `inferometer`; `ibgpu` exits 1 and the client
+leaves the GPU microbenchmark fields null. The Metal helper is a universal arm64+x86_64 binary; it needs no MoltenVK and no
+Swift toolchain at run time. Windows arm64 is not a client release target, so no `ibgpu.exe` is built for it.
 
 `release.yml` verifies that all five platform archives contain the helper before publishing. The helper is not a spec-sheet
 fallback: if it is absent or fails, `vram_read_gbs` (and therefore the published `measured_bw_gbs`) stays null.
