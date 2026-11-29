@@ -80,6 +80,27 @@ func (q *quickAdapter) Complete(ctx context.Context, r adapters.GenRequest) (ada
 	return res, nil
 }
 
+func TestLaunchExtraArgsFromCatalog(t *testing.T) {
+	rs := &manifest.Engine{Engine: "rustingstrata",
+		Launch: "{bin}/rustingstrata-linux-x86_64 serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port}"}
+	if got := strings.Join(launchExtraArgs(rs), " "); got != "--cache-ram 0" {
+		t.Fatalf("rustingstrata launch extra = %q, want --cache-ram 0", got)
+	}
+	rs.Launch += " --cache-ram 0"
+	if got := launchExtraArgs(rs); len(got) != 0 {
+		t.Fatalf("cache flag already present, extra = %q", got)
+	}
+	kc := &manifest.Engine{Engine: "koboldcpp",
+		Launch: "{bin}/koboldcpp --model {model} --port {port} --contextsize {ctx}"}
+	if got := strings.Join(launchExtraArgs(kc), " "); got != "--jinja" {
+		t.Fatalf("koboldcpp launch extra = %q, want --jinja", got)
+	}
+	kc.Launch += " --jinja"
+	if got := launchExtraArgs(kc); len(got) != 0 {
+		t.Fatalf("jinja already present, extra = %q", got)
+	}
+}
+
 func TestCompareEndToEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip()

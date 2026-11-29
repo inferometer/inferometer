@@ -49,7 +49,8 @@ api:
     disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
     thinking_always_on: possible
   # The wrapper keeps one engine process and reuses conversation prefixes. There is no per-request
-  # cache switch, so the benchmark requires this launch flag (BENCHMARK_SPEC §5).
+  # cache switch, so the benchmark requires this launch flag (BENCHMARK_SPEC §5). The compare launcher
+  # appends cache_disable_args when the signed manifest template lacks them.
   cache_control: launch
   cache_disable_args: ["--cache-ram", "0"]
   timings: {format: llama_cpp_timings}   # verify

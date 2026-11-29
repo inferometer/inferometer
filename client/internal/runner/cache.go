@@ -14,7 +14,7 @@ func (e *Env) checkCachePolicy() {
 	if caps.CacheControl != "launch" || len(caps.CacheDisableArgs) == 0 {
 		return
 	}
-	missing := missingLaunchArgs(e.Run.Engine.LaunchCmdRaw, caps.CacheDisableArgs)
+	missing := MissingLaunchArgs(e.Run.Engine.LaunchCmdRaw, caps.CacheDisableArgs)
 	if len(missing) == 0 {
 		return
 	}
@@ -26,10 +26,10 @@ func (e *Env) checkCachePolicy() {
 	e.Emit("item", "cache-policy", msg, 0, 0)
 }
 
-// missingLaunchArgs returns the flag/value groups of want that are not present in cmdline. Groups are
+// MissingLaunchArgs returns the flag/value groups of want that are not present in cmdline. Groups are
 // checked independently so a launch command may list the flags in any order. A missing or unparseable launch
 // command counts as missing everything (the client cannot prove the engine was launched safely).
-func missingLaunchArgs(cmdline string, want []string) []string {
+func MissingLaunchArgs(cmdline string, want []string) []string {
 	have := strings.Fields(cmdline)
 	if len(have) == 0 {
 		return append([]string(nil), want...)

@@ -59,7 +59,7 @@ func TestGradeTaskAndSummarize(t *testing.T) {
 		{"correct", adapters.GenResult{Text: good, CompletionTokens: 5, FinishReason: "stop"}, nil, schema.TaskItem{ClientCorrect: true}},
 		{"leak is wrong", adapters.GenResult{Text: good + "<|im_end|>", CompletionTokens: 5, FinishReason: "stop"}, nil, schema.TaskItem{ForbiddenHit: ctrl}},
 		{"wrong", adapters.GenResult{Text: "Final answer: nope", CompletionTokens: 5, FinishReason: "stop"}, nil, schema.TaskItem{}},
-		{"answer in reasoning", adapters.GenResult{Reasoning: good, CompletionTokens: 9, FinishReason: "stop"}, nil, schema.TaskItem{AnswerInReasoning: true}},
+		{"answer in reasoning", adapters.GenResult{Reasoning: good, CompletionTokens: 9, FinishReason: "stop"}, nil, schema.TaskItem{ClientCorrect: true, AnswerInReasoning: true, AnswerChannel: schema.AnswerChannelReasoning}},
 		{"reasoning plus content is fine", adapters.GenResult{Reasoning: "hm", Text: good, CompletionTokens: 9, FinishReason: "stop"}, nil, schema.TaskItem{ClientCorrect: true}},
 		{"empty stop reply is wrong, not an error", adapters.GenResult{FinishReason: "stop", CompletionTokens: 1}, nil, schema.TaskItem{}},
 		{"nothing arrived is truncated", adapters.GenResult{}, nil, schema.TaskItem{Errored: true, ErrorKind: errKindTruncated}},
@@ -75,14 +75,15 @@ func TestGradeTaskAndSummarize(t *testing.T) {
 			got = gradeTask(it, tc.res, ctrl)
 		}
 		if got.ClientCorrect != tc.want.ClientCorrect || got.Errored != tc.want.Errored || got.ErrorKind != tc.want.ErrorKind ||
-			got.AnswerInReasoning != tc.want.AnswerInReasoning || strings.Join(got.ForbiddenHit, ",") != strings.Join(tc.want.ForbiddenHit, ",") {
+			got.AnswerInReasoning != tc.want.AnswerInReasoning || got.AnswerChannel != tc.want.AnswerChannel ||
+			strings.Join(got.ForbiddenHit, ",") != strings.Join(tc.want.ForbiddenHit, ",") {
 			t.Errorf("%s: got %+v", tc.name, got)
 		}
 		items = append(items, got)
 	}
 	s := summarize(items)["arith_word"]
 	// scorable: correct, leak, wrong, reasoning-only, reasoning+content, empty stop, clean end = 7; errors: 4.
-	if s.N != 7 || s.Correct != 3 || s.Errors != 4 || s.AnswerInReasoning != 1 {
+	if s.N != 7 || s.Correct != 4 || s.Errors != 4 || s.AnswerInReasoning != 1 || s.ReasoningChannel != 1 {
 		t.Errorf("summary %+v", s)
 	}
 }
@@ -344,8 +345,13 @@ func TestTasksRunReasoningOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for fam, s := range env.Run.Tasks.Summary {
-		if s.N == 0 || s.Correct != 0 || s.AnswerInReasoning != s.N {
+		if s.N == 0 || s.Correct != s.N || s.AnswerInReasoning != s.N || s.ReasoningChannel != s.N {
 			t.Errorf("%s: %+v", fam, s)
+		}
+	}
+	for _, it := range env.Run.Tasks.Items {
+		if it.AnswerChannel != schema.AnswerChannelReasoning || !it.ClientCorrect || it.Output == "" {
+			t.Errorf("%s/%d: %+v", it.Family, it.Index, it)
 		}
 	}
 }

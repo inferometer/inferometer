@@ -41,6 +41,26 @@ type Session struct {
 	StopGrace time.Duration
 	// Sleep is replaceable in tests; default honors ctx.
 	Sleep func(ctx context.Context, d time.Duration)
+	// LaunchExtra, when set, returns launch arguments the client must add to this engine's command
+	// (required profile flags and cache-disable flags). The manifest template stays verbatim; the
+	// extra args are appended to the actual argv and therefore appear in engine.launch_cmd_raw and
+	// provenance.launch_argv.
+	LaunchExtra func(*manifest.Engine) []string
+}
+
+// launchArgs returns the variant args plus the engine's client-required args.
+func (s *Session) launchArgs(e *manifest.Engine, v Variant) string {
+	extra := strings.TrimSpace(v.Args)
+	if s.LaunchExtra == nil {
+		return extra
+	}
+	if add := s.LaunchExtra(e); len(add) > 0 {
+		if extra != "" {
+			extra += " "
+		}
+		extra += strings.Join(add, " ")
+	}
+	return extra
 }
 
 func (s *Session) logf(format string, a ...any) {
@@ -84,7 +104,8 @@ func (s *Session) Run(ctx context.Context, e *manifest.Engine, v Variant, work f
 		return Classify(StageLoad, false, err.Error()), nil
 	}
 	s.logf("[%s] launching on port %d %s", e.ID, port, v.Label)
-	proc, err := LaunchEngine(inst, LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store})
+	extra := s.launchArgs(e, v)
+	proc, err := LaunchEngine(inst, LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: extra, GPUVendor: s.GPUVendor, Store: store})
 	if err != nil {
 		return Classify(StageLoad, false, err.Error()), nil
 	}
@@ -135,7 +156,7 @@ func (s *Session) Run(ctx context.Context, e *manifest.Engine, v Variant, work f
 		served, cleanup = res.Model, res.Cleanup
 		s.logf("[%s] serving model %s", e.ID, served)
 	}
-	params := LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store}
+	params := LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: extra, GPUVendor: s.GPUVendor, Store: store}
 	argv, _ := BuildCommand(inst, params)
 	if err := work(ctx, Launched{Endpoint: endpoint, PID: proc.PID(), Cmdline: strings.Join(argv, " "), Argv: argv,
 		Env: BuildEnv(inst, params), Model: served}); err != nil {

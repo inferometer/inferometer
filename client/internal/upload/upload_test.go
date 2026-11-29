@@ -73,6 +73,55 @@ func TestScrub(t *testing.T) {
 	}
 }
 
+func TestScrubKeepsCatalogFacts(t *testing.T) {
+	run := goldenRun(t)
+	run.Hardware.OS.Name = "Bazzite"
+	run.Hardware.OS.Version = "40"
+	run.Hardware.GPUs[0].Name = "AMD Radeon RX 7900 XTX (Bazzite)"
+	run.Engine.Name = "RustingStrata"
+	run.Engine.SourceURL = "https://github.com/Bazzite/RustingStrata"
+	run.Model.UserConfirmed.BaseModel = "bazzite-qwen3.6-35b-a3b"
+	run.Model.Evidence.ServedIDs = []string{"Bazzite-Qwen3.6-35B-A3B-Q4_K_M.gguf"}
+	run.Model.Evidence.GGUF.Name = "Bazzite-Qwen3.6-35B-A3B"
+	run.Model.Evidence.GGUF.Basename = "Bazzite-Qwen3.6"
+	run.Failure = &schema.Failure{Class: schema.FailCrash,
+		LogTail: "Bazzite: failed to open /home/bazzite/models/x.gguf for user bazzite (host Bazzite)"}
+	run.Hardware.DetectionWarnings = []string{"sensor read failed on Bazzite for bazzite: /home/bazzite/sys"}
+
+	out, n, err := Scrub(run, ScrubOptions{Hostname: "Bazzite", Username: "bazzite"})
+	if err != nil || n == 0 {
+		t.Fatal(n, err)
+	}
+	// Catalog facts survive, including a hostname that equals the distro name.
+	for _, got := range []struct{ name, want, val string }{
+		{"os.name", "Bazzite", out.Hardware.OS.Name},
+		{"os.version", "40", out.Hardware.OS.Version},
+		{"gpu.name", "AMD Radeon RX 7900 XTX (Bazzite)", out.Hardware.GPUs[0].Name},
+		{"engine.name", "RustingStrata", out.Engine.Name},
+		{"engine.source_url", "https://github.com/Bazzite/RustingStrata", out.Engine.SourceURL},
+		{"model.base_model", "bazzite-qwen3.6-35b-a3b", out.Model.UserConfirmed.BaseModel},
+		{"model.served_id", "Bazzite-Qwen3.6-35B-A3B-Q4_K_M.gguf", out.Model.Evidence.ServedIDs[0]},
+		{"model.gguf.name", "Bazzite-Qwen3.6-35B-A3B", out.Model.Evidence.GGUF.Name},
+	} {
+		if got.val != got.want {
+			t.Errorf("%s = %q, want %q", got.name, got.val, got.want)
+		}
+	}
+	// Free text is still scrubbed: hostname, username and paths.
+	log := out.Failure.LogTail
+	for _, bad := range []string{"Bazzite", "bazzite", "/home/"} {
+		if strings.Contains(log, bad) {
+			t.Errorf("log tail still contains %q: %s", bad, log)
+		}
+	}
+	warn := strings.Join(out.Hardware.DetectionWarnings, "\n")
+	for _, bad := range []string{"Bazzite", "bazzite", "/home/"} {
+		if strings.Contains(warn, bad) {
+			t.Errorf("warning still contains %q: %s", bad, warn)
+		}
+	}
+}
+
 func TestPreview(t *testing.T) {
 	run := goldenRun(t)
 	p := Preview(run, 1234)

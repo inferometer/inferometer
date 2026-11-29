@@ -431,8 +431,9 @@ func (a *declarative) Capabilities() Caps {
 		IgnoreEOS: len(k.IgnoreEOS) > 0, MinTokens: len(k.MinTokens) > 0, JSONSchema: api.Caps.JSONSchema,
 		AssistantPrefill: len(k.AssistantPrefill) > 0, CachePromptToggle: len(k.NoCache) > 0,
 		CacheControl: cc, CacheSalt: len(k.CacheSalt) > 0, CacheDisableArgs: api.CacheDisableArgs,
-		NativeTimings: nativeFormat(api.Timings) != "none",
-		MaxSlots:      slots, LogprobSemantics: sem,
+		RequiredLaunchArgs: api.RequiredLaunchArgs,
+		NativeTimings:      nativeFormat(api.Timings) != "none",
+		MaxSlots:           slots, LogprobSemantics: sem,
 	}
 }
 

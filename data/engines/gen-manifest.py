@@ -27,7 +27,7 @@ ready = {"http_get": "/health", "expect_status": 200, "timeout_s": 300}
 kready = {"http_get": "/v1/models", "expect_status": 200, "timeout_s": 300}
 lflags = {"-fa": "flash_attn=on", "-ngl": "n_gpu_layers"}
 llama = "{bin}/llama-server%s -m {model} -fit on -fa on -c {ctx} --port {port}"
-kobold = "{bin}/%s --model {model} --port {port} --contextsize {ctx} --gpulayers 999 --flashattention --%s --skiplauncher --quiet"
+kobold = "{bin}/%s --model {model} --port {port} --contextsize {ctx} --gpulayers 999 --flashattention --jinja --%s --skiplauncher --quiet"
 E = []
 def eng(id, engine, backend, plat, req, repo, pin, assets, launch, rd, fm):
     E.append(dict(id=id, engine=engine, backend=backend, platforms=[plat], requires=req,

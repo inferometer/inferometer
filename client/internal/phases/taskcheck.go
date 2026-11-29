@@ -46,7 +46,9 @@ func isHTTPStatus(err error) bool {
 	return errors.As(err, &he)
 }
 
-// gradeTask turns one finished request into a TaskItem with two-sided grading and the reasoning-only flag.
+// gradeTask turns one finished request into a TaskItem with two-sided grading, the reasoning-only flag and
+// the answer channel. Suite 1.7: when content is empty but the engine returned reasoning text, the reasoning
+// is graded and the item is labelled answer_channel "reasoning" instead of being silently scored wrong.
 func gradeTask(it tasks.Item, r adapters.GenResult, ctrl []string) schema.TaskItem {
 	ti := schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty,
 		Output: capUTF8(r.Text, schema.MaxOutputBytes), ReasoningTokens: r.ReasoningTokens, Forbidden: it.Forbidden}
@@ -54,7 +56,13 @@ func gradeTask(it tasks.Item, r adapters.GenResult, ctrl []string) schema.TaskIt
 		ti.Output, ti.Errored, ti.ErrorKind = "", true, errKindTruncated
 		return ti
 	}
-	ti.ClientCorrect, ti.ForbiddenHit = tasks.GradeTwoSided(it, r.Text, ctrl)
+	answer := r.Text
+	if strings.TrimSpace(answer) == "" && strings.TrimSpace(r.Reasoning) != "" {
+		answer = r.Reasoning
+		ti.Output = capUTF8(answer, schema.MaxOutputBytes)
+		ti.AnswerChannel = schema.AnswerChannelReasoning
+	}
+	ti.ClientCorrect, ti.ForbiddenHit = tasks.GradeTwoSided(it, answer, ctrl)
 	ti.AnswerInReasoning = r.Text == "" && r.Reasoning != ""
 	return ti
 }
@@ -80,6 +88,9 @@ func summarize(items []schema.TaskItem) map[string]schema.TaskSummary {
 			}
 			if r.AnswerInReasoning {
 				s.AnswerInReasoning++
+			}
+			if r.AnswerChannel == schema.AnswerChannelReasoning {
+				s.ReasoningChannel++
 			}
 		}
 		out[r.Family] = s

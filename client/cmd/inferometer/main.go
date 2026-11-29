@@ -17,6 +17,19 @@ var rootCmd = &cobra.Command{
 	Version: version,
 }
 
+var versionCmd = &cobra.Command{
+	Use:   "version",
+	Short: "Print the client version",
+	Args:  cobra.NoArgs,
+	Run: func(cmd *cobra.Command, _ []string) {
+		fmt.Fprintln(cmd.OutOrStdout(), version)
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(versionCmd)
+}
+
 func main() {
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

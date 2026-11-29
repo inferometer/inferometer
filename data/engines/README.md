@@ -71,6 +71,9 @@ number > 0 or an array (its length).
   # "none" is derived when there are no cache knobs, and the runner then adds a per-request nonce.
   cache_control: launch
   cache_disable_args: ["--conversation-cache-slots", "0", "--prompt-cache", "0"]
+  # Launch arguments the client appends to a compare launch when the manifest template lacks them
+  # (e.g. --jinja so the model's chat template is used and enable_thinking=false is honoured).
+  required_launch_args: ["--jinja"]
   timings: {format: llama_cpp_timings}          # none | llama_cpp_timings | lmstudio_stats | koboldcpp_perf(+endpoint)
                                                 # llama_cpp_timings also reads timings.cache_n as the request's cached prompt tokens
   load:                                         # suite 1.3 (SPEC §6.4, §6.6): engine busy counters; absent = "unavailable"

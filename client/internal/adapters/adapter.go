@@ -190,9 +190,12 @@ type Caps struct {
 	CacheControl     string
 	CacheSalt        bool     // accepts a per-request prefix-cache salt (vLLM/SGLang cache_salt)
 	CacheDisableArgs []string // launch arguments that disable a resident conversation cache (cache_control "launch")
-	NativeTimings    bool
-	Tools            bool // chat messages may carry tool calls/results (declared by the engine profile; the engine may still reject)
-	MaxSlots         int  // 0 = unknown
+	// RequiredLaunchArgs are launch arguments the client must add to a compare launch when the manifest
+	// template lacks them (e.g. --jinja so the model's chat template honours request kwargs).
+	RequiredLaunchArgs []string
+	NativeTimings      bool
+	Tools              bool // chat messages may carry tool calls/results (declared by the engine profile; the engine may still reject)
+	MaxSlots           int  // 0 = unknown
 	// LogprobSemantics: "raw" | "post_sampling" | "unknown" (ARCHITECTURE §7)
 	LogprobSemantics string
 }
@@ -243,6 +246,40 @@ func Get(name string) (Factory, bool) {
 	defer regMu.RUnlock()
 	f, ok := registry[name]
 	return f, ok
+}
+
+// LaunchArgsForEngine returns the launch arguments the client must add to a compare launch for the named
+// engine: cache-disable flags (cache_control: launch) and required profile flags (e.g. --jinja). It reads
+// the catalog only, so it has no side effects on a test or a custom adapter factory.
+func LaunchArgsForEngine(name string) []string {
+	if name == "" {
+		return nil
+	}
+	cat, err := data.Load()
+	if err != nil {
+		return nil
+	}
+	id := strings.ReplaceAll(strings.ToLower(name), ".", "")
+	for _, e := range cat.Engines {
+		if e.ID != id && !strings.EqualFold(e.Engine, name) && !strings.EqualFold(e.Name, name) {
+			continue
+		}
+		api := e.API
+		if api == nil && e.CoreEngine != "" {
+			for _, c := range cat.Engines {
+				if c.ID == e.CoreEngine || strings.EqualFold(c.Engine, e.CoreEngine) {
+					api = c.API
+					break
+				}
+			}
+		}
+		if api == nil {
+			return nil
+		}
+		out := append([]string(nil), api.CacheDisableArgs...)
+		return append(out, api.RequiredLaunchArgs...)
+	}
+	return nil
 }
 
 // ForEngine resolves an engine selected by the manifest (catalog id, engine or display name) to its

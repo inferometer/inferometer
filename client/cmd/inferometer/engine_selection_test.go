@@ -165,6 +165,14 @@ func TestCompareUsesCatalogAdapterNotLlamaDetection(t *testing.T) {
 	if run.Provenance == nil || run.Provenance.EngineProfile == nil || run.Provenance.EngineProfile.ID != "rustingstrata" {
 		t.Errorf("engine profile provenance = %+v, want rustingstrata", run.Provenance)
 	}
+	if !strings.Contains(run.Engine.LaunchCmdRaw, "--cache-ram 0") {
+		t.Errorf("launch command %q lacks the profile's cache-disable flag", run.Engine.LaunchCmdRaw)
+	}
+	for _, w := range run.Hardware.DetectionWarnings {
+		if strings.Contains(w, "cache-policy") || strings.Contains(w, "lacks") {
+			t.Errorf("cache flag was appended but the run still warns: %q", w)
+		}
+	}
 
 	rb, err := os.ReadFile(reqlog)
 	if err != nil {

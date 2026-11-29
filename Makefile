@@ -1,5 +1,10 @@
 GO_MODULES := schema suite data client
 
+# VERSION is stamped into the binary (client.version and `inferometer version`). goreleaser passes its own
+# -X main.version={{.Version}}; a plain `make build` uses the nearest tag, or the commit, or 0.0.0-dev.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)
+LDFLAGS := -X main.version=$(VERSION)
+
 .PHONY: test test-python lint build gen vet
 
 test: test-python
@@ -17,7 +22,7 @@ lint: vet
 
 build:
 	mkdir -p bin
-	cd client && CGO_ENABLED=0 go build -o ../bin/inferometer ./cmd/inferometer
+	cd client && CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o ../bin/inferometer ./cmd/inferometer
 
 # Regenerates schema/run.schema.json from the Go structs in schema/.
 gen:

@@ -287,7 +287,7 @@ body:
 			st.set(spec.Negations[name], false)
 		case spec.Fixed[name] != "":
 			k, v, _ := strings.Cut(spec.Fixed[name], "=")
-			st.set(k, v)
+			st.set(k, convert(spec.ValueTypes[k], v))
 		case spec.FlagMap[name] != "":
 			key := spec.FlagMap[name]
 			typ := spec.ValueTypes[key]

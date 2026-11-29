@@ -161,6 +161,9 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
     in the wrapper's engine args/config (the wrapper's own CLI does not expose them).
     RustingStrata needs `--cache-ram 0` (its `--prompt-cache` is an unrelated persistent disk file). The client records the flags
     through `flags`/`flags_extra` and warns loudly, before and during the run, when the recorded launch command lacks any of them.
+    In compare mode the client appends the profile's `cache_disable_args` (and `required_launch_args`) when the signed
+    manifest template lacks them, so an older manifest cannot silently benchmark a cached prefix; `run --endpoint`
+    cannot change a user-started engine and keeps the warning.
   - **Engines with no cache control** (TGI, TabbyAPI, Ollama, MLX-LM, generic): a fresh nonce is placed at the very start of
     the prompt (and of the system turn for chat-only engines), and the run records `cache_buster: "nonce"` so the data is
     interpretable. A nonce is the last resort because it changes prompt content; the engine's own switch/salt or a launch flag is
@@ -541,6 +544,10 @@ before bundling.
 ### 8.3 Protocol
 - Chat completions, `temperature:0`, prompt ends with "Answer with `Final answer: <answer>`". `max_tokens` per family
   (64–384). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
+- **Engine chat template (suite 1.7).** `chat_template_kwargs.enable_thinking=false` only reaches the model when the engine
+  uses the model's own template. KoboldCpp's built-in template ignores the kwargs, so the client adds `--jinja` to a compare
+  launch (and the manifest template carries it); without that flag the answer can stay in `reasoning_content` and task
+  `content` is empty.
 - Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
 - Items run at the engine's slot count in parallel (accuracy only, not timed).
 - Score = accuracy per family plus an overall macro-average with a Wilson 95% CI. The number of items comes from the budget planner, with a
@@ -556,9 +563,13 @@ before bundling.
   non-errored items equal `n` and its errored items equal `errors`; an errored share above 25% of the items, or an errored item
   that carries output, fails plausibility. A suite 1.3 family the server cannot verify is withheld (no score), never published
   from the client's `correct`.
-- **Answer stuck in reasoning (suite 1.3).** A reply whose reasoning field is non-empty but whose content is empty is counted as
-  `answer_in_reasoning` per family. It is scored as wrong (the user got no answer) and reported separately, because it is an engine
-  or parser fact, not a model one.
+- **Answer stuck in reasoning (suite 1.3; graded fallback in 1.7).** A reply whose reasoning field is non-empty but whose content is empty is counted as
+  `answer_in_reasoning` per family. Through suite 1.6 it was scored as wrong (the user got no answer) and reported separately, because it is an engine
+  or parser fact, not a model one. Suite 1.7 grades the reasoning text when content is empty and records the channel: the item gets
+  `answer_channel: "reasoning"` and the family gets `reasoning_channel` (a subset of `answer_in_reasoning`). The item's `output` is the graded
+  reasoning text, so the submission page can show it and the server can re-grade the same text. Content answers stay `answer_channel` absent
+  (the normal channel); a reasoning-channel score is never silently mixed with a content score. The engine profile should still prevent the case
+  at the source (e.g. KoboldCpp needs `--jinja` for `chat_template_kwargs.enable_thinking=false` to reach the model template).
 
 ### 8.4 Chat-template checks (suite 1.3)
 Pairs of seeded items isolate template bugs from model weakness. Each pair carries the same meaningless code (generated from the
@@ -755,6 +766,13 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   cheap. This is MINOR: prompts, item ids and formulas are unchanged. It corrects d0 numbers that were measured before
   the engine reached steady state, and replaces a stalled two-rep median with a stable one or an explicit unstable skip;
   those corrections stay comparable within MAJOR 1 under the same rule as suites 1.3 and 1.4.
+- **Suite 1.7** fixes the engine template/answer-channel path on KoboldCpp and similar engines. The client adds
+  `--jinja` to a compare launch when the manifest lacks it (recorded in `engine.flags`/`provenance.launch_argv`), so
+  `chat_template_kwargs.enable_thinking=false` reaches the model's chat template. When a model still answers only in
+  `reasoning_content`, task grading uses that text and records `answer_channel: "reasoning"` per item and
+  `reasoning_channel` per family instead of silently scoring the item wrong. This is MINOR: prompts, item ids and
+  formulas are unchanged; it changes which engine field is graded only in the previously empty-content case, and the
+  mode is recorded so the two channels can be compared separately within MAJOR 1.
 - **Suite 1.6** makes the run durable on home GPUs. The risky sweeps move to the end of the profile:
   base perf stays in P3, then P5/P6/P7 (accuracy), then P3b deep context and P4 concurrency. Each
   concurrency level and depth gets a conservative memory preflight (`skipped: vram`, recorded in
