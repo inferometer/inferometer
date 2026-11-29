@@ -74,9 +74,11 @@ Probe endpoints (verify each against the current engine version when implementin
 | MLX-LM server | `GET /v1/models` | client-side only | none | |
 | Generic OpenAI-compatible | `GET /v1/models` | client-side only | none | everything still works via calibration |
 
-Captured: engine name, version string + commit if exposed, **backend** (CUDA/ROCm/Vulkan/Metal/SYCL/CPU, parsed from
-build_info, runtime or asked), **wrapper chain** (for example `ollama 0.x → llama.cpp <commit>`), context size, parallel
-slots, and model metadata.
+Captured: engine name, version string + commit if exposed, **backend** (CUDA/ROCm/Vulkan/Metal/SYCL/CPU, from
+`--engine-backend`, the engine API's build_info/runtime, the launch command, or the `ggml-<backend>` library names
+next to a local serving executable; left empty with a detection warning when none of them identifies it, so the run
+is never ranked as a separate "unknown backend" engine build), **wrapper chain** (for example
+`ollama 0.x → llama.cpp <commit>`), context size, parallel slots, and model metadata.
 
 When the engine can report it without guessing, the probe also records **GPU layer fraction** (`gpu_layers_frac`, 0..1):
 Ollama's measured `size_vram / size`; a llama.cpp-family `-ngl` / `--n-gpu-layers` / `--gpulayers` value divided by the

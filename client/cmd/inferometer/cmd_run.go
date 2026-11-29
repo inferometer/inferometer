@@ -204,12 +204,18 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	haveTree := false
 	enginePID, engineRoots = o.launchedPID, nil // never carry a previous engine (compare mode) into this run
 	libsBackend := ""
-	if local && wantInspect(in, w, o) {
-		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); !haveTree {
+	inspect := local && wantInspect(in, w, o)
+	if local {
+		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); haveTree {
+			// Backend inference belongs to the default path, not to the opt-in: only the library *names* next to
+			// the serving executable are read (llama.cpp's API does not report its backend). Engine identity and
+			// the git checkout stay behind --inspect-process.
+			libsBackend, _ = procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID)
+		} else if inspect {
 			fmt.Fprintln(w, "note: no local process found listening on that port")
 		}
 	}
-	if haveTree {
+	if haveTree && inspect {
 		ep := tree.Engine()
 		enginePID = ep.PID
 		engineRoots = []int32{tree.Listener.PID, ep.PID}
@@ -223,9 +229,6 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		if g, ok := procinfo.GitFor(ctx, execx.Real{}, ep.Exe); ok {
 			src = g
 		}
-		// Process inspection was opted into: the ggml-<backend> libraries next to the executable
-		// name the GPU backend (llama.cpp's API does not).
-		libsBackend, _ = procinfo.BackendFromLibs(ep.Exe, ep.PID)
 	}
 	if engineName == "" {
 		engineName = a.Name()
@@ -348,6 +351,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		run.Engine.Backend, run.Engine.BackendSource = backend, backendSource
 	} else if run.Engine.Backend != "" {
 		run.Engine.BackendSource = schema.BackendSourceProbe
+	}
+	// Fail soft: leave the field empty rather than guessing. An empty backend used to become its own "llama.cpp/"
+	// group and be ranked as a different engine build, so say plainly that it is unknown.
+	if msg := backendUnknownWarning(run.Engine.Backend); msg != "" {
+		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, msg)
+		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
 	// Ollama measures residency in Probe; every other engine's rule needs the final backend and launch flags.
 	if run.Engine.GPULayersFrac == nil {
@@ -595,6 +604,16 @@ func normalizeBackend(s string) string {
 		return "vulkan"
 	}
 	return s
+}
+
+// backendUnknownWarning is the detection warning a run carries when nothing identified its compute backend:
+// the engine API stayed silent and no ggml-<backend> library, launch command or --engine-backend did either.
+// An empty backend must not silently become a "llama.cpp/" ranking group, so the run says so instead.
+func backendUnknownWarning(backend string) string {
+	if backend != "" {
+		return ""
+	}
+	return "engine backend unknown: the engine API did not report it and no ggml-<backend> library next to the server, launch command or --engine-backend identified it; pass --engine-backend cuda|rocm|vulkan|metal|sycl|cpu (or --inspect-process) to rank this run against its own build"
 }
 
 // gpuCheckFor returns the other-GPU-work check for a local engine on locally detected hardware, else nil
