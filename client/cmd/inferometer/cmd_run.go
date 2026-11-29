@@ -119,7 +119,7 @@ func init() {
 	f.StringVar(&o.engineBranch, "engine-branch", "", "branch of --engine-repo that was built (e.g. a feature branch on your fork)")
 	f.StringVar(&o.engineTag, "engine-tag", "", "tag / version of the build (auto: git describe)")
 	f.StringVar(&o.engineRef, "engine-ref", "", "commit of --engine-repo that was built")
-	f.StringVar(&o.engineLocal, "engine-local", "auto", "is the engine running on this machine? yes | no | auto (asks; loopback defaults to yes)")
+	f.StringVar(&o.engineLocal, "engine-local", "auto", "is the engine running on this machine? yes | no | auto (default: yes when the endpoint host is this machine; use no for a tunnel to a remote engine)")
 	f.StringVar(&o.hardwareFile, "hardware", "", "hardware JSON from `inferometer detect --json` run on the engine host (for remote engines)")
 	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout (opt-in; read-only)")
 	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
@@ -193,7 +193,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	engineCmd := o.engineCmd
 	engineName := o.engineName
 	in := bufio.NewReader(stdin)
-	local := decideLocal(ctx, in, w, o, a)
+	local := decideLocal(w, o)
 	// Opt-in: identify a local engine from its serving process (some engines are indistinguishable
 	// by API) and the git checkout it runs from. Read-only, fail-soft, never on remote engines.
 	var src procinfo.Git
@@ -257,28 +257,13 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	_ = eng
 	var hw schema.Hardware
-	switch {
-	case o.hardwareFile != "":
-		h, err := loadHardware(o.hardwareFile)
-		if err != nil {
-			return err
-		}
-		hw = h
-	case local && hardwareProbe != nil:
-		hw = hardwareProbe(ctx)
-		hw.Source = schema.HardwareLocal
-	case local:
-		hw.DetectionWarnings = []string{"hardware probe not wired"}
-	default:
-		hw = schema.Hardware{Source: schema.HardwareRemote, GPUs: []schema.GPU{},
-			DetectionWarnings: []string{"remote engine: run `inferometer detect --json > hw.json` on the engine host and pass --hardware hw.json"}}
-		fmt.Fprintln(w, "tip: run `inferometer detect --json > hw.json` on the engine host and pass --hardware hw.json; without it the run is excluded from hardware rankings")
+	hw, err = hardwareFor(ctx, local, o, w)
+	if err != nil {
+		return err
 	}
 	var tele runner.TelemetrySampler
 	var teleStop func() *schema.TelemetrySummary
-	if local && newTelemetry != nil {
-		tele, teleStop = newTelemetry(ctx)
-	}
+	tele, teleStop = startTelemetry(ctx, local)
 	var phases map[string]runner.Phase
 	if extraPhases != nil {
 		phases = extraPhases()
@@ -334,7 +319,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	run, rerr := runner.New(cfg).Run(ctx)
 	if teleStop != nil {
-		run.TelemetrySummary = teleStop()
+		attachTelemetry(run, teleStop())
 	}
 	// A sampler that never got a GPU reading records why (e.g. WSL2 with no sysfs card and no AMD
 	// tool), so the site can explain the empty GPU columns instead of saying "no signal".
@@ -382,7 +367,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		o.out, len(run.Perf), len(run.Concurrency), len(run.Scenarios), len(run.Skips), run.Complete,
 		fmtDur(time.Duration(run.DurationS*float64(time.Second))))
 	telPath := ""
-	if telemetrySamples != nil {
+	if telemetrySamples != nil && run.Hardware.Source != schema.HardwareRemote {
 		if samples := telemetrySamples(); len(samples) > 0 {
 			var buf bytes.Buffer
 			if err := telemetry.WriteBlob(&buf, samples); err != nil {
@@ -508,13 +493,14 @@ func checkRepo(u string) string {
 	return ""
 }
 
-// decideLocal answers "does the engine run on this machine?" automatically:
-//   - a host that isn't loopback or one of this machine's own addresses is remote;
-//   - otherwise (loopback is not proof: SSH tunnels, forwarded ports) a short generation is run and
-//     local GPU/CPU load is checked; no load while tokens stream => run remotely.
+// decideLocal answers "does the engine run on this machine?".
 //
-// Only an inconclusive probe asks the user (or, with --yes, assumes remote: never attach possibly-wrong hardware).
-func decideLocal(ctx context.Context, in *bufio.Reader, w io.Writer, o runOpts, a adapters.Adapter) bool {
+// The rule is host-based: an endpoint that is loopback (127.0.0.1, ::1, localhost) or one of this
+// machine's own interface addresses is this machine, so the common "benchmark an already-running
+// server" case records local hardware and telemetry. Only a genuinely different host is remote.
+// A tunnel that forwards a remote engine onto a loopback port is the exception; say so explicitly
+// with --engine-local no.
+func decideLocal(w io.Writer, o runOpts) bool {
 	switch strings.ToLower(o.engineLocal) {
 	case "yes", "y", "true":
 		return true
@@ -525,22 +511,46 @@ func decideLocal(ctx context.Context, in *bufio.Reader, w io.Writer, o runOpts, 
 		fmt.Fprintln(w, "Engine host is another machine: RUN REMOTELY (this machine's hardware is not recorded).")
 		return false
 	}
-	fmt.Fprintln(w, "Checking whether the engine runs on this machine (short generation, watching local GPU/CPU load) ...")
-	res := locality.Probe(ctx, a, locality.SystemSampler{R: execx.Real{}})
-	switch res.Verdict {
-	case locality.Local:
-		fmt.Fprintf(w, "Engine is local (%s).\n", res.Detail)
-		return true
-	case locality.Remote:
-		fmt.Fprintf(w, "RUN REMOTELY: %s, so the engine is likely behind a tunnel or on another host. This machine's hardware is not recorded (override: --engine-local yes).\n", res.Detail)
-		return false
+	fmt.Fprintln(w, "Engine host is this machine (loopback or own address): recording local hardware and telemetry.")
+	return true
+}
+
+// hardwareFor returns the hardware block a run may attach: this machine's probe for a local engine,
+// an imported detect file when one was given, or a remote placeholder that carries no GPU facts.
+func hardwareFor(ctx context.Context, local bool, o runOpts, w io.Writer) (schema.Hardware, error) {
+	switch {
+	case o.hardwareFile != "":
+		return loadHardware(o.hardwareFile)
+	case local && hardwareProbe != nil:
+		hw := hardwareProbe(ctx)
+		hw.Source = schema.HardwareLocal
+		return hw, nil
+	case local:
+		return schema.Hardware{DetectionWarnings: []string{"hardware probe not wired"}}, nil
+	default:
+		fmt.Fprintln(w, "tip: run `inferometer detect --json > hw.json` on the engine host and pass --hardware hw.json; without it the run is excluded from hardware rankings")
+		return schema.Hardware{Source: schema.HardwareRemote, GPUs: []schema.GPU{},
+			DetectionWarnings: []string{"remote engine: run `inferometer detect --json > hw.json` on the engine host and pass --hardware hw.json"}}, nil
 	}
-	if o.yes {
-		fmt.Fprintf(w, "Could not tell whether the engine is local (%s); treating as remote. Override: --engine-local yes.\n", res.Detail)
-		return false
+}
+
+// startTelemetry starts the local sampler only for a local engine. For a remote engine the GPUs
+// belong to another machine, so per-phase util/VRAM/power cannot be attributed to the engine.
+func startTelemetry(ctx context.Context, local bool) (runner.TelemetrySampler, func() *schema.TelemetrySummary) {
+	if !local || newTelemetry == nil {
+		return nil, nil
 	}
-	ans := strings.ToLower(ask(in, w, "Could not tell automatically. Is the engine running on THIS machine? y/n", "n"))
-	return strings.HasPrefix(ans, "y")
+	return newTelemetry(ctx)
+}
+
+// attachTelemetry records the per-phase summary only when the hardware block describes this
+// machine. A remote run carries no engine-side GPU telemetry; a summary a stale sampler left
+// behind is dropped rather than uploaded as if it described the engine host.
+func attachTelemetry(run *schema.Run, sum *schema.TelemetrySummary) {
+	if run.Hardware.Source == schema.HardwareRemote {
+		sum = nil
+	}
+	run.TelemetrySummary = sum
 }
 
 // wantInspect asks before reading the process list / git checkout (opt-in, never with --yes alone).
