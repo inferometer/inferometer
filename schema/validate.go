@@ -525,7 +525,7 @@ func (r *Run) Validate() error {
 			v.num(f+".ram_peak_gb", p.RAMPeakGB, 0)
 			v.nump(f+".energy_j", p.EnergyJ, 0)
 			v.nump(f+".j_per_token", p.JPerToken, 0)
-			for name, xs := range map[string][]float64{"gpu_util_avg": p.GPUUtilAvg, "gpu_util_p95": p.GPUUtilP95, "vram_peak_gb": p.VRAMPeakGB, "power_avg_w": p.PowerAvgW} {
+			for name, xs := range map[string][]float64{"gpu_util_avg": p.GPUUtilAvg, "gpu_util_p95": p.GPUUtilP95, "vram_peak_gb": p.VRAMPeakGB, "power_avg_w": p.PowerAvgW, "temp_avg_c": p.TempAvgC, "temp_max_c": p.TempMaxC} {
 				for j, x := range xs {
 					v.num(fmt.Sprintf("%s.%s[%d]", f, name, j), x, 0)
 				}

@@ -110,7 +110,7 @@ func goldenRun() *Run {
 			Summary: map[string]TaskSummary{"trace": {N: 12, Correct: 10}, "strings": {N: 12, Correct: 11}},
 		},
 		TelemetrySummary: &TelemetrySummary{SampleHz: 2, Phases: map[string]PhaseTelemetry{
-			"P3": {DurationS: 420, GPUUtilAvg: []float64{71.4}, GPUUtilP95: []float64{93}, VRAMPeakGB: []float64{7.6}, PowerAvgW: []float64{161}, CPUUtilAvg: 38.5, RAMPeakGB: 24.2, EnergyJ: fp(67620), JPerToken: fp(3.31)},
+			"P3": {DurationS: 420, GPUUtilAvg: []float64{71.4}, GPUUtilP95: []float64{93}, VRAMPeakGB: []float64{7.6}, PowerAvgW: []float64{161}, TempAvgC: []float64{68.2}, TempMaxC: []float64{74.5}, CPUUtilAvg: 38.5, RAMPeakGB: 24.2, EnergyJ: fp(67620), JPerToken: fp(3.31)},
 		}},
 		Skips: []Skip{{Test: "tg128@d65536", Reason: "ctx"}, {Test: "c8", Reason: "slots"}},
 	}

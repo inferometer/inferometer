@@ -970,6 +970,18 @@
           },
           "type": "array"
         },
+        "temp_avg_c": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "temp_max_c": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
         "cpu_util_avg": {
           "type": "number"
         },
