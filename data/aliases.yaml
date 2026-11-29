@@ -309,6 +309,7 @@ aliases:
   - {kind: "model", alias: "Qwen/Qwen2.5-0.5B-Instruct", canonical: "qwen2.5-0.5b"}
   - {kind: "model", alias: "qwen3:0.6b", canonical: "qwen3-0.6b"}
   - {kind: "model", alias: "qwen3:1.7b", canonical: "qwen3-1.7b"}
+  - {kind: "model", alias: "qwen3-1", canonical: "qwen3-1.7b"}  # vLLM/SGLang/TGI served id on the Bazzite box; Qwen3 has no 1B model
   - {kind: "model", alias: "qwen3:4b", canonical: "qwen3-4b"}
   - {kind: "model", alias: "qwen3:8b", canonical: "qwen3-8b"}
   - {kind: "model", alias: "qwen3:14b", canonical: "qwen3-14b"}
