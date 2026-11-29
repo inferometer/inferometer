@@ -17,6 +17,9 @@ import (
 type oaiConfig struct {
 	// Prefix of the API, default "/v1" (LM Studio uses "/api/v0").
 	Prefix string
+	// ChatPath is the chat route under Prefix, default "/chat/completions". RustingStrata serves
+	// chat-style bodies on "/completions" (POST /v1/completions).
+	ChatPath string
 	// Mutate edits the request body after the generic fields are set and before req.Extra is merged.
 	Mutate func(body map[string]any, req GenRequest, chat bool)
 	// OnChunk sees every decoded top-level JSON object of the stream (e.g. llama.cpp "timings").
@@ -113,7 +116,7 @@ func buildOAIBody(req GenRequest, model string, chat bool) map[string]any {
 	return b
 }
 
-// oaiComplete performs one streaming generation against {Prefix}/chat/completions or {Prefix}/completions.
+// oaiComplete performs one streaming generation against {Prefix}{ChatPath} or {Prefix}/completions.
 //
 // Timing choice (documented per BENCHMARK_SPEC §6.1): TFirst is the arrival of the first chunk that carries
 // any generated token, content OR reasoning (reasoning_content/reasoning). Rationale: TTFT measures when the
@@ -126,10 +129,14 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 	if prefix == "" {
 		prefix = "/v1"
 	}
+	chatPath := cfg.ChatPath
+	if chatPath == "" {
+		chatPath = "/chat/completions"
+	}
 	chat := !req.Raw
 	p := prefix + "/completions"
 	if chat {
-		p = prefix + "/chat/completions"
+		p = prefix + chatPath
 	}
 	body := buildOAIBody(req, b.servedModel(ctx), chat)
 	if cfg.Mutate != nil {
