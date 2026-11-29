@@ -75,8 +75,6 @@ flag_map:
   "--rope-freq-scale": "rope_freq_scale"
   "-lcs": "lookup_cache"
   "--lookup-cache-static": "lookup_cache"
-  "-fmoe": "fused_moe"
-  "--fused-moe": "fused_moe"
   "-rtr": "run_time_repack"
   "--run-time-repack": "run_time_repack"
   "-mla": "mla"
@@ -93,6 +91,9 @@ negations:
   "--no-kv-offload": "kv_offload"
   "--no-warmup": "warmup"
   "-nocb": "cont_batching"
+  # ik_llama.cpp: fused MoE is on by default; only -no-fmoe/--no-fused-moe exist (common/common.cpp)
+  "-no-fmoe": "fused_moe"
+  "--no-fused-moe": "fused_moe"
 fixed: {}
 value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool", fused_moe: "bool", run_time_repack: "bool", mla: "int", attn_max_batch: "int", smart_expert_reduction: "string", grouped_expert_routing: "bool"}
 repeatable: ["override_tensor"]
