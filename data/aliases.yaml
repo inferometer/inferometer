@@ -307,6 +307,11 @@ aliases:
   - {kind: "model", alias: "qwen0.5b", canonical: "qwen2.5-0.5b"}
   - {kind: "model", alias: "qwen0.5b-q8", canonical: "qwen2.5-0.5b"}
   - {kind: "model", alias: "Qwen/Qwen2.5-0.5B-Instruct", canonical: "qwen2.5-0.5b"}
+  - {kind: "model", alias: "Qwen/Qwen2.5-0.5B-Instruct-GGUF", canonical: "qwen2.5-0.5b"}
+  - {kind: "model", alias: "qwen2.5-0.5b-instruct-gguf", canonical: "qwen2.5-0.5b"}
+  # HF cache/download spelling: org_repo--file. The matcher canonicalizes this form generically; the alias is
+  # the safety net for uploads that send the raw string before a submission is re-resolved.
+  - {kind: "model", alias: "qwen_qwen2.5-0.5b-instruct-gguf--qwen2.5-0.5b-instruct", canonical: "qwen2.5-0.5b"}
   - {kind: "model", alias: "qwen3:0.6b", canonical: "qwen3-0.6b"}
   - {kind: "model", alias: "qwen3:1.7b", canonical: "qwen3-1.7b"}
   - {kind: "model", alias: "qwen3-1", canonical: "qwen3-1.7b"}  # vLLM/SGLang/TGI served id on the Bazzite box; Qwen3 has no 1B model
