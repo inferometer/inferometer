@@ -25,7 +25,7 @@ var (
 	execPatterns = []string{"fork/exec", "executable file not found", "exec format error", "permission denied"}
 	// a wrapper looked for a server binary that was never built or installed (e.g. Ollama's llama-server child)
 	missingBinaryPatterns = []string{"binary not found", "not found (checked:", "cmake -s llama/server", "cmake --build"}
-	modelPats    = []string{"unknown model architecture", "unsupported model architecture", "model architecture not supported", "unrecognized model architecture", "unsupported architecture"}
+	modelPats             = []string{"unknown model architecture", "unsupported model architecture", "model architecture not supported", "unrecognized model architecture", "unsupported architecture"}
 )
 
 // Classify maps a failure to a schema.Failure from the lifecycle stage, whether the readiness wait
