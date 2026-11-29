@@ -333,6 +333,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if teleStop != nil {
 		run.TelemetrySummary = teleStop()
 	}
+	// A sampler that never got a GPU reading records why (e.g. WSL2 with no sysfs card and no AMD
+	// tool), so the site can explain the empty GPU columns instead of saying "no signal".
+	if tw, ok := tele.(interface{ Warnings() []string }); ok {
+		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, tw.Warnings()...)
+	}
 	if engineName != "" && engineName != run.Engine.Name {
 		// The protocol adapter stays the same; record the user-facing engine and what it wraps.
 		inner := schema.WrapperLink{Name: run.Engine.Name, Version: run.Engine.Version}
