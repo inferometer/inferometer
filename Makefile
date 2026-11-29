@@ -1,9 +1,13 @@
 GO_MODULES := schema suite data client
 
-.PHONY: test lint build gen vet
+.PHONY: test test-python lint build gen vet
 
-test:
+test: test-python
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && go test ./...) || exit 1; done
+
+# The catalog-sync process layer (PR body / change decision) is Python; the Go modules stay dependency-free.
+test-python:
+	@python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
 vet:
 	@for m in $(GO_MODULES); do (cd $$m && go vet ./...) || exit 1; done

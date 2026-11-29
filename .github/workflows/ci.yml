@@ -5,6 +5,18 @@ on:
   pull_request:
 
 jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: catalog-sync tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - name: compile scripts
+        run: python3 -m py_compile scripts/*.py
+
   go:
     runs-on: ubuntu-latest
     strategy:

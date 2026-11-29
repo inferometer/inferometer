@@ -195,6 +195,9 @@ func (c *Catalog) Validate() error {
 		if !m.IsMoE && (m.ExpertsTotal != nil || m.ExpertsActive != nil) {
 			add("%s: experts set on non-MoE", w)
 		}
+		if m.HFDownloads != nil && *m.HFDownloads < 0 {
+			add("%s: hf_downloads must be >= 0", w)
+		}
 	}
 
 	q := c.Quants

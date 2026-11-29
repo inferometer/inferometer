@@ -1,0 +1,207 @@
+{
+  "_note": "Recorded shape of https://huggingface.co/api/models?filter=gguf|safetensors&sort=downloads&direction=-1, trimmed for tests. Downloads are synthetic but preserve the real ordering. No test hits the network.",
+  "gguf": [
+    {
+      "id": "audio-cpp/audio.cpp-gguf",
+      "downloads": 10059968,
+      "likes": 348,
+      "pipeline_tag": "text-to-speech",
+      "tags": ["gguf", "text-to-speech", "automatic-speech-recognition"]
+    },
+    {
+      "id": "unsloth/Qwen3.8-27B-GGUF",
+      "downloads": 8400000,
+      "likes": 7217,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "conversational", "base_model:Qwen/Qwen3.8-27B", "base_model:quantized:Qwen/Qwen3.8-27B"]
+    },
+    {
+      "id": "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF",
+      "downloads": 500000,
+      "likes": 1356,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "gsq", "base_model:Qwen/Qwen3.8-27B", "base_model:quantized:Qwen/Qwen3.8-27B"]
+    },
+    {
+      "id": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
+      "downloads": 100000,
+      "likes": 120,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["gguf", "image-text-to-text", "abliterated", "base_model:Qwen/Qwen3.8-27B", "base_model:quantized:Qwen/Qwen3.8-27B"]
+    },
+    {
+      "id": "mradermacher/Qwen3.8-27B-iMatrix-GGUF",
+      "downloads": 50000,
+      "likes": 40,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "imatrix", "base_model:Qwen/Qwen3.8-27B", "base_model:quantized:Qwen/Qwen3.8-27B"]
+    },
+    {
+      "id": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+      "downloads": 3200000,
+      "likes": 900,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "base_model:Qwen/Qwen3.6-35B-A3B", "base_model:quantized:Qwen/Qwen3.6-35B-A3B"]
+    },
+    {
+      "id": "unsloth/Qwen3.6-35B-A3B-GGUF",
+      "downloads": 1000000,
+      "likes": 700,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "base_model:Qwen/Qwen3.6-35B-A3B", "base_model:quantized:Qwen/Qwen3.6-35B-A3B"]
+    },
+    {
+      "id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+      "downloads": 4900000,
+      "likes": 6100,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["gguf", "image-text-to-text", "base_model:google/gemma-4-26B-A4B-it", "base_model:quantized:google/gemma-4-26B-A4B-it"]
+    },
+    {
+      "id": "ornith-ai/Ornith-1.5-9B-GGUF",
+      "downloads": 5100000,
+      "likes": 2100,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "conversational"]
+    },
+    {
+      "id": "unsloth/Inkling-2-Mini-GGUF",
+      "downloads": 3900000,
+      "likes": 1800,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["gguf", "image-text-to-text", "base_model:thinkingmachines/Inkling-2-Mini", "base_model:quantized:thinkingmachines/Inkling-2-Mini"]
+    },
+    {
+      "id": "unsloth/Meta-Llama-3.1-8B-Instruct-GGUF",
+      "downloads": 2000000,
+      "likes": 1500,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "base_model:meta-llama/Llama-3.1-8B-Instruct", "base_model:quantized:meta-llama/Llama-3.1-8B-Instruct"]
+    },
+    {
+      "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+      "downloads": 9000000,
+      "likes": 4000,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "conversational"]
+    },
+    {
+      "id": "unsloth/MiniMax-H3-GGUF",
+      "downloads": 5000000,
+      "likes": 3000,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "conversational"]
+    },
+    {
+      "id": "istupakov/parakeet-tdt-0.6b-v2-gguf",
+      "downloads": 900000,
+      "likes": 200,
+      "pipeline_tag": "automatic-speech-recognition",
+      "tags": ["gguf", "automatic-speech-recognition"]
+    },
+    {
+      "id": "some/whisper-large-v3-gguf",
+      "downloads": 800000,
+      "likes": 150,
+      "pipeline_tag": "automatic-speech-recognition",
+      "tags": ["gguf", "automatic-speech-recognition"]
+    },
+    {
+      "id": "CompendiumLabs/bge-small-en-v1.5-gguf",
+      "downloads": 700000,
+      "likes": 100,
+      "pipeline_tag": "feature-extraction",
+      "tags": ["gguf", "feature-extraction", "sentence-transformers"]
+    },
+    {
+      "id": "leejet/Florence-2-base-gguf",
+      "downloads": 600000,
+      "likes": 90,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["gguf", "image-text-to-text", "vision"]
+    },
+    {
+      "id": "Qwen/Qwen3-8B-GGUF",
+      "downloads": 4000000,
+      "likes": 2500,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "base_model:Qwen/Qwen3-8B", "base_model:quantized:Qwen/Qwen3-8B"]
+    },
+    {
+      "id": "bartowski/Qwen3-8B-GGUF",
+      "downloads": 1000000,
+      "likes": 600,
+      "pipeline_tag": "text-generation",
+      "tags": ["gguf", "text-generation", "base_model:Qwen/Qwen3-8B", "base_model:quantized:Qwen/Qwen3-8B"]
+    }
+  ],
+  "safetensors": [
+    {
+      "id": "Qwen/Qwen3.8-27B",
+      "downloads": 1000000,
+      "likes": 5000,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["safetensors", "image-text-to-text", "conversational"]
+    },
+    {
+      "id": "Qwen/Qwen3.6-35B-A3B",
+      "downloads": 400000,
+      "likes": 800,
+      "pipeline_tag": "text-generation",
+      "tags": ["safetensors", "text-generation"]
+    },
+    {
+      "id": "google/gemma-4-26B-A4B-it",
+      "downloads": 800000,
+      "likes": 1200,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["safetensors", "image-text-to-text"]
+    },
+    {
+      "id": "meta-llama/Llama-3.1-8B-Instruct",
+      "downloads": 3000000,
+      "likes": 9208,
+      "pipeline_tag": "text-generation",
+      "tags": ["safetensors", "text-generation", "base_model:meta-llama/Llama-3.1-8B", "base_model:finetune:meta-llama/Llama-3.1-8B"]
+    },
+    {
+      "id": "ornith-ai/Ornith-1.5-9B",
+      "downloads": 630845,
+      "likes": 400,
+      "pipeline_tag": "text-generation",
+      "tags": ["safetensors", "text-generation"]
+    },
+    {
+      "id": "thinkingmachines/Inkling-2-Mini",
+      "downloads": 211843,
+      "likes": 250,
+      "pipeline_tag": "image-text-to-text",
+      "tags": ["safetensors", "image-text-to-text"]
+    },
+    {
+      "id": "deepseek-ai/DeepSeek-V3.2",
+      "downloads": 12588083,
+      "likes": 6000,
+      "pipeline_tag": "text-generation",
+      "tags": ["safetensors", "text-generation"]
+    },
+    {
+      "id": "openai-community/gpt2",
+      "downloads": 30987877,
+      "likes": 2000,
+      "pipeline_tag": "text-generation",
+      "tags": ["safetensors", "text-generation"]
+    },
+    {
+      "id": "google-bert/bert-base-uncased",
+      "downloads": 32417345,
+      "likes": 1000,
+      "pipeline_tag": "fill-mask",
+      "tags": ["safetensors", "fill-mask", "bert"]
+    }
+  ],
+  "lookups": {
+    "phi-4": null
+  },
+  "search": {}
+}
