@@ -396,10 +396,7 @@ type APITokenize struct {
 }
 
 type APIEndpoints struct {
-	ChatPrefix string `yaml:"chat_prefix"` // default /v1; {prefix}{chat_path}, {prefix}/completions
-	// ChatPath is the chat route under ChatPrefix; default /chat/completions. Engines that serve
-	// chat-style bodies on another route (RustingStrata: POST /v1/completions) set e.g. /completions.
-	ChatPath       string       `yaml:"chat_path"`
+	ChatPrefix     string       `yaml:"chat_prefix"`     // default /v1; {prefix}/chat/completions, {prefix}/completions
 	RawCompletions bool         `yaml:"raw_completions"` // false: raw prompts are sent as one user chat turn
 	Tokenize       *APITokenize `yaml:"tokenize"`
 }
