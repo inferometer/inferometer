@@ -34,6 +34,7 @@ archives:
     name_template: "inferometer_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES.md
       - README.md
       # The GPU helper built by .github/workflows/ibgpu.yml and downloaded by release.yml. Keep the basename
       # (`ibgpu`, `ibgpu.exe`): client/internal/microbench/gpu.go looks next to inferometer. Unmatched globs are
