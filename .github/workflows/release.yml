@@ -52,12 +52,16 @@ jobs:
           for a in dist/inferometer_*.tar.gz; do
             if tar tzf "$a" | grep -qx 'inferometer'; then
               n=$((n+1))
-              tar tzf "$a" | grep -qx 'ibgpu' || { echo "$a: missing ibgpu"; exit 1; }
+              # Redirect first: `tar tzf | grep -qx` makes grep exit on the first match, tar dies with SIGPIPE and
+            # pipefail turns a successful check into a failure.
+            tar tzf "$a" > /tmp/archive-list.txt
+            grep -qx 'ibgpu' /tmp/archive-list.txt || { echo "$a: missing ibgpu"; exit 1; }
             fi
           done
           test "$n" -eq 4 || { echo "expected 4 platform tar archives, got $n"; exit 1; }
           for a in dist/inferometer_*.zip; do
-            unzip -Z1 "$a" | grep -qx 'ibgpu.exe' || { echo "$a: missing ibgpu.exe"; exit 1; }
+            unzip -Z1 "$a" > /tmp/archive-list.txt
+            grep -qx 'ibgpu.exe' /tmp/archive-list.txt || { echo "$a: missing ibgpu.exe"; exit 1; }
           done
       - name: Binary checksums (the server matches clients' self-reported build_hash against these)
         env:
