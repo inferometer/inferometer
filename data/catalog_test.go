@@ -51,6 +51,32 @@ func TestRequiredEntries(t *testing.T) {
 	}
 }
 
+// Inkling-2-Mini is a sparse MoE: HF reports 26,388,646,440 total parameters and the model card 26.4B
+// total with 5.4B effective active per token (3.4B per pass, the middle 12 layers run three times).
+// Without params_total the derived metrics of its GGUF runs stay null, so the catalog must carry them.
+func TestInkling2MiniParams(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range c.Models {
+		if m.Slug != "inkling-2-mini" {
+			continue
+		}
+		if m.ParamsTotal == nil || *m.ParamsTotal != 26.4 {
+			t.Errorf("params_total = %v, want 26.4", m.ParamsTotal)
+		}
+		if m.ParamsActive == nil || *m.ParamsActive != 5.4 {
+			t.Errorf("params_active = %v, want 5.4", m.ParamsActive)
+		}
+		if !m.IsMoE {
+			t.Error("is_moe = false, want true")
+		}
+		return
+	}
+	t.Fatal("missing model inkling-2-mini")
+}
+
 func TestQuants(t *testing.T) {
 	c, _ := Load()
 	e, ok := c.Quants.LookupQuant("gguf", "q4_k_m")
