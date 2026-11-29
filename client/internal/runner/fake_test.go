@@ -79,6 +79,17 @@ type fakeAdapter struct {
 	// speed, when set, scales the rate for one request (call is 1-based).
 	speed func(call, nPrompt int, r adapters.GenRequest) float64
 
+	// engineInfo/modelInfo are returned by Probe when set (tests that need model evidence/hardware).
+	engineInfo schema.EngineInfo
+	modelInfo  schema.ModelInfo
+
+	// Crash simulation for the staircase tests (suite 1.6).
+	failPromptOver int // >0: a request with more prompt tokens fails like an OOM
+	failConcOver   int // >0: a request in a group larger than this fails like an OOM
+	concCalls      map[int]int
+	promptCalls    map[int]int
+	promptMax      int
+
 	mu           sync.Mutex
 	requests     int
 	probes       int
@@ -133,7 +144,17 @@ func (f *fakeAdapter) Capabilities() adapters.Caps {
 }
 func (f *fakeAdapter) Probe(context.Context) (schema.EngineInfo, schema.ModelInfo, error) {
 	f.probes++
-	return schema.EngineInfo{Name: "fake", NCtx: f.nctx, Slots: f.slots}, schema.ModelInfo{}, nil
+	ei := schema.EngineInfo{Name: "fake", NCtx: f.nctx, Slots: f.slots}
+	if f.engineInfo.Name != "" {
+		ei = f.engineInfo
+		if ei.NCtx == 0 {
+			ei.NCtx = f.nctx
+		}
+		if ei.Slots == 0 {
+			ei.Slots = f.slots
+		}
+	}
+	return ei, f.modelInfo, nil
 }
 func (f *fakeAdapter) Tokenize(_ context.Context, t string) (int, bool, error) {
 	if !f.tokenize {
@@ -158,11 +179,31 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	call := f.requests
 	f.lastMessages = append([]adapters.Message(nil), r.Messages...)
 	f.lastPrompt = r.Prompt
+	if f.promptCalls == nil {
+		f.promptCalls = map[int]int{}
+		f.concCalls = map[int]int{}
+	}
+	f.promptCalls[nPrompt]++
+	if nPrompt > f.promptMax {
+		f.promptMax = nPrompt
+	}
 	f.mu.Unlock()
+	if f.failPromptOver > 0 && nPrompt > f.failPromptOver {
+		return adapters.GenResult{}, fmt.Errorf("CUDA error: out of memory at %d prompt tokens", nPrompt)
+	}
 
 	start, conc, ok := SimFromContext(ctx)
 	if !ok {
 		start, conc = f.clk.Now(), 1
+	}
+	f.mu.Lock()
+	if f.concCalls == nil {
+		f.concCalls = map[int]int{}
+	}
+	f.concCalls[conc]++
+	f.mu.Unlock()
+	if f.failConcOver > 0 && conc > f.failConcOver {
+		return adapters.GenResult{}, fmt.Errorf("CUDA error: out of memory at concurrency %d", conc)
 	}
 	if f.empty {
 		return adapters.GenResult{T0: start, TFirst: start, TLast: start}, nil
@@ -243,3 +284,21 @@ func newFake(pp, tg float64, nctx, slots int) (*fakeAdapter, *simClock) {
 }
 
 func hasPrefix(s, p string) bool { return strings.HasPrefix(s, p) }
+
+func (f *fakeAdapter) callsAtConc(c int) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.concCalls[c]
+}
+
+func (f *fakeAdapter) callsAtPrompt(n int) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.promptCalls[n]
+}
+
+func (f *fakeAdapter) maxPrompt() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.promptMax
+}

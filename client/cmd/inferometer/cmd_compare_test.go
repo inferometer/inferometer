@@ -25,7 +25,13 @@ import (
 )
 
 // quickAdapter answers instantly with synthetic timing marks.
-type quickAdapter struct{ pp, tg float64 }
+type quickAdapter struct {
+	pp, tg float64
+	// Crash simulation for the sweep durability tests.
+	failConcOver   int
+	failPromptOver int
+	slots          int
+}
 
 func (q *quickAdapter) Name() string                                       { return "fake" }
 func (q *quickAdapter) Detect(context.Context) (int, error)                { return 100, nil }
@@ -34,13 +40,17 @@ func (q *quickAdapter) Capabilities() adapters.Caps {
 	return adapters.Caps{Tokenize: true, RawCompletions: true, MaxSlots: 4}
 }
 func (q *quickAdapter) Probe(context.Context) (schema.EngineInfo, schema.ModelInfo, error) {
-	return schema.EngineInfo{Name: "fake", NCtx: 65536, Slots: 4}, schema.ModelInfo{}, nil
+	slots := q.slots
+	if slots == 0 {
+		slots = 4
+	}
+	return schema.EngineInfo{Name: "fake", NCtx: 65536, Slots: slots}, schema.ModelInfo{}, nil
 }
 func tok(s string) int { return int(math.Ceil(float64(len(s)) / 3.7)) }
 func (q *quickAdapter) Tokenize(_ context.Context, t string) (int, bool, error) {
 	return tok(t), true, nil
 }
-func (q *quickAdapter) Complete(_ context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
+func (q *quickAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
 	txt := r.Prompt
 	for _, m := range r.Messages {
 		txt += m.Content
@@ -50,6 +60,14 @@ func (q *quickAdapter) Complete(_ context.Context, r adapters.GenRequest) (adapt
 		n = 1
 	}
 	np := tok(txt)
+	if q.failConcOver > 0 {
+		if _, conc, ok := runner.SimFromContext(ctx); ok && conc > q.failConcOver {
+			return adapters.GenResult{}, fmt.Errorf("CUDA error: out of memory at concurrency %d", conc)
+		}
+	}
+	if q.failPromptOver > 0 && np > q.failPromptOver {
+		return adapters.GenResult{}, fmt.Errorf("CUDA error: out of memory at %d prompt tokens", np)
+	}
 	t0 := time.Now()
 	first := t0.Add(time.Duration(float64(np) / q.pp * float64(time.Second)))
 	gap := time.Duration(float64(time.Second) / q.tg)
@@ -284,6 +302,118 @@ func TestApplyReleaseRecordsResolvedVersion(t *testing.T) {
 	}
 	if len(r3.Hardware.DetectionWarnings) != 1 || !strings.Contains(r3.Hardware.DetectionWarnings[0], "no matching asset") {
 		t.Fatalf("warnings = %v", r3.Hardware.DetectionWarnings)
+	}
+}
+
+// cmdMarkerPhase fills P6/P7 with tiny results so the compare test can prove the accuracy data
+// survived a crash in the last sweeps.
+type cmdMarkerPhase struct{ id string }
+
+func (m cmdMarkerPhase) ID() string { return m.id }
+func (m cmdMarkerPhase) Run(_ context.Context, e *runner.Env) error {
+	switch m.id {
+	case runner.P6:
+		e.Run.Fidelity = &schema.Fidelity{Oracle: []schema.OracleOutput{{PromptID: "marker", Mode: "raw", Text: "x", SHA256: "x"}}}
+	case runner.P7:
+		e.Run.Tasks = &schema.Tasks{Items: []schema.TaskItem{{Family: "marker", Output: "x"}},
+			Summary: map[string]schema.TaskSummary{"marker": {N: 1, Correct: 1}}}
+	}
+	return nil
+}
+
+// A crash in engine A's concurrency sweep must not stop engine B: A keeps a partial run (with the
+// accuracy phases) and B still produces its own complete run.
+func TestCompareKeepsGoingAfterSweepCrash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip()
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fakeengine")
+	if b, err := exec.Command("go", "build", "-o", bin, "../../internal/orchestrator/testdata/fakeengine").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	model := filepath.Join(dir, "tiny-model.gguf")
+	os.WriteFile(model, []byte("GGUF\x03\x00\x00\x00"), 0o644)
+	mf := manifest.Manifest{Version: 1, SuiteVersion: "1.0", Engines: []manifest.Engine{
+		{ID: "engine-a", Engine: "fakeng", Backend: "cpu", Install: manifest.Install{Kind: manifest.KindSystem},
+			Launch: "{exe} --port {port} --model {model} --ctx {ctx}", Ready: manifest.Ready{TimeoutS: 30}, Formats: []string{"gguf"}},
+		{ID: "engine-b", Engine: "fakeng2", Backend: "cpu", Install: manifest.Install{Kind: manifest.KindSystem},
+			Launch: "{exe} --port {port} --model {model} --ctx {ctx}", Ready: manifest.Ready{TimeoutS: 30}, Formats: []string{"gguf"}},
+	}}
+	data, _ := json.Marshal(mf)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	mp := filepath.Join(dir, "manifest.json")
+	os.WriteFile(mp, data, 0o644)
+	os.WriteFile(mp+".sig", []byte(manifest.Sign(data, priv)), 0o644)
+
+	oldD, oldH, oldT, oldP := detectAdapter, hardwareProbe, newTelemetry, extraPhases
+	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
+	hardwareProbe, newTelemetry = nil, nil
+	extraPhases = func() map[string]runner.Phase {
+		return map[string]runner.Phase{runner.P6: cmdMarkerPhase{runner.P6}, runner.P7: cmdMarkerPhase{runner.P7}}
+	}
+	calls := 0
+	detectAdapter = func(ctx context.Context, endpoint, m string) (adapters.Adapter, error) {
+		calls++
+		q := &quickAdapter{pp: 3000, tg: 80, slots: 8}
+		if calls == 1 {
+			q.failConcOver = 2 // engine A dies at c=4
+		}
+		return q, nil
+	}
+
+	out := filepath.Join(dir, "out")
+	var buf bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	err := runCompare(ctx, strings.NewReader(""), &buf, compareOpts{
+		model: model, profile: "standard", manifestSrc: mp, outDir: out, yes: true,
+		engineBin: map[string]string{"engine-a": bin, "engine-b": bin}, key: pub, readyInterval: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	read := func(name string) schema.Run {
+		b, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r schema.Run
+		if err := json.Unmarshal(b, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	a, b := read("engine-a.run.json"), read("engine-b.run.json")
+	if a.Failure == nil || (a.Failure.Class != schema.FailOOM && a.Failure.Class != schema.FailCrash) {
+		t.Fatalf("engine A failure = %+v", a.Failure)
+	}
+	if a.Complete || len(a.Scenarios) == 0 || a.Fidelity == nil || a.Tasks == nil {
+		t.Fatalf("engine A lost data: complete=%v scenarios=%d fidelity=%v tasks=%v", a.Complete, len(a.Scenarios), a.Fidelity, a.Tasks)
+	}
+	if len(a.Perf) == 0 {
+		t.Fatal("engine A lost its perf data")
+	}
+	var a4 *schema.ConcurrencyResult
+	for i := range a.Concurrency {
+		if a.Concurrency[i].C == 4 {
+			a4 = &a.Concurrency[i]
+		}
+	}
+	if a4 == nil || a4.Skipped == nil || *a4.Skipped != schema.SkipError {
+		t.Fatalf("engine A c=4 = %+v", a4)
+	}
+	if b.Failure != nil || !b.Complete || len(b.Perf) == 0 {
+		t.Fatalf("engine B did not run: failure=%+v complete=%v perf=%d", b.Failure, b.Complete, len(b.Perf))
+	}
+	var b8 *schema.ConcurrencyResult
+	for i := range b.Concurrency {
+		if b.Concurrency[i].C == 8 {
+			b8 = &b.Concurrency[i]
+		}
+	}
+	if b8 == nil || b8.Skipped != nil {
+		t.Fatalf("engine B c=8 = %+v", b8)
 	}
 }
 

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/prompt"
@@ -35,6 +36,11 @@ type Config struct {
 	// GPUCheck counts other GPU compute processes before P2 and before P6 (BENCHMARK_SPEC §2.1). nil = skipped
 	// (remote engine, tests).
 	GPUCheck func(ctx context.Context, hw *schema.Hardware, when string)
+	// Sweep restrictions (suite 1.6). Zero/empty means the profile default.
+	MaxConcurrency int   // cap the concurrency sweep at this level
+	Concurrency    []int // explicit concurrency levels
+	MaxContext     int   // cap the deepest context tested, tokens
+	Depths         []int // explicit deep-context levels; 0 is the base marker and is ignored here
 }
 
 // Runner executes a profile.
@@ -70,6 +76,8 @@ func (r *Runner) phaseFor(id string) Phase {
 		return WarmupPhase{}
 	case P3:
 		return PerfPhase{}
+	case P3b:
+		return DepthPhase{}
 	case P4:
 		return ConcPhase{}
 	case P5:
@@ -99,14 +107,24 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 		Adapter: busy, Prompts: c.Prompts, Clock: c.Clock, Run: run, RunID: c.RunID,
 		Planner: NewPlanner(c.Clock, def), Profile: def, Progress: c.Progress, Tele: c.Tele,
 		GPUCheck: c.GPUCheck, busy: busy,
+		MaxConcurrency: c.MaxConcurrency, Concurrency: c.Concurrency,
+		MaxContext: c.MaxContext, Depths: c.Depths,
 	}
+	// Hold the risky tail's nominal budget back so earlier phases cannot consume the whole cap.
+	var tail time.Duration
+	for _, id := range def.Phases {
+		if id == P3b || id == P4 {
+			tail += def.Budgets[id]
+		}
+	}
+	env.Planner.ReserveTail(tail)
 	env.Loader = adapters.LoaderFor(c.Adapter) // nil when the engine has no counters: no idle wait, no contamination diff
 	var runErr error
 loop:
 	for _, id := range def.Phases {
 		ph := r.phaseFor(id)
 		env.phase = id
-		busy.sequential.Store(id == P3) // engine-global counters may be attributed to a request only here (§5)
+		busy.sequential.Store(id == P3 || id == P3b) // engine-global counters may be attributed to a request only here (§5)
 		env.Planner.BeginPhase(id)
 		if c.Tele != nil {
 			c.Tele.SetPhase(id)

@@ -33,6 +33,9 @@ func (DetectPhase) Run(ctx context.Context, e *Env) error {
 	if e.Run.Engine.Flags == nil {
 		e.Run.Engine.Flags, e.Run.Engine.FlagsExtra = pre.Flags, pre.FlagsExtra
 	}
+	if e.Run.Engine.Slots == 0 {
+		e.Run.Engine.Slots = pre.Slots // launch flags may state the configured limit
+	}
 	if e.Run.Engine.WrapperChain == nil {
 		e.Run.Engine.WrapperChain = []schema.WrapperLink{}
 	}
@@ -169,8 +172,14 @@ func medianOf(vals []float64) float64 {
 	return Percentile(s, 0.5)
 }
 
-// PerfItems builds the P3 item list for a profile (BENCHMARK_SPEC §6.3).
+// PerfItems builds the full perf item list (base + depth) for a profile. The runner splits it:
+// base items stay in P3, depth items move to P3b (BENCHMARK_SPEC §6.3, suite 1.6).
 func PerfItems(def ProfileDef) []Item {
+	return append(BasePerfItems(def), DepthPerfItems(def)...)
+}
+
+// BasePerfItems are the required, cheap perf tests that stay early in the run.
+func BasePerfItems(def ProfileDef) []Item {
 	base := def.Reps["base"]
 	items := []Item{
 		{ID: "pp512", Tests: []string{"pp512"}, Kind: "pp", PromptTokens: 512, GenTokens: 1, Reps: base, Required: true, Priority: 0},
@@ -179,6 +188,13 @@ func PerfItems(def ProfileDef) []Item {
 	if def.Name != schema.ProfileQuick {
 		items = append(items, Item{ID: "pp2048", Tests: []string{"pp2048"}, Kind: "pp", PromptTokens: 2048, GenTokens: 1, Reps: base, Priority: 2})
 	}
+	return items
+}
+
+// DepthPerfItems are the deep-context tests. They run after P5/P6/P7 so a depth OOM cannot lose the
+// accuracy data. Depths are ascending; the phase runs them as a staircase.
+func DepthPerfItems(def ProfileDef) []Item {
+	var items []Item
 	for i, d := range def.Depths {
 		req := false
 		for _, rd := range def.RequiredDepths {
@@ -186,7 +202,7 @@ func PerfItems(def ProfileDef) []Item {
 		}
 		pri := i + 1
 		if !req {
-			pri++ // pp2048 sits between the required depth and deeper optional ones
+			pri++
 		}
 		reps := def.repsForDepth(d)
 		items = append(items, Item{
@@ -196,6 +212,26 @@ func PerfItems(def ProfileDef) []Item {
 		})
 	}
 	return items
+}
+
+// depthItems applies --depths to the profile's depth list. An explicit list may add a depth the
+// profile does not contain (e.g. 256k); 0 is the base marker and is ignored here. --max-context is
+// applied by DepthPhase so an excluded depth is still explained as skipped: ctx.
+func (e *Env) depthItems() []Item {
+	def := e.Profile
+	if len(e.Depths) > 0 {
+		var depths []int
+		seen := map[int]bool{}
+		for _, d := range e.Depths {
+			if d > 0 && !seen[d] {
+				seen[d] = true
+				depths = append(depths, d)
+			}
+		}
+		sort.Ints(depths)
+		def.Depths = depths
+	}
+	return DepthPerfItems(def)
 }
 
 // errNoUsablePerf marks a perf sweep that ran but produced no publishable rate. It uses the runner's
@@ -208,7 +244,7 @@ type PerfPhase struct{}
 func (PerfPhase) ID() string { return P3 }
 func (PerfPhase) Run(ctx context.Context, e *Env) error {
 	var runnable []Item
-	for _, it := range PerfItems(e.Profile) {
+	for _, it := range BasePerfItems(e.Profile) {
 		limit := e.NCtx
 		if limit > 0 && e.ModelMax > 0 && e.ModelMax < limit {
 			limit = e.ModelMax
@@ -231,11 +267,122 @@ func (PerfPhase) Run(ctx context.Context, e *Env) error {
 	if err != nil {
 		return err
 	}
-	e.recheckDepthZero(ctx)
 	if noUsablePerf(e.Run.Perf[start:]) {
 		return errNoUsablePerf
 	}
 	return nil
+}
+
+// DepthPhase (P3b) runs the deep-context tests after the accuracy phases. It is an ascending
+// staircase: the first failing depth is marked failed and every deeper depth is engine_limit; the
+// phase itself succeeds so the run keeps P0-P3/P5-P7 (BENCHMARK_SPEC §6.3, suite 1.6).
+type DepthPhase struct{}
+
+func (DepthPhase) ID() string { return P3b }
+func (DepthPhase) Run(ctx context.Context, e *Env) error {
+	items := e.depthItems()
+	if len(items) == 0 {
+		return nil
+	}
+	limit := e.NCtx
+	if e.ModelMax > 0 && (limit == 0 || e.ModelMax < limit) {
+		limit = e.ModelMax
+	}
+	var runnable []Item
+	for _, it := range items {
+		if e.MaxContext > 0 && it.Depth > e.MaxContext {
+			e.SkipTests("perf", it, schema.SkipCtx)
+			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanSkip,
+				Reason: schema.SkipCtx, Detail: fmt.Sprintf("context limit %s", depthLabel(e.MaxContext))})
+			e.Emit("item", it.ID, fmt.Sprintf("depth %s: skipped (context limit %s)", depthLabel(it.Depth), depthLabel(e.MaxContext)), 0, len(items))
+			continue
+		}
+		if limit > 0 && it.PromptTokens+it.GenTokens > limit {
+			e.SkipTests("perf", it, schema.SkipCtx)
+			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanSkip,
+				Reason: schema.SkipCtx, Detail: fmt.Sprintf("context limit %s", depthLabel(limit))})
+			e.Emit("item", it.ID, fmt.Sprintf("depth %s: skipped (context limit %s)", depthLabel(it.Depth), depthLabel(limit)), 0, len(items))
+			continue
+		}
+		if it.Depth > 0 {
+			if fit := e.fitsDepth(it.Depth, it.GenTokens); fit.Known && !fit.OK {
+				e.SkipTests("perf", it, schema.SkipVRAM)
+				e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, EstGB: fit.NeedGB,
+					Decision: schema.PlanSkip, Reason: schema.SkipVRAM, Detail: fit.Detail})
+				e.Emit("item", it.ID, fitLine("depth "+depthLabel(it.Depth), fit), 0, len(items))
+				continue
+			}
+		}
+		runnable = append(runnable, it)
+	}
+	done := 0
+	for i, it := range runnable {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		d := e.Planner.Plan(it, 0)
+		if !d.Run {
+			e.SkipTests("perf", it, d.Reason)
+			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanSkip, Reason: d.Reason})
+			continue
+		}
+		done++
+		e.Emit("item", it.ID, fmt.Sprintf("depth %s x%d", depthLabel(it.Depth), d.Reps), done, len(runnable))
+		err := e.runPerfItem(ctx, it, d.Reps)
+		if err == nil {
+			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanRun})
+			continue
+		}
+		if errors.Is(err, ErrCap) {
+			return ErrCap
+		}
+		e.markPerfFailed(it, err)
+		e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanFailed,
+			Reason: schema.SkipError, Detail: err.Error()})
+		for _, rest := range runnable[i+1:] {
+			e.SkipTests("perf", rest, schema.SkipEngineLimit)
+			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: rest.Depth, Decision: schema.PlanSkip,
+				Reason: schema.SkipEngineLimit, Detail: fmt.Sprintf("after depth %s failed", depthLabel(it.Depth))})
+		}
+		e.Run.Complete = false
+		msg := fmt.Sprintf("depth %s: failed (%v); deeper depths skipped (engine_limit)", depthLabel(it.Depth), err)
+		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, msg)
+		e.Emit("item", it.ID, msg, done, len(runnable))
+		return nil
+	}
+	e.recheckDepthZero(ctx)
+	return nil
+}
+
+// markPerfFailed turns the item's already-recorded results (or new placeholders) into explicit
+// "error" skips, so a failed depth is visible instead of looking like a measurement.
+func (e *Env) markPerfFailed(it Item, cause error) {
+	want := map[string]bool{}
+	for _, t := range it.Tests {
+		want[t] = true
+	}
+	found := map[string]bool{}
+	reason := schema.SkipError
+	for i := range e.Run.Perf {
+		pr := &e.Run.Perf[i]
+		if !want[pr.Test] {
+			continue
+		}
+		found[pr.Test] = true
+		pr.Skipped = &reason
+		pr.PP, pr.TG = nil, nil
+	}
+	for _, t := range it.Tests {
+		if found[t] {
+			e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: t, Reason: reason})
+			continue
+		}
+		e.Run.Perf = append(e.Run.Perf, schema.PerfResult{Test: t, Depth: it.Depth, Reps: []schema.Rep{},
+			TimingSource: "client", Skipped: &reason})
+		e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: t, Reason: reason})
+	}
+	e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+		fmt.Sprintf("perf %s: %v", it.ID, cause))
 }
 
 // depthDecayBand is the server's plausibility threshold: a deeper context may not decode faster than
@@ -342,7 +489,7 @@ func (e *Env) runPerfItem(ctx context.Context, it Item, reps int) error {
 		return err
 	}
 	afford := func() bool {
-		return e.Planner.Elapsed()+time.Duration(reps)*e.Planner.RepCost(it)+idleMaxWait/10 <= e.Planner.capD
+		return e.Planner.Elapsed()+time.Duration(reps)*e.Planner.RepCost(it)+idleMaxWait/10 <= e.Planner.cap()
 	}
 	check, contaminated, err := e.guarded(ctx, it.ID, afford, run)
 	e.recordPerf(it, out, smp, unstable, check, contaminated)
@@ -366,7 +513,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	var out []schema.Rep
 	var smp []Samples
 	measure := func() error {
-		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.capD {
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() {
 			return ErrCap
 		}
 		text, est, err := e.BuildPrompt(ctx, it.PromptTokens, "prose")
@@ -418,7 +565,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	// P2. If it is more than ~5% below the second, drop it and take one more. If the cap leaves no room
 	// for the replacement, do not publish the cold sample.
 	if it.Depth == 0 && len(out) >= 2 && firstRepCold(out, it) {
-		if e.Planner.Elapsed()+e.Planner.RepCost(it) <= e.Planner.capD {
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) <= e.Planner.cap() {
 			out, smp = out[1:], smp[1:]
 			if err := run(1); err != nil {
 				return out, smp, nil, err
@@ -431,7 +578,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	// High-spread retry: stalled reps are not a property of the engine.
 	extra := 0
 	for spreadHigh(out, it) && extra < perfExtraReps {
-		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.capD {
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() {
 			return out, smp, wildReasons(out, it, "time cap reached before an extra rep"), nil
 		}
 		if err := run(1); err != nil {
@@ -671,26 +818,134 @@ type ConcPhase struct{}
 
 func (ConcPhase) ID() string { return P4 }
 func (ConcPhase) Run(ctx context.Context, e *Env) error {
-	var runnable []Item
-	for _, it := range ConcItems(e.Profile) {
-		if e.Slots > 0 && it.Conc > e.Slots {
-			e.SkipTests("conc", it, schema.SkipSlots)
-			continue
+	items := e.concItems()
+	if len(items) == 0 {
+		return nil
+	}
+	// Respect the engine's configured concurrency first. An engine set up for one request is not a
+	// broken c=8 engine: running c=8 would measure its queue, not its concurrency, so report the
+	// configuration limit and skip the rest (BENCHMARK_SPEC §6.4, suite 1.6).
+	var slotSkipped []int
+	if e.Slots > 0 {
+		for _, it := range items {
+			if it.Conc > e.Slots {
+				slotSkipped = append(slotSkipped, it.Conc)
+			}
+		}
+	}
+	if len(slotSkipped) > 0 {
+		line := fmt.Sprintf("concurrency: engine limit %d; c=%s skipped", e.Slots, joinInts(slotSkipped))
+		e.Emit("item", "concurrency-limit", line, 0, len(items))
+		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+			"concurrency: limited by engine configuration (slots="+itoa(e.Slots)+"); c="+joinInts(slotSkipped)+" skipped")
+	}
+	handled := map[int]bool{}
+	done := 0
+	for i, it := range items {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		// cost model: prefill is serial; decode assumed to degrade as c^0.7 until measured
 		c := float64(it.Conc)
 		it.Cost = e.Planner.ReqCost(512*it.Conc, 0) + time.Duration(
 			256*pow07(c)/e.Planner.TGRate(512)*float64(time.Second))
-		runnable = append(runnable, it)
+		if e.Slots > 0 && it.Conc > e.Slots {
+			e.SkipTests("conc", it, schema.SkipSlots)
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
+				Decision: schema.PlanSkip, Reason: schema.SkipSlots, Detail: fmt.Sprintf("engine limit %d", e.Slots)})
+			handled[i] = true
+			continue
+		}
+		if e.MaxConcurrency > 0 && it.Conc > e.MaxConcurrency {
+			e.SkipTests("conc", it, schema.SkipRestricted)
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
+				Decision: schema.PlanSkip, Reason: schema.SkipRestricted, Detail: fmt.Sprintf("--max-concurrency %d", e.MaxConcurrency)})
+			e.Emit("item", it.ID, fmt.Sprintf("concurrency %d: skipped (--max-concurrency %d)", it.Conc, e.MaxConcurrency), done, len(items))
+			handled[i] = true
+			continue
+		}
+		// c=1 is never gated on an estimate: the model is already loaded and serving. c>=2 gets a
+		// conservative VRAM/RAM preflight.
+		if it.Conc >= 2 {
+			if fit := e.fitsConcurrency(it.Conc); fit.Known && !fit.OK {
+				e.SkipTests("conc", it, schema.SkipVRAM)
+				e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc, EstGB: fit.NeedGB,
+					Decision: schema.PlanSkip, Reason: schema.SkipVRAM, Detail: fit.Detail})
+				e.Emit("item", it.ID, fitLine(fmt.Sprintf("concurrency %d", it.Conc), fit), done, len(items))
+				handled[i] = true
+				continue
+			}
+		}
+		d := e.Planner.Plan(it, 0)
+		if !d.Run {
+			e.SkipTests("conc", it, d.Reason)
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
+				Decision: schema.PlanSkip, Reason: d.Reason})
+			handled[i] = true
+			continue
+		}
+		done++
+		e.Emit("item", it.ID, fmt.Sprintf("c=%d", it.Conc), done, len(items))
+		err := e.runConc(ctx, it.Conc)
+		if err == nil {
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc, Decision: schema.PlanRun})
+			continue
+		}
+		if errors.Is(err, ErrCap) {
+			return ErrCap
+		}
+		e.SkipTests("conc", it, schema.SkipError)
+		e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
+			Decision: schema.PlanFailed, Reason: schema.SkipError, Detail: err.Error()})
+		for j := i + 1; j < len(items); j++ {
+			if handled[j] {
+				continue
+			}
+			e.SkipTests("conc", items[j], schema.SkipEngineLimit)
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: items[j].Conc,
+				Decision: schema.PlanSkip, Reason: schema.SkipEngineLimit, Detail: fmt.Sprintf("after c=%d failed", it.Conc)})
+			handled[j] = true
+		}
+		e.Run.Complete = false
+		msg := fmt.Sprintf("concurrency %d: failed (%v); higher levels skipped (engine_limit)", it.Conc, err)
+		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, msg)
+		e.Emit("item", it.ID, msg, done, len(items))
+		return nil
 	}
-	done := 0
-	return e.Planner.Schedule(ctx, runnable,
-		func(it Item, _ int) error {
-			done++
-			e.Emit("item", it.ID, fmt.Sprintf("c=%d", it.Conc), done, len(runnable))
-			return e.runConc(ctx, it.Conc)
-		},
-		func(it Item, reason string) { e.SkipTests("conc", it, reason) })
+	return nil
+}
+
+// concItems applies --concurrency (explicit levels) and returns ascending items.
+func (e *Env) concItems() []Item {
+	levels := e.Profile.ConcLevels
+	if len(e.Concurrency) > 0 {
+		levels = e.Concurrency
+	}
+	seen := map[int]bool{}
+	var out []Item
+	for _, c := range levels {
+		if c <= 0 || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, Item{
+			ID: fmt.Sprintf("conc_c%d", c), Tests: []string{fmt.Sprintf("conc_c%d", c)}, Kind: "conc",
+			Conc: c, PromptTokens: 512, GenTokens: 256, Reps: 1, Required: c == 1,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Conc < out[j].Conc })
+	for i := range out {
+		out[i].Priority = i
+	}
+	return out
+}
+
+func joinInts(xs []int) string {
+	parts := make([]string, len(xs))
+	for i, x := range xs {
+		parts[i] = itoa(x)
+	}
+	return strings.Join(parts, ",")
 }
 
 func pow07(c float64) float64 {
@@ -708,13 +963,22 @@ func (e *Env) runConc(ctx context.Context, c int) error {
 		return err
 	}
 	afford := func() bool {
-		return e.Planner.Elapsed()+e.Planner.ReqCost(512*c, 0)+time.Duration(256/e.Planner.TGRate(512)*float64(time.Second))+idleMaxWait/10 <= e.Planner.capD
+		return e.Planner.Elapsed()+e.Planner.ReqCost(512*c, 0)+time.Duration(256/e.Planner.TGRate(512)*float64(time.Second))+idleMaxWait/10 <= e.Planner.cap()
 	}
 	check, contaminated, err := e.guarded(ctx, "conc", afford, run)
 	if err != nil {
 		return err
 	}
 	res.ContaminationCheck, res.Contaminated = check, contaminated
+	if res.ConcurrencyNotReached {
+		peak := 0
+		if res.PeakInFlight != nil {
+			peak = *res.PeakInFlight
+		}
+		msg := fmt.Sprintf("concurrency c=%d: engine served peak %d of %d; not published as a c=%d result",
+			c, peak, c, c)
+		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, msg)
+	}
 	e.Run.Concurrency = append(e.Run.Concurrency, res)
 	return nil
 }

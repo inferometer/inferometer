@@ -26,14 +26,22 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P0 Detect + engine probe + token calibration | 0:45 | §2, §5 |
 | P1 Microbench (RAM, VRAM, PCIe) | 0:45 | §3 |
 | P2 Warmup | 0:15 | §6 |
-| P3 Perf sweep (pp/tg × depth) | 4:00 | §6 |
-| P4 Concurrency sweep | 1:30 | §6.4 |
+| P3 Base perf sweep (`pp512`, `tg128`, `pp2048`) | 2:30 | §6.3 |
 | P5 Scenarios | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
 | P7 Task suite | 3:30 | §8 |
+| P3b Deep-context sweep (`pp512@dN`, `tg128@dN`) | 2:00 | §6.3 |
+| P4 Concurrency sweep | 1:30 | §6.4 |
 | Upload | 0:15 | |
 
 Telemetry (§4) runs during all phases, and every sample is tagged with its phase.
+
+**Risky sweeps run last (suite 1.6).** Deep context and concurrency are the phases most likely to
+OOM a home GPU. The required base perf tests run early; the accuracy phases (P5/P6/P7) run before
+the risky sweeps; then P3b runs ascending depths and P4 ascending concurrency levels. A crash in
+P3b/P4 therefore leaves the earlier perf and all accuracy data intact in an uploadable
+`complete:false` run. The planner reserves P3b+P4's nominal budgets up front so earlier phases
+cannot starve them (§10).
 
 ---
 
@@ -207,7 +215,7 @@ ramping after the first request, and measuring d0 while they are still cold unde
 and can make a deeper context look faster than d0. The stable rate seeds the planner. If the cap is reached first,
 the latest rate is used and the perf sweep proceeds (the run is not failed for a slow clock ramp).
 
-### 6.3 Perf sweep (P3)
+### 6.3 Base perf (P3) and deep-context sweep (P3b)
 Test ids follow the `llama-bench` convention, so numbers are familiar:
 
 | Test id | Prompt tokens | Gen tokens | Reps (std) |
@@ -226,6 +234,34 @@ Otherwise it is approximated from TTFT of the (N+512)-token prompt minus the pre
 Depths over the server's `n_ctx` are skipped and marked `skipped: ctx`. Each test stores median, min, max, stdev and per-rep values.
 Tests with at least 2 reps also store a repeatability verdict (§6.6).
 
+**Base perf is separate from the depth sweep (suite 1.6).** `pp512`, `tg128` and `pp2048` stay in P3
+early in the run. The `@dN` pairs run in P3b, after P5/P6/P7. This keeps the headline numbers and the
+accuracy data even when a deep prefill OOMs the engine.
+
+**Depth preflight.** Before sending a depth, the client estimates
+`weights + kv_bytes_per_token × (d + gen) + activation_scratch` and compares it with usable memory
+(90% of VRAM, and of RAM for CPU/offloaded layers, split by `engine.gpu_layers_frac`). Weights come
+from the GGUF tensor bytes or `params × 2` when only a parameter count is known; KV geometry comes
+from the GGUF attention metadata, with a conservative 256 KiB/token when it is unknown. An unknown
+weight size is assumed to be half of usable memory. If the estimate cannot fit, the depth is skipped
+with `skipped: vram` **without sending a request**; the estimate and decision are written to
+`depth_plan: [{depth, est_gb, decision, reason, detail}]`. Depths beyond `--max-context` or the served
+context are `skipped: ctx`. Base perf and d0 are never gated on an estimate. Example: a 30B-class
+model at 256k context has ~64 GiB of KV cache alone and is skipped on a 16 GB GPU (the 256k case is
+covered by the tests, including an explicit `--depths 256k`).
+
+**Ascending staircase.** Depths run in ascending order. The first failure (OOM, crash, HTTP error)
+marks that depth `skipped: error` and **all deeper depths** `skipped: engine_limit`; the failed depth
+is not retried and the 3-consecutive-failure rule does not apply. The phase ends successfully, so
+the run finishes with P0–P3/P5–P7 intact and is uploadable with `complete:false`; in compare mode the
+session still records `failure.class = oom|crash`. One line per skip is printed, e.g.
+`depth 32k: skipped (VRAM estimate 17.4 GB vs 12.0 GB)`.
+
+**Restrictions.** `--depths 0,4k,16k,256k` selects the deep-context levels (0 is the base marker;
+base items always run) and `--max-context N` caps the deepest depth and, in compare mode, the context
+size used to launch engines. Both are recorded in `provenance.restrictions`; a restricted run is
+valid for the levels it ran.
+
 **Depth-0 rule (suite 1.5).** d0 is measured after the steady-state warmup of §6.2. If the first d0 rep is still more
 than 5% below the second, it is discarded and one more rep is taken. After the depth sweep, if `tg128` is below a
 deeper `tg128@dN` by more than the 15% depth-decay band, d0 is re-measured once with the engine warm; if it still
@@ -240,11 +276,41 @@ publishing a stalled rep as the median.
 ### 6.4 Concurrency sweep (P4)
 `c ∈ {1, 2, 4, 8}` (full adds 16 and 32). Each of the c streams gets a 512-token unique prompt and generates 256. Launches are staggered by 0.
 Metrics: aggregate tg throughput (Σ tokens / wall), per-stream tg p50, TTFT p50/p99. Skip values of c above the engine's reported
-slots (llama.cpp `total_slots`) and record `skipped: slots`. Each level records `peak_in_flight`: the most streams the engine was
+slots and record `skipped: slots`. Each level records `peak_in_flight`: the most streams the engine was
 serving at once (a stream counts from its first byte received until its last, not from the moment it was sent, so an engine that
 serializes requests shows a peak below c), and the engine's running-requests gauge where `/metrics` or `/slots` exposes it (suite 1.3). A level whose
 peak is below c is marked `concurrency_not_reached` and kept out of concurrency rankings. This is where batched engines (vLLM/SGLang) show their advantage, so
 rankings must split by concurrency.
+
+**Engine-configured concurrency (suite 1.6).** The sweep respects the engine's own limit instead of
+publishing queueing as concurrency. The client reads the limit from the probe where the engine
+exposes it: llama.cpp `/props` `total_slots`/`n_slots`, vLLM config metrics (`max_num_seqs`),
+SGLang `/get_server_info` `max_running_requests`, TGI `/info` `max_concurrent_requests`, Ollama
+`/api/show` `num_parallel`, TabbyAPI `parameters.max_batch_size`, and the launch flags the client
+already parsed. If the limit is 1, only c=1 runs and c=2/4/8 are `skipped: slots`; the run stays
+`complete` for the levels it ran and prints `concurrency: engine limit 1; c=2,4,8 skipped`. An
+external engine's configuration is never changed; the limit is detected, respected and explained
+(`engine.slots` plus a detection warning "limited by engine configuration"). When the limit is
+unknown, the VRAM fit check and the ascending staircase decide. If a level runs but the engine's own
+running gauge never reaches c, the result is `concurrency_not_reached` (kept out of rankings), never
+a published c-level number.
+
+**Concurrency preflight.** Before c≥2, estimate `weights + c × kv_bytes_per_token × ctx + c ×
+activation_scratch` against usable memory (90% of VRAM, plus RAM for offloaded layers). c=1 is never
+skipped on an estimate: the model is already running. An unfittable level is `skipped: vram` without
+sending a request, and the estimate/decision is written to
+`concurrency_plan: [{c, est_gb, decision, reason, detail}]`. A line is printed, e.g.
+`concurrency 8: skipped (VRAM estimate 15.2 GB vs 12.0 GB free)`.
+
+**Ascending staircase.** Levels run ascending. The first failure marks that level `skipped: error`
+and every higher level `skipped: engine_limit`; the level is not retried and the 3-consecutive rule
+does not turn the sweep into `ErrEngineDead`. The phase ends successfully, leaving P0–P3/P5–P7 in
+the uploadable partial run; compare records `failure.class = oom|crash` when the process died and
+continues with the next engine.
+
+**Restrictions.** `--max-concurrency N` caps the sweep and `--concurrency 1,2,4` selects explicit
+levels. Both are recorded in `provenance.restrictions`; excluded levels are `skipped: restricted`
+(never a failure), and the run remains valid for the levels it ran.
 
 ### 6.5 Scenarios (P5)
 Each scenario is a fixed script of requests built from the corpus, about 20–40 s each in standard:
@@ -544,6 +610,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
 4. The task phase computes `items_per_family = clamp(floor(budget / mean_item_cost / n_families), 8, 40)`.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
 6. Every skip is recorded so the server only compares tests that ran.
+7. The risky tail (P3b depth + P4 concurrency) is reserved up front: earlier phases plan against
+   `cap − (P3b budget + P4 budget)`, and the reserve is released when P3b starts. The tail still gets
+   its nominal budget plus rollover, but cannot be starved by P0–P7. Within P3b/P4 the staircase rules
+   of §6.3/§6.4 replace the 3-consecutive-failure abort: the first failed level/depth ends that sweep
+   with `engine_limit` skips, and the run keeps the earlier data.
 
 ---
 
@@ -646,6 +717,13 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   evidence of an install problem, not as evidence about engine support.
 - `--sweep`: for llama.cpp-family engines, run a small flag grid (flash attention on/off, KV q8_0 vs f16, ubatch
   512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile.
+- **Sweep restrictions (suite 1.6).** `--max-concurrency N`, `--concurrency 1,2,4`, `--depths 0,4k,16k`
+  and `--max-context N` apply to every engine. `--max-context` also caps the context size used to launch
+  engines when it is lower than the profile-derived context (the cap is printed). All four are recorded
+  in each run's `provenance.restrictions`; a restricted run is valid for the levels it ran, and missing
+  levels are skips, not failures. If an engine dies during P3b/P4, its partial run (P0–P3/P5–P7 plus the
+  levels that completed) is kept with `complete:false` and the classified `failure`, and the compare
+  session still runs the next engine.
 - **Provenance (audit only).** Each run document records `provenance`: the id and sha256 of the engine profile that matched, in compare mode
   the sha256 and `key_id` of the verified manifest plus the engine entry used (`id`, `pin`, `install_kind`, asset names and sha256,
   launch template, ready path, `channel`, `resolved_tag`, `resolved_version`, `checksum_source` and fallback), and the executed launch argv
@@ -677,6 +755,17 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   cheap. This is MINOR: prompts, item ids and formulas are unchanged. It corrects d0 numbers that were measured before
   the engine reached steady state, and replaces a stalled two-rep median with a stable one or an explicit unstable skip;
   those corrections stay comparable within MAJOR 1 under the same rule as suites 1.3 and 1.4.
+- **Suite 1.6** makes the run durable on home GPUs. The risky sweeps move to the end of the profile:
+  base perf stays in P3, then P5/P6/P7 (accuracy), then P3b deep context and P4 concurrency. Each
+  concurrency level and depth gets a conservative memory preflight (`skipped: vram`, recorded in
+  `concurrency_plan`/`depth_plan`) and runs as an ascending staircase: the first failure marks that
+  level and all higher/deeper levels `engine_limit` instead of aborting the phase. Engine-configured
+  concurrency is respected (`engine.slots`; `skipped: slots`), and a level the engine cannot actually
+  reach is `concurrency_not_reached`, not published as a c-level result. New flags
+  `--max-concurrency`, `--concurrency`, `--max-context` and `--depths` are recorded in
+  `provenance.restrictions`. This is MINOR: no prompt, test id or formula changes; it changes the
+  order of measurement and replaces crashes with explainable skips, so existing numbers stay
+  comparable within MAJOR 1 under the same rule as suites 1.3–1.5.
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

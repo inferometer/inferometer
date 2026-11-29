@@ -20,7 +20,7 @@ import (
 var (
 	ValidModes          = []Mode{ModeRun, ModeCompare}
 	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull}
-	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError}
+	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout}
 )
 
@@ -135,6 +135,18 @@ func (v *validator) contam(field, check string) {
 	case "", ContamOK, ContamRemeasured, ContamContaminated, ContamUnavailable:
 	default:
 		v.add(field+".contamination_check", "must be ok, remeasured, contaminated or unavailable")
+	}
+}
+
+// planDecision validates a concurrency/depth plan verdict and its reason.
+func planDecision(v *validator, field, decision, reason string) {
+	switch decision {
+	case PlanRun, PlanSkip, PlanFailed:
+	default:
+		v.add(field+".decision", "must be run, skip or failed")
+	}
+	if reason != "" && !inStrings(ValidSkipReasons, reason) {
+		v.add(field+".reason", "unknown skip reason %q", reason)
 	}
 }
 
@@ -380,6 +392,18 @@ func (r *Run) Validate() error {
 		if c.Contaminated && c.ContaminationCheck != ContamContaminated {
 			v.add(f+".contaminated", "requires contamination_check %q", ContamContaminated)
 		}
+	}
+	for i, p := range r.ConcurrencyPlan {
+		f := fmt.Sprintf("concurrency_plan[%d]", i)
+		v.nonNeg(f+".c", p.C, 100000)
+		v.num(f+".est_gb", p.EstGB, 0)
+		planDecision(v, f, p.Decision, p.Reason)
+	}
+	for i, p := range r.DepthPlan {
+		f := fmt.Sprintf("depth_plan[%d]", i)
+		v.nonNeg(f+".depth", p.Depth, maxDepth)
+		v.num(f+".est_gb", p.EstGB, 0)
+		planDecision(v, f, p.Decision, p.Reason)
 	}
 	for i, s := range r.Scenarios {
 		f := fmt.Sprintf("scenarios[%d]", i)
@@ -696,6 +720,24 @@ func (p *Provenance) validate(v *validator) {
 	for i, a := range p.LaunchArgv {
 		if len(a) > MaxLaunchArgvLen {
 			v.add(fmt.Sprintf("provenance.launch_argv[%d]", i), "longer than %d bytes", MaxLaunchArgvLen)
+		}
+	}
+	if r := p.Restrictions; r != nil {
+		if r.MaxConcurrency < 0 || r.MaxConcurrency > 100000 {
+			v.add("provenance.restrictions.max_concurrency", "must be within 0..100000")
+		}
+		if r.MaxContext < 0 || r.MaxContext > maxDepth*4 {
+			v.add("provenance.restrictions.max_context", "must be within 0..%d", maxDepth*4)
+		}
+		for i, c := range r.Concurrency {
+			if c < 0 || c > 100000 {
+				v.add(fmt.Sprintf("provenance.restrictions.concurrency[%d]", i), "must be within 0..100000")
+			}
+		}
+		for i, d := range r.Depths {
+			if d < 0 || d > maxDepth {
+				v.add(fmt.Sprintf("provenance.restrictions.depths[%d]", i), "must be within 0..%d", maxDepth)
+			}
 		}
 	}
 }

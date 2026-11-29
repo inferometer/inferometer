@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,10 +86,17 @@ type runOpts struct {
 	// compare mode: the argv the client executed (audit trail only; scrubbed into run.provenance)
 	launchArgv []string
 	// launchedPID is the engine process the client started (compare mode), known without process inspection.
-	launchedPID    int32
+	launchedPID int32
+	// launchedEnv is the engine's launch environment (compare mode), used for env-configured limits.
+	launchedEnv    []string
 	inspectProcess bool
 	engineBackend  string
 	server         string
+	// Sweep restrictions (suite 1.6): recorded in provenance and enforced by the runner.
+	maxConcurrency int
+	concurrency    []int
+	maxContext     int
+	depths         []string
 }
 
 func init() {
@@ -125,6 +134,10 @@ func init() {
 	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
 	f.StringVar(&o.engineName, "engine-name", "", "override the detected engine name (e.g. polystrata when the API reports strata)")
 	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (or INFEROMETER_SERVER)")
+	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N (0 = profile default)")
+	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile)")
+	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens (0 = profile/model limit)")
+	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile)")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -149,6 +162,82 @@ func ask(r *bufio.Reader, w io.Writer, label, def string) string {
 		return line
 	}
 	return def
+}
+
+// parseDepths accepts tokens like "0", "4096", "4k", "16k", "256k" and returns the distinct values in
+// ascending order. 0 is kept: it is the base-perf marker in an explicit list.
+func parseDepths(in []string) ([]int, error) {
+	seen := map[int]bool{}
+	var out []int
+	for _, s := range in {
+		for _, part := range strings.Split(s, ",") {
+			part = strings.TrimSpace(strings.ToLower(part))
+			if part == "" {
+				continue
+			}
+			mult := 1
+			if strings.HasSuffix(part, "k") {
+				mult = 1024
+				part = strings.TrimSuffix(part, "k")
+			}
+			n, err := strconv.Atoi(part)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("invalid --depths value %q (use 0, 4096, 4k, 16k, 256k)", part)
+			}
+			n *= mult
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	sort.Ints(out)
+	return out, nil
+}
+
+// slotsFromFlags reads a configured concurrency limit from the engine launch flags the client already
+// parsed (BENCHMARK_SPEC §2.4). The engine's API wins when it reports one; this covers endpoint runs
+// where the user passed --engine-cmd but the engine exposes no limit.
+func slotsFromFlags(flags map[string]any) int {
+	for _, k := range []string{"max_num_seqs", "parallel", "conversation_cache_slots", "batch_slots", "max_concurrent_requests"} {
+		switch v := flags[k].(type) {
+		case int:
+			if v > 0 {
+				return v
+			}
+		case int64:
+			if v > 0 {
+				return int(v)
+			}
+		case float64:
+			if v > 0 {
+				return int(v)
+			}
+		case string:
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+// slotsFromEnv reads a concurrency limit configured only by environment (Ollama and llama.cpp both
+// accept one). The engine's probe wins when it reports a value.
+func slotsFromEnv(env []string) int {
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "OLLAMA_NUM_PARALLEL", "LLAMA_ARG_N_PARALLEL":
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 func fmtDur(d time.Duration) string {
@@ -254,6 +343,14 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	pre.LaunchCmdRaw = engineCmd
 	if engineCmd != "" {
 		pre.Flags, pre.FlagsExtra = parseEngineFlags(a, engineName, engineCmd)
+		pre.Slots = slotsFromFlags(pre.Flags)
+	}
+	if pre.Slots == 0 {
+		pre.Slots = slotsFromEnv(o.launchedEnv)
+	}
+	depthLevels, err := parseDepths(o.depths)
+	if err != nil {
+		return err
 	}
 	_ = eng
 	var hw schema.Hardware
@@ -301,6 +398,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Hardware: hw, Engine: pre,
 		Model:  schema.ModelInfo{UserConfirmed: &id},
 		Phases: phases, Tele: tele,
+		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
+		MaxContext: o.maxContext, Depths: depthLevels,
 		GPUCheck: gpuCheckFor(local, hw),
 		Progress: func(e runner.Event) {
 			switch e.Kind {
@@ -642,7 +741,11 @@ func buildProvenance(engineName string, o runOpts) *schema.Provenance {
 	if cat, err := data.Load(); err == nil {
 		p.EngineProfile = provenance.Profile(cat, engineName)
 	}
-	if p.EngineProfile == nil && p.LaunchArgv == nil {
+	if levels, err := parseDepths(o.depths); err == nil && (o.maxConcurrency > 0 || len(o.concurrency) > 0 || o.maxContext > 0 || len(levels) > 0) {
+		p.Restrictions = &schema.Restrictions{MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
+			MaxContext: o.maxContext, Depths: levels}
+	}
+	if p.EngineProfile == nil && p.LaunchArgv == nil && p.Restrictions == nil {
 		return nil
 	}
 	return p

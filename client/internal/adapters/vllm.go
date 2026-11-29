@@ -12,10 +12,13 @@ import (
 	"github.com/inferometer/inferometer/data"
 )
 
-type vllm struct{ base }
+type vllm struct {
+	base
+	slots int
+}
 
 func init() {
-	Register("vllm", func(u, m string, hc *http.Client) Adapter { return &vllm{newBase(u, m, hc)} })
+	Register("vllm", func(u, m string, hc *http.Client) Adapter { return &vllm{base: newBase(u, m, hc)} })
 }
 
 func (a *vllm) Name() string { return "vllm" }
@@ -64,8 +67,30 @@ func (a *vllm) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 		if lbl, ok := m.Labels["vllm:cache_config_info"]; ok { // labels incl. block_size, num_gpu_blocks, ... (verify)
 			mi.Evidence.Raw = map[string]any{"cache_config": lbl}
 		}
+		// vLLM does not expose --max-num-seqs on /v1/models. Some builds publish it (or an equivalent
+		// limit) as a label of a config_info metric; use it when present, otherwise leave slots unknown.
+		ei.Slots = vllmSlots(m)
 	}
+	a.slots = ei.Slots
 	return ei, mi, nil
+}
+
+// vllmSlots reads a configured concurrency limit from /metrics labels. No label means unknown (0),
+// never an invented default: an unknown limit falls back to the VRAM fit + staircase.
+func vllmSlots(m PromMetrics) int {
+	for name, labels := range m.Labels {
+		if !strings.Contains(name, "config_info") && !strings.Contains(name, "cache_config") {
+			continue
+		}
+		for _, k := range []string{"max_num_seqs", "max_concurrency", "max_concurrent_requests", "max_running_requests"} {
+			if v, ok := labels[k]; ok {
+				if n, err := strconv.Atoi(v); err == nil && n > 0 {
+					return n
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func looksLikeHFRepo(s string) bool {
@@ -177,7 +202,7 @@ func (a *vllm) completeOAI(ctx context.Context, req GenRequest) (GenResult, erro
 func (a *vllm) Capabilities() Caps {
 	return Caps{RawCompletions: true, Tokenize: true, Logprobs: true, PromptLogprobs: true, Echo: true,
 		IgnoreEOS: true, MinTokens: true, JSONSchema: true, NativeTimings: false, Tools: true,
-		CacheControl: "salt", CacheSalt: true,
+		MaxSlots: a.slots, CacheControl: "salt", CacheSalt: true,
 		// vLLM default logprobs_mode is raw_logprobs (pre-temperature); older versions are equivalent.
 		LogprobSemantics: "raw"}
 }

@@ -137,7 +137,10 @@ api:
         - {from: props, path: "devices[0].name", map: *backend_map}
         - {from: models, path: "data[0].meta.backend", map: *backend_map}
       n_ctx: [{from: props, path: default_generation_settings.n_ctx}]
-      slots: [{from: props, path: total_slots}]
+      slots:
+        - {from: props, path: total_slots}
+        - {from: props, path: n_slots}
+        - {from: props, path: default_generation_settings.n_parallel}
       model_file:
         - {from: props, path: model_path}
         - {from: props, path: default_generation_settings.model}
