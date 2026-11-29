@@ -72,11 +72,13 @@ func TestValidateCatchesErrors(t *testing.T) {
 	c.GPUs = append(c.GPUs, c.GPUs[0])
 	c.Engines[0].FlagMap["-zzz"] = "no_type"
 	c.Engines[0].CoreEngine = "nope"
+	neg := int64(-1)
+	c.Models[0].HFDownloads = &neg
 	err := c.Validate()
 	if err == nil {
 		t.Fatal("want error")
 	}
-	for _, s := range []string{"duplicate slug", "no value_types", "unknown core_engine"} {
+	for _, s := range []string{"duplicate slug", "no value_types", "unknown core_engine", "hf_downloads"} {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("error lacks %q: %v", s, err)
 		}
@@ -101,5 +103,30 @@ func TestAPIProfiles(t *testing.T) {
 	bad := &API{Timings: APITimings{Format: "bogus"}, Detect: APIDetect{Rules: []APIDetectRule{{Get: "x", Score: 5, When: []APICond{{Regex: "("}}}}}}
 	if len(validateAPI(bad)) < 3 {
 		t.Errorf("bad profile accepted: %v", validateAPI(bad))
+	}
+}
+
+// The weekly Hub sync annotates the catalog; /models orders by this value, so it must
+// survive loading and point at the canonical repo rather than a quantizer mirror.
+func TestModelsCarryHFDownloads(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySlug := map[string]BaseModel{}
+	for _, m := range c.Models {
+		bySlug[m.Slug] = m
+	}
+	for _, slug := range []string{"qwen3.8-27b", "ornith-1.5-9b", "inkling-2-mini", "gemma-4-26b-a4b"} {
+		m, ok := bySlug[slug]
+		if !ok {
+			t.Fatalf("missing model %s", slug)
+		}
+		if m.HFDownloads == nil || *m.HFDownloads <= 0 {
+			t.Errorf("%s: hf_downloads = %v, want a positive value", slug, m.HFDownloads)
+		}
+	}
+	if m := bySlug["qwen3.8-27b"]; m.HFRepo != "Qwen/Qwen3.8-27B" {
+		t.Errorf("qwen3.8-27b hf_repo = %q, want the canonical repo", m.HFRepo)
 	}
 }

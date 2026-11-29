@@ -19,6 +19,11 @@ cross-compiled binaries); do not add cgo dependencies, and ask before adding any
 ## Ground rules
 - **The methodology contract is `docs/BENCHMARK_SPEC.md`.** If a change needs behavior the spec does not cover, open an
   issue first. A change to measured behavior must update the spec and bump `suite_version`.
+- **The model catalog has a review gate.** `.github/workflows/catalog-sync.yml` runs weekly: `scripts/sync-models.py`
+  reports popular Hugging Face GGUF/safetensors models and prune candidates, and `scripts/catalog_pr.py` opens or
+  updates one pull request with proposed `data/models.yaml` additions. Nothing is auto-merged and no entry is deleted
+  automatically; prune candidates are listed in the PR body with their run and download counts.
+  Run it locally with `python3 scripts/sync-models.py --offline scripts/tests/testdata/hf.json` (or against the Hub).
 - **Tests are table-driven** and must pass offline. External commands go through the `execx` runner so tests can use
   recorded outputs in `testdata/`. Tests that need a real engine or GPU live behind the `//go:build integration` tag.
 - **Fail soft.** Hardware or engine probing never crashes a run: missing data means an empty field plus

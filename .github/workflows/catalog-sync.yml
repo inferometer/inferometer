@@ -1,0 +1,116 @@
+name: catalog-sync
+
+# Weekly Hugging Face discovery with a human review gate:
+#  * scripts/sync-models.py finds popular GGUF/safetensors models and catalog prune candidates;
+#  * scripts/catalog_pr.py decides whether data/models.yaml would change and writes the PR body;
+#  * this workflow opens or updates ONE branch/PR. It never merges and never deletes a catalog entry.
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      min_downloads:
+        description: Prune threshold in 30-day HF downloads
+        required: false
+        default: "100000"
+      missing_limit:
+        description: Maximum proposed additions
+        required: false
+        default: "25"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: catalog-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: catalog-sync/weekly
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch published run counts (best effort)
+        continue-on-error: true
+        env:
+          SNAPSHOT_BASE_URL: ${{ vars.SNAPSHOT_BASE_URL || 'https://data.inferometer.fyi/snapshots' }}
+        run: |
+          set -euo pipefail
+          base="${SNAPSHOT_BASE_URL%/}"
+          curl -fsSL "$base/latest.json" -o "$RUNNER_TEMP/latest.json"
+          path=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["path"])' "$RUNNER_TEMP/latest.json")
+          curl -fsSL "$base/$path/public.parquet" -o "$RUNNER_TEMP/public.parquet"
+          python3 -m pip install --quiet duckdb
+          python3 scripts/model_runs.py "$RUNNER_TEMP/public.parquet" --out "$RUNNER_TEMP/runs.json"
+
+      - name: Discover popular models
+        run: |
+          set -euo pipefail
+          args=(--json "$RUNNER_TEMP/report.json" --min-downloads "${{ inputs.min_downloads || '100000' }}" --missing-limit "${{ inputs.missing_limit || '25' }}")
+          if [[ -f "$RUNNER_TEMP/runs.json" ]]; then args+=(--runs "$RUNNER_TEMP/runs.json"); fi
+          python3 scripts/sync-models.py "${args[@]}"
+
+      - name: Decide whether the catalog would change
+        id: plan
+        run: |
+          set -euo pipefail
+          python3 scripts/catalog_pr.py --report "$RUNNER_TEMP/report.json" --catalog data/models.yaml \
+            --body-out "$RUNNER_TEMP/pr-body.md" --plan-out "$RUNNER_TEMP/plan.json" \
+            --limit "${{ inputs.missing_limit || '25' }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          python3 - "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          p = json.load(open(sys.argv[1]))
+          print("changed=" + ("true" if p["changed"] else "false"))
+          print("count=" + str(p["additions_count"]))
+          PY
+
+      - name: Open or update the sync pull request
+        if: steps.plan.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "inferometer-catalog-bot"
+          git config user.email "41898272+inferometer-catalog-bot@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          python3 scripts/catalog_pr.py --report "$RUNNER_TEMP/report.json" --catalog data/models.yaml \
+            --limit "${{ inputs.missing_limit || '25' }}" --apply > /dev/null
+          if git diff --quiet; then
+            echo "The catalog is already up to date; nothing to commit."
+            exit 0
+          fi
+          git add data/models.yaml
+          git commit -m "data/models: weekly catalog sync ($(date -u +%Y-%m-%d))"
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            git push --force-with-lease origin "$BRANCH"
+          else
+            git push -u origin "$BRANCH"
+          fi
+          existing=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" --title "data/models: weekly catalog sync" --body-file "$RUNNER_TEMP/pr-body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "data/models: weekly catalog sync" --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
+
+      - name: Close a stale sync pull request
+        if: steps.plan.outputs.changed != 'true'
+        run: |
+          set -euo pipefail
+          existing=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [[ -n "$existing" ]]; then
+            gh pr close "$existing" --comment "The catalog is already up to date; closing this sync pull request. Re-run the workflow when the Hub has new popular models."
+            git push origin --delete "$BRANCH" || true
+          fi

@@ -120,7 +120,10 @@ type BaseModel struct {
 	ExpertsTotal  *int     `yaml:"experts_total"`
 	ExpertsActive *int     `yaml:"experts_active"`
 	HFRepo        string   `yaml:"hf_repo"`
-	RefpackVer    *string  `yaml:"refpack_version"`
+	// HFDownloads is the Hub's 30-day download count for the base model, summed over its repos. nil = not measured;
+	// scripts/sync-models.py writes it on the weekly catalog-sync PR, and the server shows it in the admin queues.
+	HFDownloads *int64  `yaml:"hf_downloads"`
+	RefpackVer  *string `yaml:"refpack_version"`
 }
 
 // QuantEntry maps a (format, quant type string) to a quant class and nominal bpw.
