@@ -82,7 +82,9 @@ type runOpts struct {
 	engineName                               string
 	engineLocal, hardwareFile                string
 	// compare mode: the argv the client executed (audit trail only; scrubbed into run.provenance)
-	launchArgv     []string
+	launchArgv []string
+	// launchedPID is the engine process the client started (compare mode), known without process inspection.
+	launchedPID    int32
 	inspectProcess bool
 	engineBackend  string
 	server         string
@@ -200,7 +202,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	var tree procinfo.Tree
 	haveTree := false
-	enginePID, engineRoots = 0, nil // never carry a previous engine (compare mode) into this run
+	enginePID, engineRoots = o.launchedPID, nil // never carry a previous engine (compare mode) into this run
 	libsBackend := ""
 	if local && wantInspect(in, w, o) {
 		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); !haveTree {

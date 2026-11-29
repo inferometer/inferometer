@@ -25,11 +25,23 @@ const (
 	// the number is a units/timing artifact (e.g. llama.cpp's 1e6 tok/s for a one-token generation),
 	// not a measurement. Prefill is not capped here because prefill rates are legitimately much higher.
 	MaxNativeTG = 10000.0
+	// MinNativePPPrompt is the shortest prompt whose native prefill rate is worth cross-checking.
+	// On a tiny prompt the client's wall clock is dominated by request/first-token latency, so the
+	// ratio says more about fixed overhead than about the engine's prefill rate.
+	MinNativePPPrompt = 128
 	// NativeRateTolerance is the largest factor by which a native rate may differ from the client's
-	// measurement of the same request. The client rate includes request overhead the native timer
-	// excludes, so native is normally the higher of the two; 3x leaves ample room for that overhead
-	// while rejecting misattributed timings (the observed koboldcpp cases were 15x and 119x off).
+	// measurement before the fixed-overhead allowance is considered. Native is normally the higher of
+	// the two (the client rate includes request overhead the native timer excludes), so a native rate
+	// below client by more than this is a misattribution.
 	NativeRateTolerance = 3.0
+	// NativeRateHardCap rejects absurd disagreements regardless of how much fixed overhead could
+	// explain them (e.g. a 10x difference on a long prompt still means the timings are misattributed).
+	NativeRateHardCap = 8.0
+	// NativeOverheadFloor and NativeOverheadFraction bound the request overhead the client measurement
+	// may contain: at least 0.5 s (a normal HTTP round trip plus first token) and at least half the
+	// engine-native duration (relative slop for long requests).
+	NativeOverheadFloor    = 0.5 // seconds
+	NativeOverheadFraction = 0.5
 )
 
 // NativeIssue records why one engine-native rate was rejected for a rep.
@@ -85,6 +97,9 @@ type MeasureOpts struct {
 	// For @depth tests without native timings: pp = PPNewTokens / (TTFT - PPBaselineMs).
 	PPNewTokens  int
 	PPBaselineMs float64
+	// Kind is the test kind ("pp", "tg", "pair", ...). A "pp" test asks for one token, so a native
+	// tg rate below MinNativeTGtokens is expected and is not cross-checked (BENCHMARK_SPEC §6.1).
+	Kind string
 }
 
 // completionTokens prefers usage, falls back to summed chunk tokens.
@@ -199,7 +214,12 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 			tg = float64(n.GenTokens) / n.GenMs * 1000
 		}
 		if pp > 0 {
-			if reason := nativeRateIssue("pp", pp, rep.PPClient); reason != "" {
+			if nPrompt > 0 && nPrompt < MinNativePPPrompt {
+				// A short prompt's wall clock is mostly request/first-token latency: the ratio to the
+				// engine's own prefill timer is not evidence about the engine. Publish the native
+				// number without a cross-check instead of warning about a latency artifact.
+				rep.PPNative = &pp
+			} else if reason := nativeRateIssue("pp", pp, rep.PPClient, float64(nPrompt)); reason != "" {
 				smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "pp", Reason: reason})
 			} else {
 				rep.PPNative = &pp
@@ -216,6 +236,9 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 				gen = nGen
 			}
 			switch {
+			case o.Kind == "pp" && gen < MinNativeTGtokens:
+				// A prefill test asks for one token, so there is no decode interval to measure. The
+				// engine's tg rate is expected to be a sentinel (often 1e6 tok/s); this is not an issue.
 			case gen < MinNativeTGtokens:
 				smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: fmt.Sprintf(
 					"native tg rejected: %d generated tokens (need >= %d to measure a decode rate)", gen, MinNativeTGtokens)})
@@ -223,7 +246,7 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 				smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: fmt.Sprintf(
 					"native tg rejected: %.0f tok/s exceeds the %.0f tok/s single-accelerator ceiling", tg, MaxNativeTG)})
 			default:
-				if reason := nativeRateIssue("tg", tg, rep.TGClient); reason != "" {
+				if reason := nativeRateIssue("tg", tg, rep.TGClient, float64(gen-1)); reason != "" {
 					smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: reason})
 				} else {
 					rep.TGNative = &tg
@@ -235,21 +258,39 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 }
 
 // nativeRateIssue reports why a native rate disagrees too much with the client measurement of the same
-// request. A missing client value cannot be cross-checked (and is not an issue by itself).
-func nativeRateIssue(metric string, native, client float64) string {
+// request. tokens is the request's token count for the measured direction (prompt for pp, generated for
+// tg); it converts the two rates to durations so fixed request overhead can be separated from a real
+// disagreement. A missing client value cannot be cross-checked (and is not an issue by itself).
+func nativeRateIssue(metric string, native, client, tokens float64) string {
 	if native <= 0 || client <= 0 {
 		return ""
 	}
-	ratio := native / client
-	factor := ratio
+	factor := native / client
 	if factor < 1 {
 		factor = 1 / factor
 	}
 	if factor <= NativeRateTolerance {
 		return ""
 	}
-	return fmt.Sprintf("native %s rejected: %.1f tok/s differs from client %.1f tok/s by %.1fx (limit %.0fx)",
-		metric, native, client, factor, NativeRateTolerance)
+	// A wildly different rate is a misattribution no amount of overhead explains.
+	if factor >= NativeRateHardCap {
+		return fmt.Sprintf("native %s rejected: %.1f tok/s differs from client %.1f tok/s by %.1fx (hard cap %.0fx)",
+			metric, native, client, factor, NativeRateHardCap)
+	}
+	// The client times the whole HTTP request; the engine times only its own compute. A normal round
+	// trip and first-token wait therefore make the client rate lower without the engine lying. Allow
+	// the larger of a fixed floor and a fraction of the native duration, but never in the direction
+	// where native is implausibly slower than the client (that is a misattribution, not overhead).
+	if native > client && tokens > 0 {
+		nativeTime := tokens / native
+		clientTime := tokens / client
+		allowed := math.Max(NativeOverheadFloor, NativeOverheadFraction*nativeTime)
+		if clientTime-nativeTime <= allowed {
+			return ""
+		}
+	}
+	return fmt.Sprintf("native %s rejected: %.1f tok/s differs from client %.1f tok/s by %.1fx (limit %.0fx, or %.1f s of request overhead)",
+		metric, native, client, factor, NativeRateTolerance, NativeOverheadFloor)
 }
 
 // Reported returns the reported pp and tg of a rep: native when available, else client.

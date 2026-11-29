@@ -451,8 +451,10 @@ func TestSessionOOMAndOK(t *testing.T) {
 		s := &Session{Installer: &Installer{SystemBin: map[string]string{"fake": bin}}, Model: "m", Ctx: 1,
 			ReadyInterval: 20 * time.Millisecond, StopGrace: time.Second}
 		called := false
+		var launchedPID int32
 		f, err := s.Run(context.Background(), inst.Engine, Variant{}, func(ctx context.Context, l Launched) error {
 			called = true
+			launchedPID = l.PID
 			resp, err := http.Get(l.Endpoint + "/v1/models")
 			if err == nil {
 				resp.Body.Close()
@@ -464,6 +466,9 @@ func TestSessionOOMAndOK(t *testing.T) {
 		}
 		if tc.class == "" && (f != nil || !called) {
 			t.Fatalf("unexpected %+v called=%v", f, called)
+		}
+		if tc.class == "" && launchedPID <= 0 {
+			t.Errorf("Launched.PID = %d, want the launched engine process", launchedPID)
 		}
 		if tc.class != "" && (f == nil || f.Class != tc.class || called) {
 			t.Fatalf("want %s got %+v", tc.class, f)

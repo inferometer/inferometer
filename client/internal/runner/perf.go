@@ -201,7 +201,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		if err != nil {
 			return out, smp, err
 		}
-		opts := MeasureOpts{PromptFallback: est}
+		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind}
 		if it.Kind == "pair" {
 			opts.PPNewTokens = 512
 			opts.PPBaselineMs = float64(e.Planner.ReqCost(it.Depth, 0)-e.Planner.overhead) / float64(time.Millisecond)

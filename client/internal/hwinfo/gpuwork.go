@@ -20,9 +20,9 @@ type OwnPIDFunc func(pid int) bool
 // CheckOtherGPUWork counts the compute processes on each GPU other than the engine's own and records the
 // highest count seen so far in hw.GPUs[i].OtherComputeProcesses (BENCHMARK_SPEC §2.1, suite 1.3). It records
 // only counts, never names, ids or paths. Fail soft: when a vendor or OS cannot be inspected the field stays
-// nil and a detection warning says so. With own == nil the engine's own process cannot be excluded (process
-// inspection was declined or found no local engine): nothing is read, the field stays nil and a warning says so,
-// because a total would not be "other than the engine". A process list that is empty while the engine is known
+// nil and a detection warning says so. With own == nil the engine's own process cannot be excluded (the client
+// did not launch it, and process inspection was declined or found no local engine): nothing is read, the field
+// stays nil and a warning says so, because a total would not be "other than the engine". A process list that is empty while the engine is known
 // to be running is blind (WSL2, containers, restricted drivers): that GPU stays nil, never a measured 0.
 // when names the checkpoint ("before P2") in warnings.
 func CheckOtherGPUWork(ctx context.Context, r execx.Runner, goos string, hw *schema.Hardware, own OwnPIDFunc, when string) {
