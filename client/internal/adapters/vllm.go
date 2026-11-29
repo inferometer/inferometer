@@ -177,6 +177,7 @@ func (a *vllm) completeOAI(ctx context.Context, req GenRequest) (GenResult, erro
 func (a *vllm) Capabilities() Caps {
 	return Caps{RawCompletions: true, Tokenize: true, Logprobs: true, PromptLogprobs: true, Echo: true,
 		IgnoreEOS: true, MinTokens: true, JSONSchema: true, NativeTimings: false, Tools: true,
+		CacheControl: "salt", CacheSalt: true,
 		// vLLM default logprobs_mode is raw_logprobs (pre-temperature); older versions are equivalent.
 		LogprobSemantics: "raw"}
 }

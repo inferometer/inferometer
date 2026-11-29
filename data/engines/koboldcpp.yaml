@@ -67,5 +67,7 @@ api:
     tokenize: {path: /api/extra/tokencount, body: {prompt: "$text"}, count_paths: [value]}
   # /api/extra/perf is global (last request); accepted only when its prompt and completion token counts
   # both match this request, otherwise the native value is unusable.
+  knobs:
+    no_cache: {cache_prompt: false}   # llama.cpp-compatible request switch
   timings: {format: koboldcpp_perf, endpoint: /api/extra/perf}
   caps: {logprobs: true}

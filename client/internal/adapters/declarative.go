@@ -375,12 +375,25 @@ func (a *declarative) Capabilities() Caps {
 		sem = "unknown"
 	}
 	k := api.Knobs
+	cc := api.CacheControl
+	if cc == "" {
+		switch {
+		case len(k.NoCache) > 0:
+			cc = "toggle"
+		case len(k.CacheSalt) > 0:
+			cc = "salt"
+		default:
+			cc = "none"
+		}
+	}
 	return Caps{
 		RawCompletions: api.Endpoints.RawCompletions, Tokenize: api.Endpoints.Tokenize != nil,
 		Tools: api.Caps.Tools, Logprobs: api.Caps.Logprobs, PromptLogprobs: len(k.PromptLogprobs) > 0, Echo: api.Caps.Echo,
 		IgnoreEOS: len(k.IgnoreEOS) > 0, MinTokens: len(k.MinTokens) > 0, JSONSchema: api.Caps.JSONSchema,
-		AssistantPrefill: len(k.AssistantPrefill) > 0, CachePromptToggle: len(k.NoCache) > 0, NativeTimings: nativeFormat(api.Timings) != "none",
-		MaxSlots: slots, LogprobSemantics: sem,
+		AssistantPrefill: len(k.AssistantPrefill) > 0, CachePromptToggle: len(k.NoCache) > 0,
+		CacheControl: cc, CacheSalt: len(k.CacheSalt) > 0, CacheDisableArgs: api.CacheDisableArgs,
+		NativeTimings: nativeFormat(api.Timings) != "none",
+		MaxSlots:      slots, LogprobSemantics: sem,
 	}
 }
 

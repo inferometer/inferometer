@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/prompt"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -356,6 +358,58 @@ func TestCacheAndEOSFlowThroughRun(t *testing.T) {
 	}
 	if tg.Reps[0].CachedTokens == nil {
 		t.Fatal("rep must carry cached_tokens")
+	}
+	warnings := strings.Join(run.Hardware.DetectionWarnings, "\n")
+	if !strings.Contains(warnings, "cache_hit") {
+		t.Fatalf("a cache hit must be logged loudly as a harness bug: %v", run.Hardware.DetectionWarnings)
+	}
+}
+
+func TestNonceFallbackWhenEngineHasNoCacheControl(t *testing.T) {
+	f, clk := newFake(3000, 80, 65536, 8)
+	f.cacheControl, f.raw = "none", false
+	run := &schema.Run{}
+	e := &Env{Adapter: f, Prompts: prompt.New(), Clock: clk, Run: run, RunID: "test"}
+	if _, _, err := e.Send(context.Background(), "hello", 1, 4); err != nil {
+		t.Fatal(err)
+	}
+	if run.CacheBuster != CacheBusterNonce {
+		t.Fatalf("cache_buster = %q, want %q", run.CacheBuster, CacheBusterNonce)
+	}
+	f.mu.Lock()
+	msgs := append([]adapters.Message(nil), f.lastMessages...)
+	f.mu.Unlock()
+	if len(msgs) < 2 || msgs[0].Role != "system" || !strings.HasPrefix(msgs[0].Content, "[run test item ") {
+		t.Fatalf("chat fallback must put a fresh nonce at the start of the system turn: %+v", msgs)
+	}
+}
+
+func TestNoNonceFallbackWhenEngineHasACacheSwitch(t *testing.T) {
+	f, clk := newFake(3000, 80, 65536, 8) // default capability: toggle
+	run := doRun(t, f, clk, schema.ProfileQuick)
+	if run.CacheBuster != "" {
+		t.Fatalf("cache_buster = %q, want empty when the engine has a cache switch", run.CacheBuster)
+	}
+}
+
+func TestCachePolicyWarningForResidentEngine(t *testing.T) {
+	runWith := func(cmd string) *schema.Run {
+		f, clk := newFake(3000, 80, 65536, 8)
+		f.cacheControl, f.cacheDisableArgs = "launch", []string{"--prompt-cache", "0"}
+		r, err := New(Config{Adapter: f, Profile: schema.ProfileQuick, Clock: clk,
+			Engine: schema.EngineInfo{LaunchCmdRaw: cmd}}).Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	bad := strings.Join(runWith("strata serve --port 8095").Hardware.DetectionWarnings, "\n")
+	if !strings.Contains(bad, "--prompt-cache 0") {
+		t.Fatalf("missing cache flag must be warned about: %q", bad)
+	}
+	good := strings.Join(runWith("strata serve --prompt-cache 0 --port 8095").Hardware.DetectionWarnings, "\n")
+	if strings.Contains(good, "cache-policy") || strings.Contains(good, "lacks") {
+		t.Fatalf("flag present, should not warn: %q", good)
 	}
 }
 
