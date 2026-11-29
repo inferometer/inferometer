@@ -2,6 +2,7 @@
 # reports actual flags from cpuid, this is only a prior. spec_mem_channels = 64-bit-equivalent DRAM channels, 0 = n/a.
 cpus:
   - {vendor: "amd", name: "AMD Ryzen 5 3600", slug: "amd-ryzen-5-3600", arch: "Zen 2", generation: "Ryzen 3000", cores: 6, threads: 12, isa: ["avx2", "fma", "f16c"], spec_mem_channels: 2, release_year: 2019}
+  - {vendor: "amd", name: "AMD Ryzen 5 3600XT", slug: "amd-ryzen-5-3600xt", arch: "Zen 2", generation: "Ryzen 3000", cores: 6, threads: 12, isa: ["avx2", "fma", "f16c"], spec_mem_channels: 2, release_year: 2020}
   - {vendor: "amd", name: "AMD Ryzen 7 3700X", slug: "amd-ryzen-7-3700x", arch: "Zen 2", generation: "Ryzen 3000", cores: 8, threads: 16, isa: ["avx2", "fma", "f16c"], spec_mem_channels: 2, release_year: 2019}
   - {vendor: "amd", name: "AMD Ryzen 9 3900X", slug: "amd-ryzen-9-3900x", arch: "Zen 2", generation: "Ryzen 3000", cores: 12, threads: 24, isa: ["avx2", "fma", "f16c"], spec_mem_channels: 2, release_year: 2019}
   - {vendor: "amd", name: "AMD Ryzen 9 3950X", slug: "amd-ryzen-9-3950x", arch: "Zen 2", generation: "Ryzen 3000", cores: 16, threads: 32, isa: ["avx2", "fma", "f16c"], spec_mem_channels: 2, release_year: 2019}
