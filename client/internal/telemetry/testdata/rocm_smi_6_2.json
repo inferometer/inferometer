@@ -1,0 +1,15 @@
+{
+  "card0": {
+    "GPU use (%)": "58",
+    "VRAM Total Used Memory (B)": "1073741824",
+    "Average Graphics Package Power (W)": "19.0",
+    "Temperature (Sensor edge) (C)": "40.0",
+    "Temperature (Sensor junction) (C)": "45.0",
+    "sclk clock speed:": "(1800Mhz)",
+    "mclk clock speed:": "(1000Mhz)",
+    "PCI Bus": "0000:03:00.0"
+  },
+  "system": {
+    "Driver version": "6.2.0"
+  }
+}

@@ -1,0 +1,24 @@
+[
+  {
+    "gpu": 0,
+    "usage": {
+      "gfx_activity": {"value": 54, "unit": "%"},
+      "umc_activity": {"value": 3, "unit": "%"}
+    },
+    "mem_usage": {
+      "used_vram": {"value": 7582, "unit": "MB"},
+      "total_vram": {"value": 16304, "unit": "MB"}
+    },
+    "power": {
+      "socket_power": {"value": 44.43, "unit": "W"}
+    },
+    "temperature": {
+      "edge": {"value": 49, "unit": "C"},
+      "hotspot": {"value": 61, "unit": "C"}
+    },
+    "clock": {
+      "gfx_0": {"clk": {"value": 1005, "unit": "MHz"}},
+      "mem_0": {"clk": {"value": 5000, "unit": "MHz"}}
+    }
+  }
+]

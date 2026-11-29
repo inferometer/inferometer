@@ -1,6 +1,7 @@
 // Package telemetry samples GPU, CPU and memory metrics during a run (BENCHMARK_SPEC §4) and
-// summarizes them per phase. NVIDIA uses a persistent nvidia-smi stream, AMD polls sysfs, and on Windows other
-// vendors come from the GPU performance counters via one persistent PowerShell process (windows.go).
+// summarizes them per phase. NVIDIA uses a persistent nvidia-smi stream; AMD prefers sysfs and falls
+// back to amd-smi/rocm-smi when there is no usable drm card (WSL2); on Windows other vendors come
+// from the GPU performance counters via one persistent PowerShell process (windows.go).
 package telemetry
 
 import (
@@ -80,11 +81,20 @@ type Sampler struct {
 	wg        sync.WaitGroup
 	nv        nvLatest
 	win       nvLatest // Windows performance-counter GPUs (non-NVIDIA)
+	amdLatest nvLatest // amd-smi/rocm-smi GPUs when sysfs has no usable card
 	stream    io.Closer
 	winStream io.Closer
 	amd       []amdCard
 	proc      *process.Process
 	done      bool
+
+	// AMD source bookkeeping, read by Warnings after Stop.
+	amdChecked   bool
+	amdGPUs      int
+	amdSignal    bool
+	amdSysfs     string // "none", "unreadable" or "" (not needed)
+	amdToolNotes []string
+	amdWarn      []string
 }
 
 func New(cfg Config) *Sampler {
@@ -135,6 +145,7 @@ func (s *Sampler) Start(ctx context.Context) error {
 		s.startWindowsGPU(ctx, nvStarted)
 	}
 	s.amd = findAMDCards(s.cfg.FS, s.cfg.GPUVendors)
+	s.startAMDTools(ctx)
 	if s.cfg.PID > 0 {
 		if p, err := process.NewProcess(int32(s.cfg.PID)); err == nil {
 			s.proc = p
@@ -212,6 +223,7 @@ func (s *Sampler) collect(ctx context.Context, now time.Time) Sample {
 	for _, c := range s.amd {
 		smp.GPUs = append(smp.GPUs, readAMD(s.cfg.FS, c))
 	}
+	smp.GPUs = append(smp.GPUs, s.amdLatest.snapshot(now, 5*time.Second)...)
 	sortGPUs(smp.GPUs)
 	if !s.cfg.NoSystem {
 		if p, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(p) > 0 {
@@ -251,6 +263,7 @@ func (s *Sampler) Stop() ([]Sample, schema.TelemetrySummary) {
 		_ = s.winStream.Close()
 	}
 	s.wg.Wait()
+	s.finalizeAMD()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeSeg(time.Now())

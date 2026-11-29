@@ -1,0 +1,17 @@
+[
+  {
+    "gpu": 0,
+    "usage": {"gfx_activity": 11},
+    "mem_usage": {"used_vram": 1000}
+  },
+  {
+    "gpu": 1,
+    "usage": {"gfx_activity": 22},
+    "mem_usage": {"used_vram": 2000}
+  },
+  {
+    "gpu": 2,
+    "usage": {"gfx_activity": 33},
+    "mem_usage": {"used_vram": 3000}
+  }
+]
