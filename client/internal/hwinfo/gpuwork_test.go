@@ -133,7 +133,9 @@ func TestCheckOtherGPUWorkFailSoft(t *testing.T) {
 		{"amd garbage", "linux", hwOf("amd"), &execx.Fake{Paths: map[string]bool{"amd-smi": true}, Outputs: map[string]string{"amd-smi process --json": "nope"}}, "unparsable"},
 		{"intel", "linux", hwOf("intel"), &execx.Fake{}, "unavailable for intel"},
 		{"macos", "darwin", hwOf("apple"), &execx.Fake{}, "unavailable on darwin"},
-		{"windows powershell fails", "windows", hwOf("nvidia"), &execx.Fake{}, "GPU engine counters failed"},
+		// Windows GPU Engine counters are routinely unavailable (Vulkan exposes no Compute/Cuda
+		// instances): the failure is a debug log, never a user-facing detection warning.
+		{"windows powershell fails", "windows", hwOf("nvidia"), &execx.Fake{}, ""},
 		{"engine process unknown reads nothing", "linux", hwOf("nvidia"), &execx.Fake{}, "not checked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,10 +149,32 @@ func TestCheckOtherGPUWorkFailSoft(t *testing.T) {
 					t.Fatalf("must not fabricate a count: %v", *g.OtherComputeProcesses)
 				}
 			}
-			if !strings.Contains(strings.Join(tc.hw.DetectionWarnings, "\n"), tc.expect) {
+			joined := strings.Join(tc.hw.DetectionWarnings, "\n")
+			if tc.expect == "" {
+				if joined != "" {
+					t.Fatalf("unexpected warning(s): %v", tc.hw.DetectionWarnings)
+				}
+				return
+			}
+			if !strings.Contains(joined, tc.expect) {
 				t.Fatalf("warnings %v missing %q", tc.hw.DetectionWarnings, tc.expect)
 			}
 		})
+	}
+}
+
+func TestCheckOtherGPUWorkWindowsNoAdaptersIsDebugOnly(t *testing.T) {
+	key := execx.Key("powershell", wingpu.PowerShellArgs(wingpu.ComputeSnapshotScript)...)
+	f := &execx.Fake{Outputs: map[string]string{key: ""}}
+	hw := hwOf("nvidia")
+	CheckOtherGPUWork(context.Background(), f, "windows", hw, func(int) bool { return false }, "before P2")
+	if len(hw.DetectionWarnings) != 0 {
+		t.Fatalf("counters without adapters must not warn: %v", hw.DetectionWarnings)
+	}
+	for _, g := range hw.GPUs {
+		if g.OtherComputeProcesses != nil {
+			t.Fatalf("must not fabricate a count: %v", *g.OtherComputeProcesses)
+		}
 	}
 }
 
