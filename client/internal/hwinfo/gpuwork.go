@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -302,12 +303,15 @@ func parseAMDProcesses(out []byte) (map[int][]int, error) {
 func windowsCounts(ctx context.Context, r execx.Runner, hw *schema.Hardware, own OwnPIDFunc, counts []*int, warn func(string, ...any)) {
 	out, err := r.Run(ctx, "powershell", wingpu.PowerShellArgs(wingpu.ComputeSnapshotScript)...)
 	if err != nil {
-		warn("unavailable (GPU engine counters failed: %v)", err)
+		// The Windows GPU Engine counters do not expose engtype_Compute|Cuda on every driver
+		// (notably Vulkan), so this is a routine "not measurable", not something the user can act on.
+		// Keep it out of detection_warnings; the count stays nil and is never fabricated as 0.
+		slog.Debug("other GPU work not counted: Windows GPU engine counters failed", "err", err)
 		return
 	}
 	adapters, pids := wingpu.ComputeProcesses(string(out))
 	if len(adapters) == 0 {
-		warn("unavailable (no GPU adapters in the GPU engine counters)")
+		slog.Debug("other GPU work not counted: Windows GPU engine counters listed no adapters")
 		return
 	}
 	var hwg []wingpu.HWGPU
