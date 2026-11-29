@@ -43,6 +43,9 @@
         },
         "e_cores": {
           "type": "integer"
+        },
+        "cpuid": {
+          "$ref": "#/$defs/CPUID"
         }
       },
       "additionalProperties": false,
@@ -52,6 +55,26 @@
         "model",
         "cores",
         "threads"
+      ]
+    },
+    "CPUID": {
+      "properties": {
+        "family": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "integer"
+        },
+        "stepping": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "family",
+        "model",
+        "stepping"
       ]
     },
     "CanaryOutput": {

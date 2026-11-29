@@ -73,6 +73,27 @@ func (d *detector) linuxCPU() {
 			if c.Model == "" {
 				c.Model = v
 			}
+		case "cpu family":
+			if c.CPUID == nil {
+				c.CPUID = &schema.CPUID{}
+			}
+			if c.CPUID.Family == 0 {
+				c.CPUID.Family = atoi(v)
+			}
+		case "model":
+			if c.CPUID == nil {
+				c.CPUID = &schema.CPUID{}
+			}
+			if c.CPUID.Model == 0 {
+				c.CPUID.Model = atoi(v)
+			}
+		case "stepping":
+			if c.CPUID == nil {
+				c.CPUID = &schema.CPUID{}
+			}
+			if c.CPUID.Stepping == 0 {
+				c.CPUID.Stepping = atoi(v)
+			}
 		case "physical id":
 			curPkg = v
 			pkgs[v] = true

@@ -201,6 +201,19 @@ type CPU struct {
 	NUMANodes int      `json:"numa_nodes,omitempty"` // NUMA nodes visible to the OS
 	PCores    int      `json:"p_cores,omitempty"`    // hybrid CPUs: performance cores (Intel P / Apple P)
 	ECores    int      `json:"e_cores,omitempty"`    // hybrid CPUs: efficiency cores
+	// CPUID is the stable silicon identity (CPUID leaf-1 family/model/stepping on x86). Model above is the
+	// marketing name and stays the human label; CPUID is the key the server matches on. nil/zero on parts
+	// that do not expose it (e.g. Apple silicon) and on runs that predate this field, which fall back to
+	// the normalized name. omitempty keeps old run documents valid.
+	CPUID *CPUID `json:"cpuid,omitempty"`
+}
+
+// CPUID is the per-vendor silicon identifier. Family/Model/Stepping are the raw decimal CPUID leaf-1
+// values (e.g. AMD Zen 2 "Matisse" = family 23, model 49). All zero means unknown.
+type CPUID struct {
+	Family   int `json:"family"`
+	Model    int `json:"model"`
+	Stepping int `json:"stepping"`
 }
 
 type RAM struct {
