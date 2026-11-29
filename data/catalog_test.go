@@ -40,7 +40,7 @@ func TestRequiredEntries(t *testing.T) {
 	if ol.CoreEngine != "llamacpp" {
 		t.Errorf("ollama core engine = %q", ol.CoreEngine)
 	}
-	for _, m := range []string{"qwen3.6-35b-a3b", "qwen3.8-27b", "inkling-2-small", "inkling-2-mini", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-12b", "bonsai-ternary"} {
+	for _, m := range []string{"qwen3.6-35b-a3b", "qwen3.8-27b", "inkling-2-small", "inkling-2-mini", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-12b", "ternary-bonsai-2.5-27b", "ternary-bonsai-2-9b"} {
 		found := false
 		for _, bm := range c.Models {
 			found = found || bm.Slug == m
