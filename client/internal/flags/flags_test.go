@@ -69,9 +69,9 @@ func TestNormalize(t *testing.T) {
 		{
 			name: "koboldcpp", engine: "koboldcpp",
 			cmd: `python koboldcpp.py --model ~/models/mistral-small-Q5_K_M.gguf --usecublas --gpulayers 99 --contextsize 8192 --flashattention ` +
-				`--quantkv 1 --threads 6 --blasbatchsize 512 --nommap --port 5001 --multiuser 2`,
+				`--quantkv 1 --threads 6 --blasbatchsize 512 --nommap --jinja --port 5001 --multiuser 2`,
 			flags: map[string]any{"model_file": "mistral-small-Q5_K_M.gguf", "backend": "cuda", "gpu_layers": 99, "ctx_size": 8192, "flash_attn": true,
-				"kv_cache_quant": 1, "threads": 6, "batch": 512, "mmap": false, "parallel": 2},
+				"kv_cache_quant": 1, "threads": 6, "batch": 512, "mmap": false, "jinja": true, "parallel": 2},
 			extra: map[string]any{},
 		},
 		{

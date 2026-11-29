@@ -467,6 +467,11 @@ func (r *Run) Validate() error {
 			v.capText(f+".output", it.Output)
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
+			switch it.AnswerChannel {
+			case "", AnswerChannelContent, AnswerChannelReasoning:
+			default:
+				v.add(f+".answer_channel", "must be content or reasoning")
+			}
 			if len(it.Forbidden) > maxForbidden || len(it.ForbiddenHit) > maxForbidden {
 				v.add(f+".forbidden", "at most %d strings", maxForbidden)
 			}
@@ -486,6 +491,10 @@ func (r *Run) Validate() error {
 			v.nonNeg(f+".answer_in_reasoning", s.AnswerInReasoning, 0)
 			if s.AnswerInReasoning > s.N {
 				v.add(f+".answer_in_reasoning", "must be <= n")
+			}
+			v.nonNeg(f+".reasoning_channel", s.ReasoningChannel, 0)
+			if s.ReasoningChannel > s.N {
+				v.add(f+".reasoning_channel", "must be <= n")
 			}
 			v.unit(f+".accuracy", s.Accuracy)
 			if s.Accuracy != nil && s.N == 0 {

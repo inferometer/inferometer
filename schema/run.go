@@ -12,7 +12,8 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.6: the risky deep-context and concurrency sweeps run last, with a VRAM preflight, ascending
+	// 1.7: task grading records the answer channel and grades reasoning_content when the engine leaves
+	// content empty (BENCHMARK_SPEC §8.3, §12). 1.6: the risky deep-context and concurrency sweeps run last, with a VRAM preflight, ascending
 	// staircase and engine-configured slot limits (BENCHMARK_SPEC §6.3, §6.4, §12). 1.5: steady-state P2
 	// warmup and the depth-0 / noisy-rep rules (§6.2, §6.3); quick uses 3 base reps. 1.4: prompt-cache prevention is the default (§5, §12): engine cache switches/salts are
 	// always set for perf requests, resident engines must be launched with their cache-disable flag, and a
@@ -21,7 +22,7 @@ const (
 	// foreign-traffic checks, task harness errors, template checks). All additive and optional, so SchemaVersion
 	// stays 1. 1.2: canary prompts redesigned around seeded high-entropy content with output validity gates
 	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.6"
+	SuiteVersion = "1.7"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.
@@ -662,22 +663,34 @@ type TaskItem struct {
 	// counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short class (http, timeout, truncated).
 	Errored   bool   `json:"errored,omitempty"`
 	ErrorKind string `json:"error_kind,omitempty"`
-	// AnswerInReasoning: the reasoning field was non-empty but the content was empty (scored wrong).
+	// AnswerInReasoning: the reasoning field was non-empty but the content was empty.
 	AnswerInReasoning bool `json:"answer_in_reasoning,omitempty"`
+	// AnswerChannel is which engine field the graded answer came from (suite 1.7): absent means the
+	// normal content field; "reasoning" means the client graded reasoning_content because content was
+	// empty. The mode is recorded so a reasoning-channel score is never silently mixed with content.
+	AnswerChannel string `json:"answer_channel,omitempty"`
 	// Forbidden are the item's own forbidden strings (two-sided grading); ForbiddenHit lists those that appeared
 	// in the output, including template control tokens from Tasks.ForbiddenTokens.
 	Forbidden    []string `json:"forbidden,omitempty"`
 	ForbiddenHit []string `json:"forbidden_hit,omitempty"`
 }
 
+// Task answer channels (suite 1.7, BENCHMARK_SPEC §8.3).
+const (
+	AnswerChannelContent   = "content"
+	AnswerChannelReasoning = "reasoning"
+)
+
 type TaskSummary struct {
 	N       int `json:"n"`
 	Correct int `json:"correct"`
 	// Suite 1.3: Errors are harness errors excluded from N; AnswerInReasoning counts replies whose answer
-	// stayed in the reasoning field (included in N, scored wrong). Accuracy is Correct/N, or JSON null
-	// ("withheld") when no item was scorable (N == 0); see MarshalJSON.
+	// stayed in the reasoning field. Suite 1.7: ReasoningChannel counts items whose answer was graded from
+	// reasoning_content (a subset of AnswerInReasoning); both are included in N and Accuracy. Accuracy is
+	// Correct/N, or JSON null ("withheld") when no item was scorable (N == 0); see MarshalJSON.
 	Errors            int      `json:"errors,omitempty"`
 	AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
+	ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
 	Accuracy          *float64 `json:"accuracy" jsonschema:"oneof_type=number;null"`
 }
 
@@ -688,6 +701,7 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 		Correct           int      `json:"correct"`
 		Errors            int      `json:"errors"`
 		AnswerInReasoning int      `json:"answer_in_reasoning"`
+		ReasoningChannel  int      `json:"reasoning_channel"`
 		Accuracy          *float64 `json:"accuracy"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -695,7 +709,8 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 	if err := dec.Decode(&a); err != nil {
 		return err
 	}
-	*t = TaskSummary{N: a.N, Correct: a.Correct, Errors: a.Errors, AnswerInReasoning: a.AnswerInReasoning, Accuracy: a.Accuracy}
+	*t = TaskSummary{N: a.N, Correct: a.Correct, Errors: a.Errors, AnswerInReasoning: a.AnswerInReasoning,
+		ReasoningChannel: a.ReasoningChannel, Accuracy: a.Accuracy}
 	if a.Accuracy != nil && a.N > 0 && math.Abs(*a.Accuracy-float64(a.Correct)/float64(a.N)) < 1e-9 {
 		t.Accuracy = nil
 	}
@@ -717,8 +732,9 @@ func (t TaskSummary) MarshalJSON() ([]byte, error) {
 		Correct           int      `json:"correct"`
 		Errors            int      `json:"errors,omitempty"`
 		AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
+		ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
 		Accuracy          *float64 `json:"accuracy"`
-	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, acc})
+	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, acc})
 }
 
 // TemplateCheck is one row of the chat-template check matrix (BENCHMARK_SPEC §8.4): the same seeded code is

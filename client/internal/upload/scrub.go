@@ -59,14 +59,19 @@ func (o ScrubOptions) literals() []*regexp.Regexp {
 	return res
 }
 
-// scrubString applies every rule to one string; ok reports whether it changed.
-func (o ScrubOptions) scrubString(s string, lits []*regexp.Regexp) string {
+// scrubString applies the rules to one string; full selects the hostname/username/path/local-URL rules.
+// Secrets, the endpoint and key-shaped strings are always removed, even from fields that otherwise keep
+// catalog facts. ok reports whether it changed.
+func (o ScrubOptions) scrubString(s string, lits []*regexp.Regexp, full bool) string {
 	for _, sec := range append([]string{o.Endpoint}, o.Secrets...) {
 		if len(sec) >= 4 {
 			s = strings.ReplaceAll(s, sec, redacted)
 		}
 	}
 	s = keyRe.ReplaceAllString(s, redacted)
+	if !full {
+		return s
+	}
 	s = localURLRe.ReplaceAllString(s, redacted)
 	s = pathRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := pathRe.FindStringSubmatch(m)
@@ -92,22 +97,40 @@ func (o ScrubOptions) scrubString(s string, lits []*regexp.Regexp) string {
 	return s
 }
 
-func (o ScrubOptions) walk(v any, lits []*regexp.Regexp, n *int) any {
+// scrubField reports whether the JSON path is free text: a log tail, warning, launch path, model output or
+// explanatory detail. Catalog facts (OS/GPU/engine/model names, source URLs, hashes) are left intact so the
+// published run keeps identifying the hardware and engine; a hostname that happens to equal a distro name
+// must not turn "Bazzite" into "<redacted>".
+func scrubField(path []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+	switch path[len(path)-1] {
+	case "log_tail", "detection_warnings", "launch_cmd_raw", "launch_argv",
+		"detail", "fallback_reason", "text", "output":
+		return true
+	}
+	return false
+}
+
+func (o ScrubOptions) walk(v any, path []string, lits []*regexp.Regexp, n *int) any {
 	switch t := v.(type) {
 	case string:
-		out := o.scrubString(t, lits)
+		out := o.scrubString(t, lits, scrubField(path))
 		if out != t {
 			*n++
 		}
 		return out
 	case []any:
 		for i := range t {
-			t[i] = o.walk(t[i], lits, n)
+			// Do not add a path segment for array elements: a string element of detection_warnings
+			// or launch_argv must keep the field name as the last path segment.
+			t[i] = o.walk(t[i], path, lits, n)
 		}
 		return t
 	case map[string]any:
 		for k, x := range t {
-			t[k] = o.walk(x, lits, n)
+			t[k] = o.walk(x, append(path, k), lits, n)
 		}
 		return t
 	}
@@ -129,7 +152,7 @@ func Scrub(run *schema.Run, o ScrubOptions) (*schema.Run, int, error) {
 		return nil, 0, fmt.Errorf("decoding run: %w", err)
 	}
 	n := 0
-	generic = o.walk(generic, o.literals(), &n)
+	generic = o.walk(generic, nil, o.literals(), &n)
 	raw, err = json.Marshal(generic)
 	if err != nil {
 		return nil, 0, err

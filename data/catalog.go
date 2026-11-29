@@ -285,6 +285,10 @@ type API struct {
 	// ["--prompt-cache", "0"]. Recorded in the run's launch command/flags; the client warns when a local
 	// launch command lacks them. Only meaningful with cache_control: launch.
 	CacheDisableArgs []string `yaml:"cache_disable_args"`
+	// RequiredLaunchArgs are launch arguments the client adds to a compare launch when the manifest
+	// template lacks them (e.g. --jinja so the model's chat template is used and enable_thinking=false
+	// is honoured). They are not cache controls; cache_disable_args is separate.
+	RequiredLaunchArgs []string `yaml:"required_launch_args"`
 }
 
 // APICond is one JSON-path condition. All set operators must hold (AND); with [*] paths any element may satisfy.

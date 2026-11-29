@@ -37,6 +37,11 @@ func main() {
 	chatOnly := flag.Bool("chatonly", false, "emulate a llama.cpp-lookalike that only serves /v1/chat/completions (RustingStrata)")
 	reqlog := flag.String("reqlog", "", "chatonly mode: append 'METHOD path body' lines to this file")
 	_ = flag.Int("ctx", 0, "")
+	// Launch flags the compare launcher may append; accepted and ignored so a fake engine does not fail on
+	// an unknown flag (real engines accept them).
+	_ = flag.String("cache-ram", "", "")
+	_ = flag.Bool("jinja", false, "")
+	_ = flag.Bool("flashattention", false, "")
 	flag.Parse()
 	if *child {
 		time.Sleep(time.Hour)

@@ -416,6 +416,31 @@ func TestCachePolicyWarningForResidentEngine(t *testing.T) {
 	}
 }
 
+func TestCacheFlagHonouredNoCacheHit(t *testing.T) {
+	f, clk := newFake(3000, 80, 65536, 8)
+	f.cacheControl, f.cacheDisableArgs = "launch", []string{"--cache-ram", "0"}
+	f.cached = func(int) *int { z := 0; return &z } // engine honours --cache-ram 0: no cached prompt tokens
+	r, err := New(Config{Adapter: f, Profile: schema.ProfileQuick, Clock: clk,
+		Engine: schema.EngineInfo{LaunchCmdRaw: "rustingstrata serve --cache-ram 0 --addr 127.0.0.1:8095"}}).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range r.Hardware.DetectionWarnings {
+		if strings.Contains(w, "cache-policy") || strings.Contains(w, "lacks") {
+			t.Fatalf("cache flag present, should not warn: %q", w)
+		}
+	}
+	var tg *schema.PerfResult
+	for i := range r.Perf {
+		if r.Perf[i].Test == "tg128" {
+			tg = &r.Perf[i]
+		}
+	}
+	if tg == nil || tg.CacheHit == nil || *tg.CacheHit {
+		t.Fatalf("tg128 cache_hit = %+v, want false when the engine reports no cached tokens", tg)
+	}
+}
+
 func TestRepeatabilityVerdictInRun(t *testing.T) {
 	mk := func(tg ...float64) []schema.Rep {
 		var reps []schema.Rep

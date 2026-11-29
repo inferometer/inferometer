@@ -477,6 +477,30 @@ func TestSessionOOMAndOK(t *testing.T) {
 	}
 }
 
+func TestSessionLaunchExtra(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip()
+	}
+	bin := buildFake(t)
+	inst, _ := fakeInst(t, bin, "")
+	s := &Session{Installer: &Installer{SystemBin: map[string]string{"fake": bin}}, Model: "m", Ctx: 1,
+		ReadyInterval: 20 * time.Millisecond, StopGrace: time.Second,
+		LaunchExtra: func(*manifest.Engine) []string { return []string{"--cache-ram", "0", "--jinja"} }}
+	var cmdline string
+	f, err := s.Run(context.Background(), inst.Engine, Variant{Args: "--flashattention"}, func(ctx context.Context, l Launched) error {
+		cmdline = l.Cmdline
+		return nil
+	})
+	if err != nil || f != nil {
+		t.Fatalf("run: %v %+v", err, f)
+	}
+	for _, want := range []string{"--flashattention", "--cache-ram 0", "--jinja"} {
+		if !strings.Contains(cmdline, want) {
+			t.Errorf("launch command %q lacks %q", cmdline, want)
+		}
+	}
+}
+
 func TestInstallReleaseSingleTopDir(t *testing.T) {
 	tests := []struct {
 		name    string

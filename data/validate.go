@@ -320,6 +320,11 @@ func validateAPI(a *API) []string {
 	if a.CacheControl != "launch" && len(a.CacheDisableArgs) > 0 {
 		bad("cache_disable_args only apply to cache_control launch")
 	}
+	for _, arg := range a.RequiredLaunchArgs {
+		if !strings.HasPrefix(arg, "-") {
+			bad("required_launch_args entry %q must start with '-'", arg)
+		}
+	}
 	if l := a.Load; l != nil {
 		switch l.Format {
 		case "prometheus", "llamacpp":

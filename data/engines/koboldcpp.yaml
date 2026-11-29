@@ -37,7 +37,10 @@ fixed:
   "--usecublas": "backend=cuda"
   "--usecuda": "backend=cuda"
   "--usevulkan": "backend=vulkan"
-value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", flash_attn: "bool", kv_cache_quant: "int", threads: "int", threads_batch: "int", batch: "int", mlock: "bool", parallel: "int", tensor_split: "string", draft_model: "path", draft_gpu_layers: "int", n_cpu_moe: "int", override_tensor: "string", use_cpu: "bool", mmap: "bool", backend: "string"}
+  # Use the model's own chat template (llama.cpp-compatible). Without it KoboldCpp applies its
+  # built-in template, which ignores chat_template_kwargs.enable_thinking=false (BENCHMARK_SPEC §8.3).
+  "--jinja": "jinja=true"
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", flash_attn: "bool", kv_cache_quant: "int", threads: "int", threads_batch: "int", batch: "int", mlock: "bool", parallel: "int", tensor_split: "string", draft_model: "path", draft_gpu_layers: "int", n_cpu_moe: "int", override_tensor: "string", use_cpu: "bool", mmap: "bool", backend: "string", jinja: "bool"}
 repeatable: ["override_tensor"]
 ignore: ["--host", "--port", "--password", "--config", "--sdmodel", "--whispermodel", "--ttsmodel", "--embeddingsmodel", "--mmproj"]
 env_map: {}
@@ -65,6 +68,9 @@ api:
     chat_prefix: /v1
     raw_completions: true
     tokenize: {path: /api/extra/tokencount, body: {prompt: "$text"}, count_paths: [value]}
+  # The client adds --jinja to a compare launch when the manifest template lacks it. KoboldCpp's
+  # built-in template ignores chat_template_kwargs, so a model template is required for thinking-off.
+  required_launch_args: ["--jinja"]
   # /api/extra/perf is global (last request); accepted only when its prompt and completion token counts
   # both match this request, otherwise the native value is unusable.
   knobs:

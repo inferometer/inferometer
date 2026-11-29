@@ -62,6 +62,18 @@ type compareOpts struct {
 // Compare launched the engine itself, so it knows the engine and must not run detection.
 var manifestAdapter = adapters.ForEngine
 
+// launchExtraArgs returns the catalog launch arguments the client must append to a compare launch:
+// cache-disable flags (cache_control: launch) and required profile flags (e.g. --jinja for a model chat
+// template). Args already present in the manifest template are omitted. The template stays verbatim in
+// provenance; the appended args appear in engine.launch_cmd_raw, engine.flags and provenance.launch_argv.
+func launchExtraArgs(e *manifest.Engine) []string {
+	want := adapters.LaunchArgsForEngine(e.Engine)
+	if len(want) == 0 {
+		return nil
+	}
+	return runner.MissingLaunchArgs(e.Launch, want)
+}
+
 func init() {
 	var o compareOpts
 	cmd := &cobra.Command{
@@ -286,7 +298,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 	sess := &orchestrator.Session{
 		Installer: installer,
 		Model:     o.model, Ctx: ctxSize, GPUVendor: gpuVendor, Cooldown: o.cooldown, Log: w,
-		ReadyInterval: o.readyInterval,
+		ReadyInterval: o.readyInterval, LaunchExtra: launchExtraArgs,
 	}
 	id := schema.ModelIdentity{BaseModel: modelSlug(o.model), Format: format}
 	var rows []compareRow
