@@ -23,6 +23,8 @@ var (
 	archRe       = regexp.MustCompile(`(?:unsupported|unknown|invalid|not supported).{0,40}gfx[0-9a-f]+|gfx[0-9a-f]+.{0,40}(?:unsupported|not supported|unknown)`)
 	// the engine binary could not be started at all: a broken install or a wrong bin_path, not a model load failure
 	execPatterns = []string{"fork/exec", "executable file not found", "exec format error", "permission denied"}
+	// a wrapper looked for a server binary that was never built or installed (e.g. Ollama's llama-server child)
+	missingBinaryPatterns = []string{"binary not found", "not found (checked:", "cmake -s llama/server", "cmake --build"}
 	modelPats    = []string{"unknown model architecture", "unsupported model architecture", "model architecture not supported", "unrecognized model architecture", "unsupported architecture"}
 )
 
@@ -47,6 +49,10 @@ func Classify(stage Stage, timedOut bool, log string, scrub ...string) *schema.F
 	case stage == StageLoad && (strings.Contains(l, "version `glibc_") || strings.Contains(l, "glibc_") && strings.Contains(l, "not found")):
 		f.Class = schema.FailInstall // the prebuilt binary needs a newer C library than this OS has
 	case stage == StageLoad && has(execPatterns) && (strings.Contains(l, "no such file") || strings.Contains(l, "not found") || strings.Contains(l, "exec format") || strings.Contains(l, "permission denied")):
+		f.Class = schema.FailInstall
+	case has(missingBinaryPatterns):
+		// A missing child binary is a broken install, not an engine crash. It must not count as a
+		// compatibility result, even when the failure surfaces during a run request.
 		f.Class = schema.FailInstall
 	case has(oomPatterns):
 		f.Class = schema.FailOOM

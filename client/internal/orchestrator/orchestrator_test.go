@@ -373,6 +373,7 @@ func TestClassify(t *testing.T) {
 		{"timeout", StageLoad, true, "loading...", schema.FailTimeout},
 		{"crash", StageRun, false, "Segmentation fault", schema.FailCrash},
 		{"missing binary is an install problem", StageLoad, false, "start llama-server: fork/exec /x/b1/llama-server: no such file or directory", schema.FailInstall},
+		{"missing child binary during a run is still an install problem", StageRun, false, "error starting llama-server: /x/b1/llama-server binary not found (checked: llama-server.exe, llama-server)", schema.FailInstall},
 		{"not executable", StageLoad, false, "start server: fork/exec /x/server: exec format error", schema.FailInstall},
 		{"glibc too old", StageLoad, false, "llama-server: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found (required by libggml-base.so.1)", schema.FailInstall},
 	}
