@@ -297,7 +297,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		var ran bool
 		fail, err := sess.Run(ctx, j.e, j.v, func(ctx context.Context, l orchestrator.Launched) error {
 			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
-				launchArgv: l.Argv, modelID: l.Model,
+				launchArgv: l.Argv, launchedPID: l.PID, modelID: l.Model,
 				baseModel: id.BaseModel, format: id.Format, out: out}
 			os.Remove(out)
 			ran = true

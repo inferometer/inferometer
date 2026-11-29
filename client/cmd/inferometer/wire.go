@@ -140,22 +140,36 @@ func upstreamRepo(engine string) string {
 	return ""
 }
 
-// enginePID is the local engine process (0 if unknown), set by run for telemetry RSS/CPU.
+// enginePID is the local engine process (0 if unknown), set by run for telemetry RSS/CPU. Compare mode
+// knows it from the process it launched; a plain run learns it only with --inspect-process.
 var enginePID int32
 
-// engineRoots are the engine processes whose compute work is not "other GPU work" (set with enginePID when the
-// user opted into process inspection; empty = unknown).
+// engineRoots are the engine processes whose compute work is not "other GPU work". They are set when
+// process inspection identifies an externally managed engine; a launched engine needs only enginePID.
 var engineRoots []int32
 
-// gpuWorkCheck counts other compute processes on the GPUs (BENCHMARK_SPEC §2.1). Only counts are recorded. It
-// needs the engine's own process (engineRoots, set only with process inspection) to tell other work apart; without
-// it nothing is read and the field stays unset.
+// gpuWorkCheck counts other compute processes on the GPUs (BENCHMARK_SPEC §2.1). Only counts are recorded.
 func gpuWorkCheck(ctx context.Context, hw *schema.Hardware, when string) {
-	var own hwinfo.OwnPIDFunc
-	if len(engineRoots) > 0 {
-		own = hwinfo.OwnPIDFunc(procinfo.OwnFunc(engineRoots...))
+	gpuWorkCheckWith(ctx, execx.Real{Timeout: 3 * time.Second}, runtime.GOOS, hw, when)
+}
+
+// gpuWorkCheckWith is gpuWorkCheck with the command runner and OS injected (tests).
+func gpuWorkCheckWith(ctx context.Context, r execx.Runner, goos string, hw *schema.Hardware, when string) {
+	hwinfo.CheckOtherGPUWork(ctx, r, goos, hw, engineOwnPID(), when)
+}
+
+// engineOwnPID identifies the engine's own process for the other-GPU-work check. The PID of an engine the
+// client launched is enough to exclude it (no process inspection needed, on every OS). --inspect-process
+// remains for an externally managed engine, where the listener and its workers are the roots.
+func engineOwnPID() hwinfo.OwnPIDFunc {
+	roots := engineRoots
+	if len(roots) == 0 && enginePID > 0 {
+		roots = []int32{enginePID}
 	}
-	hwinfo.CheckOtherGPUWork(ctx, execx.Real{Timeout: 3 * time.Second}, runtime.GOOS, hw, own, when)
+	if len(roots) == 0 {
+		return nil
+	}
+	return hwinfo.OwnPIDFunc(procinfo.OwnFunc(roots...))
 }
 
 // processPatterns returns engine id -> process_match regexes from the data catalog.

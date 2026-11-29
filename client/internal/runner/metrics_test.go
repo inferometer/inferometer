@@ -162,6 +162,72 @@ func TestNativeTimingSanity(t *testing.T) {
 	}
 }
 
+// The real-run false alarms: a prefill test's one-token tg sentinel, a decode test's tiny-prompt
+// prefill rate, and a long prompt whose client wall clock includes a normal request round trip.
+func TestNativeRateRealRunFalseAlarms(t *testing.T) {
+	t.Run("prefill test does not cross-check its one-token tg", func(t *testing.T) {
+		res := measuredGen(512, 1, 995, 0, nativeTiming(995, 1e6, 512, 1))
+		rep, smp := MeasureSamples(res, MeasureOpts{Kind: "pp"})
+		if text := issueText(smp, "tg"); text != "" {
+			t.Fatalf("prefill test reported a tg issue: %q", text)
+		}
+		if rep.PPNative == nil {
+			t.Fatal("sane native pp was not kept")
+		}
+	})
+
+	t.Run("decode test with a short prompt does not cross-check pp", func(t *testing.T) {
+		// 55-token prompt: the engine's 0.004 s prefill vs the client's 0.78 s wall clock is fixed
+		// request/first-token latency, not a 188x disagreement about prefill speed.
+		res := measuredGen(55, 128, 70.8, 50, nativeTiming(13333, 50, 55, 128))
+		rep, smp := MeasureSamples(res, MeasureOpts{Kind: "tg"})
+		if text := issueText(smp, "pp"); text != "" {
+			t.Fatalf("short-prompt test reported a pp issue: %q", text)
+		}
+		if rep.PPNative == nil || !closeTo(*rep.PPNative, 13333) {
+			t.Fatalf("native pp = %v, want 13333 (checked without a warning)", rep.PPNative)
+		}
+	})
+
+	t.Run("pp512 accepts a normal request round trip", func(t *testing.T) {
+		// native 2854 tok/s (0.18 s) vs client 913 tok/s (0.56 s): 0.38 s of overhead, within the floor.
+		res := measuredGen(512, 1, 913, 0, nativeTiming(2854, 0, 512, 1))
+		rep, smp := MeasureSamples(res, MeasureOpts{Kind: "pp"})
+		if text := issueText(smp, "pp"); text != "" {
+			t.Fatalf("pp512 reported a pp issue: %q", text)
+		}
+		if rep.PPNative == nil || !closeTo(*rep.PPNative, 2854) {
+			t.Fatalf("native pp = %v, want 2854", rep.PPNative)
+		}
+	})
+
+	t.Run("genuine 10x disagreement on a long prompt still warns", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			kind        string
+			prompt, gen int
+			clientPP    float64
+			clientTG    float64
+			native      *adapters.NativeTimings
+			metric      string
+		}{
+			{"pp", "pp", 512, 1, 500, 0, nativeTiming(5000, 0, 512, 1), "pp"},
+			{"tg", "tg", 512, 128, 1000, 50, nativeTiming(1000, 500, 512, 128), "tg"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := measuredGen(tc.prompt, tc.gen, tc.clientPP, tc.clientTG, tc.native)
+				rep, smp := MeasureSamples(res, MeasureOpts{Kind: tc.kind})
+				if text := issueText(smp, tc.metric); !strings.Contains(text, "differs from client") {
+					t.Fatalf("%s issue = %q, want a disagreement", tc.metric, text)
+				}
+				if tc.metric == "pp" && rep.PPNative != nil || tc.metric == "tg" && rep.TGNative != nil {
+					t.Fatalf("rejected native %s was still published", tc.metric)
+				}
+			})
+		}
+	})
+}
+
 func strp(s string) *string { return &s }
 
 func TestRecordPerfMarksUnusableMeasurement(t *testing.T) {

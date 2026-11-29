@@ -272,6 +272,14 @@ func LaunchEngine(inst *Installed, lp LaunchParams) (*Proc, error) {
 	return p, nil
 }
 
+// PID is the launched process id (0 when the process was never started).
+func (p *Proc) PID() int32 {
+	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+		return 0
+	}
+	return int32(p.cmd.Process.Pid)
+}
+
 func (p *Proc) Done() <-chan struct{} { return p.done }
 
 // Err returns the exit error once Done is closed (nil = exit status 0).

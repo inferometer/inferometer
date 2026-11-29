@@ -16,6 +16,7 @@ import (
 // Launched describes a ready engine handed to the work callback.
 type Launched struct {
 	Endpoint string   // http://127.0.0.1:port
+	PID      int32    // the launched engine process (0 if unknown)
 	Cmdline  string   // the expanded launch command (may contain paths; sanitize before storing)
 	Argv     []string // the argv that was executed (may contain paths; scrub before storing)
 	// Model is the served model id the benchmark must request, set when the engine's setup step created one (Ollama). Empty =
@@ -132,7 +133,7 @@ func (s *Session) Run(ctx context.Context, e *manifest.Engine, v Variant, work f
 		s.logf("[%s] serving model %s", e.ID, served)
 	}
 	argv, _ := BuildCommand(inst, LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store})
-	if err := work(ctx, Launched{Endpoint: endpoint, Cmdline: strings.Join(argv, " "), Argv: argv, Model: served}); err != nil {
+	if err := work(ctx, Launched{Endpoint: endpoint, PID: proc.PID(), Cmdline: strings.Join(argv, " "), Argv: argv, Model: served}); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
