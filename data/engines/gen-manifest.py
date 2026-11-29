@@ -32,6 +32,13 @@ eng("llamacpp-cuda-linux", "llama.cpp", "cuda", "linux-amd64", {"gpu_vendor": "n
     [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "eed26d2299605793ecefd676a68aa5929a1e1355ee5a34c75d5493fc76bce8bd"),
      asset(LC, LCP, "linux-amd64", "cudart-llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "d91a052def2da8eb69615ad20c5705384dab47b0c0c0546d6b37d38204e4a986")],
     llama % "", ready, lflags)
+# Linux ROCm: the official b12833 release asset is a fat binary with code objects for gfx1100 (7900 XT/XTX/GRE),
+# gfx1101 (7800 XT / PRO W7700/V710), gfx1200 (9060 XT) and gfx1201 (9070/9070 XT/R9700). It is named rocm-10.0
+# but links the ROCm 7.x sonames (libamdhip64.so.7, librocblas.so.5, libhipblas.so.3); verified against ROCm 7.2.4.
+# --device ROCm0 makes llama.cpp fail loudly when HIP cannot see the GPU instead of silently running on the CPU.
+eng("llamacpp-rocm-linux", "llama.cpp", "rocm", "linux-amd64", {"gpu_vendor": "amd"}, LC, LCP,
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-rocm-10.0-x64.tar.gz", "b04d815bc4f3a4b5a3f2a8cd41ceb4edb157c9a4d903e179fa6bb5b94a5219e1")],
+    llama % "" + " --device ROCm0", ready, lflags)
 eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {}, LC, LCP,
     [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-vulkan-x64.zip", "0f609a4763c34b3ac23058e9878f26c1f21bcd6ca60ed2af3c7ee89c4948050b")], llama % ".exe", ready, lflags)
 eng("llamacpp-rocm-win", "llama.cpp", "rocm", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
