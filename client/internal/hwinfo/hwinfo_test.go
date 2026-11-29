@@ -135,6 +135,32 @@ func TestDetect(t *testing.T) {
 			eq(t, hw.Laptop == nil, true)
 			eq(t, len(hw.GPUs), 1)
 		}},
+		// Salad AMD nodes: WSL2 with /dev/dxg, no /dev/dri and no /sys/class/drm card. amd-smi is the only source.
+		{"amd_wsl", "linux", func(t *testing.T, hw schema.Hardware) {
+			eq(t, hw.OS.WSL, true)
+			eq(t, hw.RAM.TotalGB, 24.0)
+			eq(t, len(hw.GPUs), 1)
+			g := hw.GPUs[0]
+			eq(t, g.Vendor, "amd")
+			eq(t, g.PCIID, "1002:7550")
+			eq(t, g.Name, "AMD Radeon RX 9070 XT")
+			eq(t, g.Compute, "gfx1201")
+			eq(t, g.VRAMGB, 15.92)
+			eq(t, g.PowerLimitW, 304.0)
+			eq(t, hw.Runtimes["rocm"], "7.2.4")
+		}},
+		// Same node when amd-smi is unavailable/broken: rocminfo is the fallback Salad guarantees.
+		{"amd_wsl_rocminfo", "linux", func(t *testing.T, hw schema.Hardware) {
+			eq(t, hw.OS.WSL, true)
+			eq(t, len(hw.GPUs), 1)
+			g := hw.GPUs[0]
+			eq(t, g.Vendor, "amd")
+			eq(t, g.PCIID, "1002:7550")
+			eq(t, g.Name, "AMD Radeon RX 9070 XT")
+			eq(t, g.Compute, "gfx1201")
+			eq(t, g.VRAMGB, 15.81)
+			eq(t, hw.Runtimes["rocm"], "7.2.4")
+		}},
 		{"windows", "windows", func(t *testing.T, hw schema.Hardware) {
 			eq(t, hw.CPU.Model, "13th Gen Intel(R) Core(TM) i7-13700K")
 			eq(t, hw.CPU.Vendor, "Intel")

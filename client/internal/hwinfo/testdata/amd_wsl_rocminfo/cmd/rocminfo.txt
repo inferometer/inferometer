@@ -1,0 +1,44 @@
+ROCk module is loaded
+WSL environment detected.
+=====================
+HSA System Attributes
+=====================
+Runtime Version:         1.18
+System Endianness:       LITTLE
+
+==========
+HSA Agents
+==========
+*******
+Agent 1
+*******
+  Name:                    AMD Ryzen 9 9900X3D 12-Core Processor
+  Marketing Name:          AMD Ryzen 9 9900X3D 12-Core Processor
+  Vendor Name:             CPU
+  Device Type:             CPU
+  Chip ID:                 0(0x0)
+  Pool Info:
+    Pool 1
+      Segment:                 GLOBAL; FLAGS: FINE GRAINED
+      Size:                    65844136(0x3ecb3a8) KB
+      Allocatable:             TRUE
+
+*******
+Agent 2
+*******
+  Name:                    gfx1201
+  Marketing Name:          AMD Radeon RX 9070 XT
+  Vendor Name:             AMD
+  Device Type:             GPU
+  Chip ID:                 30032(0x7550)
+  Pool Info:
+    Pool 1
+      Segment:                 GLOBAL; FLAGS: FINE GRAINED
+      Size:                    16580064(0xfcfde0) KB
+      Allocatable:             TRUE
+    Pool 2
+      Segment:                 GLOBAL; FLAGS: COARSE GRAINED
+      Size:                    16580064(0xfcfde0) KB
+      Allocatable:             TRUE
+  ISA Info:
+    Name:                    amdgcn-amd-amdhsa--gfx1201
