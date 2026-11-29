@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -118,9 +119,14 @@ func TestCachedTokensSources(t *testing.T) {
 			want    int
 		}{{"llamacpp/chat_stream.sse", 0}, {"llamacpp/chat_stream_cached.sse", 8}} {
 			f := fake(t, map[string]http.HandlerFunc{"/v1/completions": fx(t, tc.fixture, "text/event-stream"), "/v1/models": fx(t, "llamacpp/models.json", "application/json")})
-			res, err := mkAd(t, "llama.cpp", f.URL, "").Complete(ctx, GenRequest{Raw: true, Prompt: "p"})
+			// Even with cache_prompt:false, a response that reports cache_n > 0 must still be recorded:
+			// detection is the self-check that the prevention actually worked.
+			res, err := mkAd(t, "llama.cpp", f.URL, "").Complete(ctx, GenRequest{Raw: true, Prompt: "p", NoCache: true})
 			if err != nil || res.CachedTokens == nil || *res.CachedTokens != tc.want {
 				t.Fatalf("%s: cached %v err %v", tc.fixture, res.CachedTokens, err)
+			}
+			if b := f.last("/v1/completions"); b["cache_prompt"] != false {
+				t.Fatalf("%s: cache_prompt not sent: %v", tc.fixture, b)
 			}
 		}
 	})
@@ -207,4 +213,92 @@ func formatF(f float64) string {
 
 func appendFloat(b []byte, f float64) []byte {
 	return []byte(strconv.FormatFloat(f, 'f', -1, 64))
+}
+
+// TestCacheControlPerAdapter is the table-driven audit of every adapter that has a prompt-cache knob:
+// each perf request must carry the engine's cache-control field, and the capability must say which kind
+// of control it is (BENCHMARK_SPEC §5).
+func TestCacheControlPerAdapter(t *testing.T) {
+	for _, tc := range []struct {
+		engine string
+		routes func(t *testing.T) map[string]http.HandlerFunc
+		path   string
+		want   map[string]any
+		absent []string
+		caps   string
+	}{
+		{
+			engine: "llama.cpp", routes: llamaRoutes, path: "/v1/completions",
+			want: map[string]any{"cache_prompt": false}, absent: []string{"cache_salt"}, caps: "toggle",
+		},
+		{
+			engine: "koboldcpp",
+			routes: func(t *testing.T) map[string]http.HandlerFunc {
+				return map[string]http.HandlerFunc{
+					"/v1/completions": fx(t, "llamacpp/chat_stream.sse", "text/event-stream"),
+					"/v1/models":      fx(t, "sglang/models.json", "application/json"),
+					"/api/extra/perf": fx(t, "koboldcpp/perf.json", "application/json"),
+				}
+			},
+			path: "/v1/completions", want: map[string]any{"cache_prompt": false}, caps: "toggle",
+		},
+		{
+			engine: "vllm", routes: vllmRoutes, path: "/v1/completions",
+			want: map[string]any{"cache_salt": "salt-1"}, absent: []string{"cache_prompt"}, caps: "salt",
+		},
+		{
+			engine: "sglang",
+			routes: func(t *testing.T) map[string]http.HandlerFunc {
+				return map[string]http.HandlerFunc{
+					"/v1/completions": fx(t, "vllm/completions_stream.sse", "text/event-stream"),
+					"/v1/models":      fx(t, "sglang/models.json", "application/json"),
+				}
+			},
+			path: "/v1/completions", want: map[string]any{"cache_salt": "salt-1"}, absent: []string{"cache_prompt"}, caps: "salt",
+		},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			f := fake(t, tc.routes(t))
+			a := mkAd(t, tc.engine, f.URL, "")
+			if got := a.Capabilities().CacheControl; got != tc.caps {
+				t.Fatalf("CacheControl = %q, want %q", got, tc.caps)
+			}
+			if _, err := a.Complete(context.Background(), GenRequest{Raw: true, Prompt: "p", MaxTokens: 4, NoCache: true, CacheSalt: "salt-1"}); err != nil {
+				t.Fatal(err)
+			}
+			b := f.last(tc.path)
+			for k, want := range tc.want {
+				if b[k] != want {
+					t.Fatalf("%s: body[%q] = %v, want %v (body %v)", tc.engine, k, b[k], want, b)
+				}
+			}
+			for _, k := range tc.absent {
+				if _, ok := b[k]; ok {
+					t.Fatalf("%s: body must not carry %q (body %v)", tc.engine, k, b)
+				}
+			}
+		})
+	}
+}
+
+func TestResidentCacheEnginesNeedLaunchFlags(t *testing.T) {
+	for _, tc := range []struct {
+		engine string
+		want   []string
+	}{
+		{"strata", []string{"--conversation-cache-slots", "0", "--prompt-cache", "0"}},
+		{"polystrata", []string{"--conversation-cache-slots", "0", "--prompt-cache", "0"}},
+		{"rustingstrata", []string{"--cache-ram", "0"}},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			a := mkAd(t, tc.engine, "http://127.0.0.1:1", "")
+			c := a.Capabilities()
+			if c.CacheControl != "launch" {
+				t.Fatalf("CacheControl = %q, want launch", c.CacheControl)
+			}
+			if strings.Join(c.CacheDisableArgs, " ") != strings.Join(tc.want, " ") {
+				t.Fatalf("CacheDisableArgs = %v, want %v", c.CacheDisableArgs, tc.want)
+			}
+		})
+	}
 }

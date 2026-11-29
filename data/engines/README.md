@@ -59,14 +59,18 @@ number > 0 or an array (its length).
 ```yaml
   knobs:                      # JSON templates merged over the OpenAI body when the request asks for the feature
     disable_thinking: {reasoning_effort: none, chat_template_kwargs: {enable_thinking: false}}
-    no_cache: {cache_prompt: false}
+    no_cache: {cache_prompt: false}                     # request-body cache switch (llama.cpp family, KoboldCpp)
     ignore_eos: {ignore_eos: true}
     min_tokens: {min_tokens: "$min_tokens"}
     keep_special_tokens: {skip_special_tokens: false}   # perf requests (SPEC §5): vLLM/SGLang special tokens after EOS under ignore_eos
-    cache_salt: {cache_salt: "$cache_salt"}             # per-request prefix-cache salt (vLLM; SGLang has no equivalent)
+    cache_salt: {cache_salt: "$cache_salt"}             # per-request prefix-cache salt (vLLM, SGLang)
     logprobs: {n_probs: "$top_logprobs"}        # extra to the standard OpenAI logprobs/top_logprobs
     prompt_logprobs: {prompt_logprobs: "$prompt_logprobs"}
     thinking_always_on: possible                # informational: the knob only lowers effort
+  # For engines with no per-request switch. "launch" means the benchmark must be started with these flags;
+  # "none" is derived when there are no cache knobs, and the runner then adds a per-request nonce.
+  cache_control: launch
+  cache_disable_args: ["--conversation-cache-slots", "0", "--prompt-cache", "0"]
   timings: {format: llama_cpp_timings}          # none | llama_cpp_timings | lmstudio_stats | koboldcpp_perf(+endpoint)
                                                 # llama_cpp_timings also reads timings.cache_n as the request's cached prompt tokens
   load:                                         # suite 1.3 (SPEC §6.4, §6.6): engine busy counters; absent = "unavailable"
@@ -81,6 +85,9 @@ number > 0 or an array (its length).
   caps: {logprobs: true, echo: false, json_schema: true, tools: false, max_slots: 0}   # tools: tool-call chat messages work (SPEC §8.4)
 ```
 Capabilities derived: `RawCompletions`, `Tokenize`, `NativeTimings`, and IgnoreEOS/MinTokens/CachePromptToggle/PromptLogprobs
-(present knob = supported). The OpenAI body always includes `chat_template_kwargs.enable_thinking=false` for
+(present knob = supported). Cache control is derived from `knobs.no_cache` (toggle), `knobs.cache_salt` (salt), or an explicit
+`cache_control` (`launch`/`none`); absent means `none`, so the runner adds a nonce and records `cache_buster: "nonce"`.
+
+The OpenAI body always includes `chat_template_kwargs.enable_thinking=false` for
 DisableThinking; knobs add or override. New timing formats: add a parser in `client/internal/adapters/timings.go` and the enum
 in `validate.go`. Sources are plain GET JSON; anything stateful or non-JSON needs a Go adapter.

@@ -135,13 +135,32 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
 - **Exact token targets**: if the adapter can `Tokenize`, binary-search the character count to hit the target ±1%.
   Otherwise **calibrate**: send 2 probe requests (about 1k and 4k chars, `max_tokens:1`), read `usage.prompt_tokens`, fit
   chars/token, then build prompts and record the *actual* `prompt_tokens` the engine reports. Metrics always use reported tokens.
-- **Cache busting**: every perf prompt starts with a unique nonce line (`[run <uuid> item <n>]`) so prefix caches miss.
-  Also set `cache_prompt:false` (llama.cpp) and a per-request `cache_salt` (vLLM) where supported. Scenario tests that *measure*
-  caching deliberately reuse prefixes.
-- **Cache-miss verification (suite 1.3)**: where the engine reports cached prompt tokens (llama.cpp `timings.cache_n`, OpenAI-style
-  `usage.prompt_tokens_details.cached_tokens`, or prefix-cache hit counters on `/metrics`), each perf request records
+- **Cache policy (suite 1.4): a cache miss is the default.** Every perf request also asks the engine for a miss, using the
+  strongest control it has:
+  - **llama.cpp family** (llama.cpp, ik_llama.cpp, llamafile, KoboldCpp): `cache_prompt:false` in the request body.
+  - **vLLM / SGLang**: a per-request `cache_salt` unique to the run and request, so prefix blocks cannot match.
+  - **Resident-conversation engines** (Strata, PolyStrata, RustingStrata): there is no per-request switch; caching is fixed by
+    launch flags. Strata/PolyStrata need **both** `--conversation-cache-slots 0` (stop parking conversations) and
+    `--prompt-cache 0` (stop the prompt-checkpoint cache; this is the one that reports `cached_tokens` when a prompt repeats),
+    in the wrapper's engine args/config (the wrapper's own CLI does not expose them).
+    RustingStrata needs `--cache-ram 0` (its `--prompt-cache` is an unrelated persistent disk file). The client records the flags
+    through `flags`/`flags_extra` and warns loudly, before and during the run, when the recorded launch command lacks any of them.
+  - **Engines with no cache control** (TGI, TabbyAPI, Ollama, MLX-LM, generic): a fresh nonce is placed at the very start of
+    the prompt (and of the system turn for chat-only engines), and the run records `cache_buster: "nonce"` so the data is
+    interpretable. A nonce is the last resort because it changes prompt content; the engine's own switch/salt or a launch flag is
+    always preferred.
+  Every perf prompt also starts with a unique nonce line (`[run <uuid> item <n>]`). Scenario tests that *measure* caching
+  deliberately reuse prefixes and are not part of the perf cache policy.
+- **Why short decode prompts are the common failure.** A chat template contributes a fixed prefix (about 21 tokens on the
+  Strata/PolyStrata wrapper). On the 55-token `tg128` prompt that is 38% and is flagged; on the 534-token `pp512` prompt it is
+  4% and is not. `pp_native` divides by tokens actually read, so prefill is unaffected either way; it is decode that is excluded.
+- **Cache-miss verification (suite 1.4 self-check)**: where the engine reports cached prompt tokens (llama.cpp `timings.cache_n`,
+  OpenAI-style `usage.prompt_tokens_details.cached_tokens`, or prefix-cache hit counters on `/metrics`), each perf request records
   `cached_tokens`. A perf test whose median `cached_tokens` exceeds 5% of the prompt is marked `cache_hit: true` and excluded from
   rankings (it is still shown on the submission page). Engines that report nothing record `cached_tokens: null` ("unverified").
+  Detection is deliberately kept after prevention: a `cache_hit` under suite 1.4 means the harness or the engine ignored our
+  control. The client logs that as a loud harness/engine-control bug (`cache_hit: N cached prompt tokens despite cache prevention`),
+  not as a bad submission.
 - **Raw vs chat**: perf tests use `/v1/completions` (raw prompt, no chat template) when available, so templates don't
   change token counts. Otherwise they use chat with a minimal system prompt. Tasks and oracle-chat use chat completions (the real-world path,
   which also catches template bugs).
@@ -594,6 +613,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
 - **Suite 1.3** added the validity fields of §2.1, §5, §6.1, §6.3, §6.4, §6.6, §8.3 and §8.4. It is MINOR: no existing formula or prompt
   changed. Two items fix measurement bugs on specific engines (§5 `skip_special_tokens` on vLLM/SGLang, §6.6 re-measuring a
   point that another client disturbed); numbers they correct were wrong before, so they stay comparable within MAJOR 1.
+- **Suite 1.4** makes cache misses the default (§5): every perf request now sets the engine's cache switch/salt, resident
+  engines are launched with their cache-disable flag, and a nonce is used only where no control exists (`cache_buster: "nonce"`).
+  This is MINOR: prompts, item ids and formulas are unchanged, and `cache_hit` remains as the self-check. Numbers for engines
+  that were previously serving cached prefixes change because they were measuring the cache, not the engine; they stay
+  comparable within MAJOR 1 under the same rule as suite 1.3's measurement fixes.
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

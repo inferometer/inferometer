@@ -11,10 +11,11 @@ install: null
 binaries: []
 positional_model: false
 bool_style: ""
-flag_map: {}
+flag_map:
+  "--cache-ram": "cache_ram"
 negations: {}
 fixed: {}
-value_types: {}
+value_types: {cache_ram: "int"}
 repeatable: []
 ignore: []
 env_map: {}
@@ -47,5 +48,9 @@ api:
   knobs:
     disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
     thinking_always_on: possible
+  # The wrapper keeps one engine process and reuses conversation prefixes. There is no per-request
+  # cache switch, so the benchmark requires this launch flag (BENCHMARK_SPEC §5).
+  cache_control: launch
+  cache_disable_args: ["--cache-ram", "0"]
   timings: {format: llama_cpp_timings}   # verify
   caps: {max_slots: 0}

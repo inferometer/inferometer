@@ -1119,6 +1119,9 @@
         "complete": {
           "type": "boolean"
         },
+        "cache_buster": {
+          "type": "string"
+        },
         "hardware": {
           "$ref": "#/$defs/Hardware"
         },

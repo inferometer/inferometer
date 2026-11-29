@@ -89,10 +89,35 @@ func (e *Env) Generate(ctx context.Context, promptTokens, gen int) (adapters.Gen
 	return e.Send(ctx, text, est, gen)
 }
 
+// Cache-control values (BENCHMARK_SPEC §5). "none" is the only one that needs the nonce fallback.
+const (
+	cacheControlNone = "none"
+	cacheBusterNonce = "nonce"
+)
+
+// CacheBusterNonce is recorded in the run when the harness had to make prompts uncacheable by construction.
+const CacheBusterNonce = cacheBusterNonce
+
 // Send issues a built prompt as a fixed-length generation.
 func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
 	req := prompt.Request(e.Adapter, text, gen)
+	req.NoCache = true
 	req.CacheSalt = fmt.Sprintf("%s-%d", e.RunID, e.seq.Add(1)) // unique per request: prefix caches must miss (SPEC §5)
+	caps := e.Adapter.Capabilities()
+	if caps.CacheControl == cacheControlNone || caps.CacheControl == "" {
+		// The engine has no per-request cache switch. The prompt already starts with a fresh nonce for raw
+		// completions; for chat, a shared system prompt would still be a cacheable prefix, so put a fresh nonce
+		// at the very start of the system turn. Record it so the data is interpretable.
+		e.Run.CacheBuster = cacheBusterNonce
+		if !req.Raw {
+			nonce := e.NextNonce()
+			if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+				req.Messages[0].Content = nonce + "\n" + req.Messages[0].Content
+			} else {
+				req.Messages = append([]adapters.Message{{Role: "system", Content: nonce}}, req.Messages...)
+			}
+		}
+	}
 	var fl *flight
 	if p, ok := ctx.Value(peakKey{}).(*peakTracker); ok {
 		fl = &flight{p: p}

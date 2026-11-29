@@ -384,6 +384,7 @@ func ollamaTimings(ch ollamaChunk) *NativeTimings {
 
 func (a *ollama) Capabilities() Caps {
 	return Caps{RawCompletions: true, Logprobs: ollamaHasLogprobs(a.version), NativeTimings: true, JSONSchema: true,
+		CacheControl:     "none", // no per-request prompt-cache switch: the runner uses a nonce
 		LogprobSemantics: "unknown"}
 }
 

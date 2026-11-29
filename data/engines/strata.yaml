@@ -13,10 +13,12 @@ install: null
 binaries: []
 positional_model: false
 bool_style: ""
-flag_map: {}
+flag_map:
+  "--prompt-cache": "prompt_cache"
+  "--conversation-cache-slots": "conversation_cache_slots"
 negations: {}
 fixed: {}
-value_types: {}
+value_types: {prompt_cache: "int", conversation_cache_slots: "int"}
 repeatable: []
 ignore: []
 env_map: {}
@@ -50,5 +52,9 @@ api:
     thinking_always_on: possible   # Inkling 2 Mini still reasons at effort 0; ReasoningTokens counts reasoning_content deltas
   # assistant_prefill: intentionally absent. Strata 0.1.45 ignores a trailing assistant message (with or without
   # continue_final_message / add_generation_prompt, and on /v1/messages) and starts a fresh turn (tested 2026-11-28).
+  # The wrapper keeps one engine process and reuses conversation prefixes. There is no per-request
+  # cache switch, so the benchmark requires this launch flag (BENCHMARK_SPEC §5).
+  cache_control: launch
+  cache_disable_args: ["--conversation-cache-slots", "0", "--prompt-cache", "0"]
   timings: {format: llama_cpp_timings}
   caps: {max_slots: 1}

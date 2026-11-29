@@ -12,12 +12,14 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.3: measurement-validity fields (BENCHMARK_SPEC §12): other GPU work, cache-miss verification, percentile
-	// validity + CIs, repeatability, peak in-flight, foreign-traffic checks, task harness errors, template checks.
-	// All additive and optional, so SchemaVersion stays 1. 1.2: canary prompts redesigned around seeded
-	// high-entropy content with output validity gates (additive: only fidelity.canaries changes). 1.1: seeded
-	// challenge items + canary prompts.
-	SuiteVersion = "1.3"
+	// 1.4: prompt-cache prevention is the default (BENCHMARK_SPEC §5, §12): engine cache switches/salts are
+	// always set for perf requests, resident engines must be launched with their cache-disable flag, and a
+	// nonce is the last-resort fallback. Detection (cache_hit) stays as the self-check. 1.3: measurement-validity
+	// fields (other GPU work, cache-miss verification, percentile validity + CIs, repeatability, peak in-flight,
+	// foreign-traffic checks, task harness errors, template checks). All additive and optional, so SchemaVersion
+	// stays 1. 1.2: canary prompts redesigned around seeded high-entropy content with output validity gates
+	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
+	SuiteVersion = "1.4"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 4 << 20
 	// MaxOutputBytes caps each oracle/task output text.
@@ -79,8 +81,12 @@ type Run struct {
 	DurationS     float64    `json:"duration_s"`
 	// EngineBusyS is the wall time during which at least one engine request was in flight (all phases,
 	// overlapping requests counted once). Used by the server's duration-consistency check.
-	EngineBusyS      *float64            `json:"engine_busy_s,omitempty"`
-	Complete         bool                `json:"complete"`
+	EngineBusyS *float64 `json:"engine_busy_s,omitempty"`
+	Complete    bool     `json:"complete"`
+	// CacheBuster records how the harness forced prompt-cache misses when the engine had no per-request
+	// cache control: "nonce" (a per-request nonce was added). Empty means the engine's own switch/salt or
+	// launch flag was used, or the engine reports no cached tokens.
+	CacheBuster      string              `json:"cache_buster,omitempty"`
 	Hardware         Hardware            `json:"hardware"`
 	Microbench       *Microbench         `json:"microbench,omitempty"`
 	Engine           EngineInfo          `json:"engine"`

@@ -181,9 +181,16 @@ type Caps struct {
 	MinTokens         bool
 	JSONSchema        bool
 	CachePromptToggle bool
-	NativeTimings     bool
-	Tools             bool // chat messages may carry tool calls/results (declared by the engine profile; the engine may still reject)
-	MaxSlots          int  // 0 = unknown
+	// CacheControl is how perf requests make the prompt cache miss (BENCHMARK_SPEC §5): "toggle" (a body
+	// switch such as llama.cpp cache_prompt:false), "salt" (a per-request cache_salt), "launch" (no per-request
+	// switch; the engine must be launched with its cache-disable flag), or "none" (no control; the runner adds a
+	// per-request nonce). Empty means "none" for older adapters.
+	CacheControl     string
+	CacheSalt        bool     // accepts a per-request prefix-cache salt (vLLM/SGLang cache_salt)
+	CacheDisableArgs []string // launch arguments that disable a resident conversation cache (cache_control "launch")
+	NativeTimings    bool
+	Tools            bool // chat messages may carry tool calls/results (declared by the engine profile; the engine may still reject)
+	MaxSlots         int  // 0 = unknown
 	// LogprobSemantics: "raw" | "post_sampling" | "unknown" (ARCHITECTURE §7)
 	LogprobSemantics string
 }

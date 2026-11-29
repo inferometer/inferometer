@@ -306,6 +306,17 @@ func validateAPI(a *API) []string {
 	default:
 		bad("logprob_semantics %q", a.LogprobSemantics)
 	}
+	switch a.CacheControl {
+	case "", "toggle", "salt", "launch", "none":
+	default:
+		bad("cache_control %q", a.CacheControl)
+	}
+	if a.CacheControl == "launch" && len(a.CacheDisableArgs) == 0 {
+		bad("cache_control launch needs cache_disable_args")
+	}
+	if a.CacheControl != "launch" && len(a.CacheDisableArgs) > 0 {
+		bad("cache_disable_args only apply to cache_control launch")
+	}
 	if l := a.Load; l != nil {
 		switch l.Format {
 		case "prometheus", "llamacpp":

@@ -162,6 +162,11 @@ func (r *Run) Validate() error {
 	if !suiteVersionRe.MatchString(r.SuiteVersion) {
 		v.add("suite_version", "must be MAJOR.MINOR, got %q", r.SuiteVersion)
 	}
+	switch r.CacheBuster {
+	case "", "nonce":
+	default:
+		v.add("cache_buster", "must be nonce or empty, got %q", r.CacheBuster)
+	}
 	if !containsMode(r.Mode) {
 		v.add("mode", "must be one of run|compare, got %q", r.Mode)
 	}

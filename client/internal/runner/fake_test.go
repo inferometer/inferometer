@@ -52,6 +52,9 @@ type fakeAdapter struct {
 	native   bool
 	jsonOK   bool
 	latency  time.Duration
+	// cacheControl mirrors adapters.Caps.CacheControl; default "toggle" so existing tests do not take the nonce fallback.
+	cacheControl     string
+	cacheDisableArgs []string
 
 	// cached, when set, is the cached-token count the engine reports for a prompt of n tokens (nil = reports none).
 	cached func(nPrompt int) *int
@@ -69,10 +72,12 @@ type fakeAdapter struct {
 	// empty makes Complete return a result with no text, usage or timings (a broken measurement).
 	empty bool
 
-	mu       sync.Mutex
-	requests int
-	probes   int
-	groups   map[time.Time]*rvGroup
+	mu           sync.Mutex
+	requests     int
+	probes       int
+	groups       map[time.Time]*rvGroup
+	lastMessages []adapters.Message
+	lastPrompt   string
 }
 
 type rvGroup struct {
@@ -112,7 +117,12 @@ func (f *fakeAdapter) Name() string                                       { retu
 func (f *fakeAdapter) Detect(context.Context) (int, error)                { return 100, nil }
 func (f *fakeAdapter) ParseFlags(string) (map[string]any, map[string]any) { return nil, nil }
 func (f *fakeAdapter) Capabilities() adapters.Caps {
-	return adapters.Caps{Tokenize: f.tokenize, RawCompletions: f.raw, NativeTimings: f.native, MaxSlots: f.slots, JSONSchema: f.jsonOK}
+	cc := f.cacheControl
+	if cc == "" {
+		cc = "toggle"
+	}
+	return adapters.Caps{Tokenize: f.tokenize, RawCompletions: f.raw, NativeTimings: f.native, MaxSlots: f.slots, JSONSchema: f.jsonOK,
+		CacheControl: cc, CacheDisableArgs: f.cacheDisableArgs}
 }
 func (f *fakeAdapter) Probe(context.Context) (schema.EngineInfo, schema.ModelInfo, error) {
 	f.probes++
@@ -138,6 +148,8 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	}
 	f.mu.Lock()
 	f.requests++
+	f.lastMessages = append([]adapters.Message(nil), r.Messages...)
+	f.lastPrompt = r.Prompt
 	f.mu.Unlock()
 
 	start, conc, ok := SimFromContext(ctx)

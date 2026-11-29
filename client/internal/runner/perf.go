@@ -48,6 +48,7 @@ func (DetectPhase) Run(ctx context.Context, e *Env) error {
 		e.Run.Engine.LogprobSemantics = caps.LogprobSemantics
 	}
 	e.NCtx, e.Slots = e.Run.Engine.NCtx, e.Run.Engine.Slots
+	e.checkCachePolicy()
 	if g := mod.Evidence.GGUF; g != nil {
 		e.ModelMax = g.ContextLength
 	}
@@ -243,6 +244,19 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, check string
 	add := func(pr schema.PerfResult, wantPP, wantTG bool) {
 		annotateRequested(&pr, reps, it.GenTokens)
 		pr.ContaminationCheck, pr.Contaminated = check, contaminated
+		if pr.CacheHit != nil && *pr.CacheHit {
+			// The harness asked for a miss (cache_prompt:false / cache_salt / launch flag / nonce). If the
+			// engine still served the prompt from a cache, the prevention failed: say so loudly rather than
+			// letting the run look like a bad submission.
+			cached := 0
+			if pr.CachedTokens != nil {
+				cached = *pr.CachedTokens
+			}
+			msg := fmt.Sprintf("perf %s: cache_hit: %d cached prompt tokens despite cache prevention; "+
+				"this is a harness/engine-control bug, not a bad submission", pr.Test, cached)
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, msg)
+			e.Emit("item", "cache-check", msg, 0, 0)
+		}
 		if !usableRate(pr, wantPP, wantTG) {
 			// No rep produced a positive rate: do not publish a 0 tok/s measurement. Reuse the
 			// existing skip mechanism (reason "error") and put the detail in detection_warnings.

@@ -273,6 +273,15 @@ type API struct {
 	ControlTokens    *APIControlTokens `yaml:"control_tokens"`          // where the model's chat-template control tokens can be read (suite 1.3)
 	LogprobSemantics string            `yaml:"logprob_semantics"`       // raw | post_sampling | unknown
 	Anthropic        string            `yaml:"anthropic_messages_path"` // informational: Anthropic-compatible path
+	// CacheControl says how the client can make perf requests miss the prompt cache (BENCHMARK_SPEC §5):
+	// "toggle" (a request-body knob, e.g. cache_prompt:false), "salt" (a per-request cache_salt), "launch"
+	// (the engine has no per-request switch; it must be launched with CacheDisableArgs), or "none" (no control,
+	// so the runner uses a per-request nonce). Empty is derived from the knobs.
+	CacheControl string `yaml:"cache_control"`
+	// CacheDisableArgs are the launch arguments that disable a resident conversation cache, e.g.
+	// ["--prompt-cache", "0"]. Recorded in the run's launch command/flags; the client warns when a local
+	// launch command lacks them. Only meaningful with cache_control: launch.
+	CacheDisableArgs []string `yaml:"cache_disable_args"`
 }
 
 // APICond is one JSON-path condition. All set operators must hold (AND); with [*] paths any element may satisfy.

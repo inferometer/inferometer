@@ -3,7 +3,8 @@
 # pinned by release tag + per-asset sha256; the safetensors/EXL engines (vLLM, SGLang, TGI, TabbyAPI) are pinned by
 # container manifest digest (kind=docker). Strata/PolyStrata are not here: their server is the repo's Python wrapper
 # (serve/server.py --engine strata --config <model>.json), which the manifest cannot install or launch -- use
-# `inferometer run --endpoint http://127.0.0.1:PORT` with the wrapper started by hand.
+# `inferometer run --endpoint http://127.0.0.1:PORT` with the wrapper started by hand with
+# `--conversation-cache-slots 0 --prompt-cache 0` in the engine args (BENCHMARK_SPEC §5).
 #
 # Usage: python3 data/engines/gen-manifest.py [out.json]   (default /tmp/opencode/manifest.json)
 # The launch/ready/probe details mirror the api profiles in this directory; sign and verify with
@@ -68,15 +69,19 @@ eng("llamafile-cuda-linux", "llamafile", "cuda", "linux-amd64", {"gpu_vendor": "
     [asset(LF, LFP, "linux-amd64", "llamafile-0.10.6", "d579f61dcd3a306f518e6d90e599d77793ed5f09543023d09c96ad35fcfa63f0")],
     "{bin}/llamafile-0.10.6 --server --gpu nvidia -m {model} --host 127.0.0.1 --port {port} -c {ctx} -ngl 999", ready, lflags)
 
-# RustingStrata v1.4.2 (pure Rust; --gpu picks CUDA when it loads, else Vulkan)
+# RustingStrata v1.4.2 (pure Rust; --gpu picks CUDA when it loads, else Vulkan).
+# --cache-ram 0 disables the resident conversation-state cache: perf requests must not reuse the chat-template
+# prefix (BENCHMARK_SPEC §5). `serve --help` names it "conversation states that a request with another history
+# replaced ... 0 keeps none"; --prompt-cache is an unrelated persistent disk file.
 RS, RSP = "RustingStudio/RustingStrata", "v1.4.2"
 rsready = {"http_get": "/v1/models", "expect_status": 200, "timeout_s": 600}
+rsflags = {"--cache-ram": "cache_ram"}
 eng("rustingstrata-linux", "rustingstrata", "auto", "linux-amd64", {}, RS, RSP,
     [asset(RS, RSP, "linux-amd64", "rustingstrata-linux-x86_64", "f729849296448a6b989e1727bad13191e91f4ff718be7d097afc5b6acfbb95a8")],
-    "{bin}/rustingstrata-linux-x86_64 serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port}", rsready, {})
+    "{bin}/rustingstrata-linux-x86_64 serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port} --cache-ram 0", rsready, rsflags)
 eng("rustingstrata-win", "rustingstrata", "auto", "windows-amd64", {}, RS, RSP,
     [asset(RS, RSP, "windows-amd64", "rustingstrata-windows-x86_64.exe", "efd2a7e4bbe43c44c45b0cc91d3c21d6a9c3c4fa0492dfd0afd860eba429b3b8")],
-    "{bin}/rustingstrata-windows-x86_64.exe serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port}", rsready, {})
+    "{bin}/rustingstrata-windows-x86_64.exe serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port} --cache-ram 0", rsready, rsflags)
 # --- safetensors/EXL engines that ship as pinned upstream container images -------------------------------
 # Install kind=docker. The client runs
 #   docker run --rm --init --name inferometer-<id>-<port> -p 127.0.0.1:<port>:<port> \
@@ -138,5 +143,5 @@ dgpu("tabbyapi-cuda-docker", "tabbyapi", "cuda", "ghcr.io/theroyallab/tabbyapi",
      model_mount="/models/inferometer")
 
 out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opencode/manifest.json"
-json.dump({"version": 1, "min_client_version": "0.0.0", "suite_version": "1.3", "engines": E}, open(out, "w"), indent=1)
+json.dump({"version": 1, "min_client_version": "0.0.0", "suite_version": "1.4", "engines": E}, open(out, "w"), indent=1)
 print(len(E), "engines ->", out)
