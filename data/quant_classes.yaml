@@ -47,6 +47,7 @@ quants:
   - {format: "gguf", quant: "IQ1_S", class: "le2bit", bpw: 1.56}
   - {format: "gguf", quant: "TQ2_0", class: "le2bit", bpw: 2.06, note: "ternary (BitNet-style 1.58-bit)"}
   - {format: "gguf", quant: "TQ1_0", class: "le2bit", bpw: 1.69, note: "ternary (BitNet-style 1.58-bit)"}
+  - {format: "gguf", quant: "PTQ1_0", class: "le2bit", bpw: 1.58, note: "prism ternary 1.58-bit (Ternary-Bonsai)"}
   - {format: "safetensors", quant: "BF16", class: "bf16", bpw: 16.0}
   - {format: "safetensors", quant: "FP16", class: "fp16", bpw: 16.0}
   - {format: "safetensors", quant: "FP8", class: "fp8", bpw: 8.0}
