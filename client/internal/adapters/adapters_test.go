@@ -888,3 +888,30 @@ func TestStreamEndSignals(t *testing.T) {
 		}
 	})
 }
+
+// Compare resolves a manifest entry to its catalog adapter without probing: a fork/wrapper without its
+// own api profile inherits its core engine's adapter.
+func TestForEngineResolvesCatalogAndCore(t *testing.T) {
+	tests := []struct{ name, want string }{
+		{"rustingstrata", "rustingstrata"},
+		{"llama.cpp", "llama.cpp"},
+		{"llamafile", "llama.cpp"},    // wrapper of llama.cpp, no api profile
+		{"ik_llama.cpp", "llama.cpp"}, // fork of llama.cpp, no api profile
+	}
+	for _, tc := range tests {
+		f, ok := ForEngine(tc.name)
+		if !ok {
+			t.Errorf("ForEngine(%q) not found", tc.name)
+			continue
+		}
+		if a := f("http://127.0.0.1:1", "", nil); a.Name() != tc.want {
+			t.Errorf("ForEngine(%q) = %q, want %q", tc.name, a.Name(), tc.want)
+		}
+	}
+	if _, ok := ForEngine("no-such-engine"); ok {
+		t.Error("ForEngine found an unregistered engine")
+	}
+	if _, ok := ForEngine(""); ok {
+		t.Error("ForEngine(\"\") found an adapter")
+	}
+}

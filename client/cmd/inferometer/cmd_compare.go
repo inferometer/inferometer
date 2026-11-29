@@ -58,6 +58,10 @@ type compareOpts struct {
 	readyInterval time.Duration
 }
 
+// manifestAdapter resolves a manifest engine to its catalog adapter without probing the endpoint.
+// Compare launched the engine itself, so it knows the engine and must not run detection.
+var manifestAdapter = adapters.ForEngine
+
 func init() {
 	var o compareOpts
 	cmd := &cobra.Command{
@@ -227,16 +231,6 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		defer func() { phases.ReferenceFilePack, phases.ReferencePack = oldF, oldB }()
 		if o.refKind == "file" {
 			phases.ReferenceFilePack, phases.ReferenceFilePackSHA256 = o.refPack, ""
-			// the run's model evidence must carry the file hash so kld.SelectPack picks the file pack
-			oldD := detectAdapter
-			defer func() { detectAdapter = oldD }()
-			detectAdapter = func(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
-				a, err := oldD(ctx, endpoint, model, want)
-				if err != nil {
-					return nil, err
-				}
-				return &hashedAdapter{Adapter: a, sha: o.refFileSHA}, nil
-			}
 		} else {
 			phases.ReferencePack = o.refPack
 		}
@@ -309,8 +303,19 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		}
 		var ran bool
 		fail, err := sess.Run(ctx, j.e, j.v, func(ctx context.Context, l orchestrator.Launched) error {
+			// compare launched this manifest entry: use its catalog adapter as-is. Never detect here —
+			// look-alike engines (RustingStrata mimics llama.cpp's /props) would lose to detection.
+			f, ok := manifestAdapter(j.e.Engine)
+			if !ok {
+				return fmt.Errorf("no catalog adapter for engine %q", j.e.Engine)
+			}
+			a := f(l.Endpoint, l.Model, engineHTTPClient())
+			if o.refKind == "file" {
+				// the run's model evidence must carry the file hash so kld.SelectPack picks the file pack
+				a = &hashedAdapter{Adapter: a, sha: o.refFileSHA}
+			}
 			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
-				engineName: j.e.Engine,
+				adapter: a, engineName: j.e.Engine, manifestBackend: j.e.Backend,
 				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
 				baseModel: id.BaseModel, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
@@ -446,12 +451,11 @@ func finishRun(path, session string, m *manifest.Manifest, e *manifest.Engine, l
 		}
 		r.Provenance.Manifest = mp
 	}
-	if r.Engine.Backend == "" {
-		r.Engine.Backend = e.Backend
+	if e.Backend != "" {
+		// compare launched this manifest build: its declared backend is authoritative.
+		r.Engine.Backend, r.Engine.BackendSource = e.Backend, schema.BackendSourceManifest
 	}
-	if r.Engine.Name == "" {
-		r.Engine.Name = e.Engine
-	}
+	r.Engine.Name = e.Engine
 	applyRelease(&r, m, e, res)
 	return &r, writeJSON(path, &r)
 }
@@ -514,12 +518,16 @@ func refNote(ref string) string {
 }
 
 func failureRun(session string, m *manifest.Manifest, p schema.Profile, started time.Time, hw schema.Hardware, e *manifest.Engine, v orchestrator.Variant, id schema.ModelIdentity, f *schema.Failure) *schema.Run {
+	backendSource := ""
+	if e.Backend != "" {
+		backendSource = schema.BackendSourceManifest
+	}
 	return &schema.Run{
 		SchemaVersion: schema.SchemaVersion, SuiteVersion: schema.SuiteVersion,
 		Client:    schema.ClientInfo{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH},
 		SessionID: &session, Mode: schema.ModeCompare, Profile: p, StartedAt: started,
 		DurationS: time.Since(started).Seconds(), Hardware: hw,
-		Engine: schema.EngineInfo{Name: e.Engine, Backend: e.Backend, WrapperChain: []schema.WrapperLink{}, LaunchCmdRaw: sanitizeCmd(e.Launch + " " + v.Args)},
+		Engine: schema.EngineInfo{Name: e.Engine, Backend: e.Backend, BackendSource: backendSource, WrapperChain: []schema.WrapperLink{}, LaunchCmdRaw: sanitizeCmd(e.Launch + " " + v.Args)},
 		Model:  schema.ModelInfo{UserConfirmed: &id},
 		Perf:   []schema.PerfResult{}, Concurrency: []schema.ConcurrencyResult{}, Scenarios: []schema.ScenarioResult{},
 		Skips: []schema.Skip{}, Failure: f,

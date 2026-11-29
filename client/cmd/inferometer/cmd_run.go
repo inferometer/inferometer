@@ -108,6 +108,11 @@ type runOpts struct {
 	engineTag                                string
 	engineName                               string
 	engineLocal, hardwareFile                string
+	// adapter, when non-nil, is the already-resolved engine adapter (compare: the manifest entry's catalog
+	// profile). Detection is skipped entirely.
+	adapter adapters.Adapter
+	// manifestBackend is the backend declared by the manifest entry (compare); it wins over probe/flags.
+	manifestBackend string
 	// compare mode: the argv the client executed (audit trail only; scrubbed into run.provenance)
 	launchArgv []string
 	// launchedPID is the engine process the client started (compare mode), known without process inspection.
@@ -282,12 +287,18 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	default:
 		return fmt.Errorf("unknown profile %q (quick|standard|full)", o.profile)
 	}
-	fmt.Fprintf(w, "Detecting engine at %s ...\n", o.endpoint)
-	a, err := detectAdapter(ctx, o.endpoint, o.modelID, o.engineName)
-	if err != nil {
-		return err
+	var err error
+	a := o.adapter
+	if a != nil {
+		fmt.Fprintf(w, "Engine: %s (selected by the manifest)\n", a.Name())
+	} else {
+		fmt.Fprintf(w, "Detecting engine at %s ...\n", o.endpoint)
+		a, err = detectAdapter(ctx, o.endpoint, o.modelID, o.engineName)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Detected: %s\n", a.Name())
 	}
-	fmt.Fprintf(w, "Detected: %s\n", a.Name())
 
 	// Fail-soft pre-probe to prefill the confirmation step.
 	eng, mod, perr := a.Probe(ctx)
@@ -358,6 +369,10 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	engineCmd = sanitizeCmd(engineCmd)
 	backend, backendSource := pickBackend(o.engineBackend, eng.Backend, libsBackend, procinfo.BackendFromCmd(engineCmd))
+	if o.manifestBackend != "" {
+		// compare launched this exact manifest build: its declared backend is authoritative, not a probe guess.
+		backend, backendSource = normalizeBackend(o.manifestBackend), schema.BackendSourceManifest
+	}
 	if !o.yes {
 		if ans := normalizeBackend(ask(in, w, "  backend", backend)); ans != "" && ans != backend {
 			backend, backendSource = ans, schema.BackendSourceUser
