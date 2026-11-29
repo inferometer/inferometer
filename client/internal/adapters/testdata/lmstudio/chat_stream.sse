@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1730000001,"model":"qwen3-8b","choices":[{"index":0,"delta":{"role":"assistant","content":"Hi"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1730000001,"model":"qwen3-8b","choices":[{"index":0,"delta":{"content":"!"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-x","object":"chat.completion.chunk","created":1730000001,"model":"qwen3-8b","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12},"stats":{"tokens_per_second":50.0,"time_to_first_token":0.5,"generation_time":0.04,"stop_reason":"eosFound"},"model_info":{"arch":"qwen3","quant":"Q4_K_M","format":"gguf","context_length":4096},"runtime":{"name":"llama.cpp-win-x86_64-nvidia-cuda12-avx2","version":"1.50.2","supported_formats":["gguf"]}}
+
+data: [DONE]
+

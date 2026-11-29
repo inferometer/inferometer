@@ -1,0 +1,161 @@
+# llama.cpp server flags (llama-server --help). Aliases listed individually in flag_map. Env LLAMA_ARG_* mirror the long flags.
+id: "llamacpp"
+engine: "llama.cpp"
+name: "llama.cpp (llama-server)"
+repo_url: "https://github.com/ggml-org/llama.cpp"
+core_engine: ""
+backends: ["cuda", "rocm", "vulkan", "metal", "sycl", "cpu", "opencl", "musa", "cann"]
+formats: ["gguf"]
+probe: {detect: ["GET /props", "GET /health"], native_timing: "timings object in responses (prompt_per_second, predicted_per_second)", tokenize: "POST /tokenize", notes: "cache_prompt:false per request; ignore_eos; n_probs"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["llama-server", "llama-cli", "server"]
+positional_model: false
+bool_style: "Mixed: -fa takes on|off|auto in current builds (older builds: bare -fa = on); --mmap/--no-mmap pairs; bare flags like --mlock, --jinja, --cpu-moe = true"
+flag_map:
+  "-m": "model_file"
+  "--model": "model_file"
+  "-hf": "model_file"
+  "-hfr": "model_file"
+  "--hf-repo": "model_file"
+  "-ngl": "gpu_layers"
+  "--gpu-layers": "gpu_layers"
+  "--n-gpu-layers": "gpu_layers"
+  "-c": "ctx_size"
+  "--ctx-size": "ctx_size"
+  "-b": "batch"
+  "--batch-size": "batch"
+  "-ub": "ubatch"
+  "--ubatch-size": "ubatch"
+  "-fa": "flash_attn"
+  "--flash-attn": "flash_attn"
+  "-ctk": "kv_cache_type_k"
+  "--cache-type-k": "kv_cache_type_k"
+  "-ctv": "kv_cache_type_v"
+  "--cache-type-v": "kv_cache_type_v"
+  "-t": "threads"
+  "--threads": "threads"
+  "-tb": "threads_batch"
+  "--threads-batch": "threads_batch"
+  "--numa": "numa"
+  "--mmap": "mmap"
+  "--mlock": "mlock"
+  "-ot": "override_tensor"
+  "--override-tensor": "override_tensor"
+  "-cmoe": "cpu_moe_offload"
+  "--cpu-moe": "cpu_moe_offload"
+  "-ncmoe": "n_cpu_moe"
+  "--n-cpu-moe": "n_cpu_moe"
+  "-np": "parallel"
+  "--parallel": "parallel"
+  "-sm": "split_mode"
+  "--split-mode": "split_mode"
+  "-ts": "tensor_split"
+  "--tensor-split": "tensor_split"
+  "-mg": "main_gpu"
+  "--main-gpu": "main_gpu"
+  "-dev": "device"
+  "--device": "device"
+  "-md": "draft_model"
+  "--model-draft": "draft_model"
+  "-ngld": "draft_gpu_layers"
+  "--gpu-layers-draft": "draft_gpu_layers"
+  "--n-gpu-layers-draft": "draft_gpu_layers"
+  "--draft-max": "draft_max"
+  "--draft": "draft_max"
+  "--draft-n": "draft_max"
+  "--draft-min": "draft_min"
+  "--draft-n-min": "draft_min"
+  "--draft-p-min": "draft_p_min"
+  "-cb": "cont_batching"
+  "--cont-batching": "cont_batching"
+  "--jinja": "jinja"
+  "--rope-scaling": "rope_scaling"
+  "--rope-freq-scale": "rope_freq_scale"
+  "-lcs": "lookup_cache"
+  "--lookup-cache-static": "lookup_cache"
+negations:
+  "--no-mmap": "mmap"
+  "--no-cont-batching": "cont_batching"
+  "-nkvo": "kv_offload"
+  "--no-kv-offload": "kv_offload"
+  "--no-warmup": "warmup"
+  "-nocb": "cont_batching"
+fixed: {}
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool"}
+repeatable: ["override_tensor"]
+ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-key-file", "--ssl-cert-file", "--path", "--api-prefix", "-a", "--alias", "--log-file", "--slot-save-path", "--chat-template-file", "--lora", "--mmproj", "-mm"]
+env_map: {"LLAMA_ARG_N_GPU_LAYERS": "gpu_layers", "LLAMA_ARG_CTX_SIZE": "ctx_size", "LLAMA_ARG_FLASH_ATTN": "flash_attn", "LLAMA_ARG_THREADS": "threads", "LLAMA_ARG_BATCH": "batch", "LLAMA_ARG_UBATCH": "ubatch", "LLAMA_ARG_N_PARALLEL": "parallel", "LLAMA_ARG_MODEL": "model_file"}
+implies: {draft_model: "spec_decoding", lookup_cache: "spec_decoding"}
+
+# Declarative client profile (see README.md "api:"). Verified against client testdata fixtures.
+api:
+  detected_by: "GET /props"
+  logprob_semantics: raw          # recent builds return pre-sampling logprobs unless post_sampling_probs is set
+  detect:
+    combine: sum
+    cap: 95
+    rules:
+      - {get: /props, when: [{path: default_generation_settings.n_ctx, exists: true}], score: 50}
+      - {get: /props, when: [{path: total_slots, gt: 0}], score: 20}
+      - {get: /props, when: [{path: build_info, nonempty: true}], score: 20}
+      - {get: /props, when: [{path: model_path, nonempty: true}], score: 10}
+      # Strata-family servers mimic /props but identify themselves on /health: never claim them.
+      - {get: /health, when: [{path: service, regex: '(?i)strata'}], deny: true}
+  probe:
+    sources:
+      - {name: props, get: /props, required: true}
+      - {name: models, get: /v1/models}
+      - {name: health, get: /health, liveness_key: health_error}   # liveness only; failure is a warning
+    fields:
+      engine_name:
+        - from: props
+          path: build_info
+          map:
+            - {match: '(?i)ik[_-]llama', value: "ik_llama.cpp"}
+            - {match: '(?i)llamafile', value: "llamafile"}
+        - {value: "llama.cpp"}
+      version:
+        - {from: props, path: build_info, regex: '(?i)(?:version:\s*)?(b?\d+)\s*[-(]\s*([0-9a-f]{7,40})', group: 1}
+        - {from: props, path: build_info}
+      commit:
+        - {from: props, path: build_info, regex: '(?i)(?:version:\s*)?(b?\d+)\s*[-(]\s*([0-9a-f]{7,40})', group: 2}
+      # llama-server (b12828) exposes no backend or device list in /props or /v1/models and its
+      # build_info is often absent, so these are best-effort keyword guesses; the client then falls
+      # back to the engine's ggml-<backend> libraries, the launch command and the confirm step.
+      backend:
+        - from: props
+          path: build_info
+          map: &backend_map
+            - {match: '(?i)cuda', value: cuda}
+            - {match: '(?i)rocm|hip', value: rocm}
+            - {match: '(?i)vulkan', value: vulkan}
+            - {match: '(?i)metal', value: metal}
+            - {match: '(?i)sycl', value: sycl}
+            - {match: '(?i)cpu', value: cpu}
+        - {from: props, path: backend, map: *backend_map}
+        - {from: props, path: "devices[0]", map: *backend_map}
+        - {from: props, path: "devices[0].name", map: *backend_map}
+        - {from: models, path: "data[0].meta.backend", map: *backend_map}
+      n_ctx: [{from: props, path: default_generation_settings.n_ctx}]
+      slots: [{from: props, path: total_slots}]
+      model_file:
+        - {from: props, path: model_path}
+        - {from: props, path: default_generation_settings.model}
+      served_ids: [{from: models, path: "data[*].id"}]
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: true
+    tokenize:
+      path: /tokenize
+      body: {content: "$text", add_special: false}
+      count_paths: [tokens]
+  knobs:
+    no_cache: {cache_prompt: false}
+    ignore_eos: {ignore_eos: true}
+    logprobs: {n_probs: "$top_logprobs"}   # native name; OAI logprobs fields are also sent
+  timings: {format: llama_cpp_timings}      # `timings` on the final chunk; prompt_n excludes cache_n (cache_n = cached prompt tokens)
+  # /slots (busy slots) and, with --metrics, /metrics: llamacpp:requests_processing/requests_deferred gauges and the
+  # tokens_predicted_total counter (llama.cpp has no finished-requests counter, so generated tokens are diffed).
+  load: {format: llamacpp, running: ["llamacpp:requests_processing"], waiting: ["llamacpp:requests_deferred"], tokens: ["llamacpp:tokens_predicted_total"]}
+  control_tokens: {get: /props, template_paths: [chat_template], token_paths: [bos_token, eos_token]}
+  caps: {logprobs: true, json_schema: true, tools: true}   # tool messages need llama-server --jinja; a rejection skips the check

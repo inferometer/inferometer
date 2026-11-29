@@ -1,0 +1,344 @@
+# Seed aliases (aliases table): raw strings seen in the wild -> canonical slug/id. Matching is case-insensitive; the server
+# learns more through moderation. quant aliases map to a quant type string in quant_classes.yaml.
+# Note: UD-Q4_K_XL (Unsloth dynamic) is mapped to Q4_K_M only as an approximation; verify.
+aliases:
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1060 6GB", canonical: "geforce-gtx-1060-6gb"}
+  - {kind: "gpu", alias: "GTX 1060 6GB", canonical: "geforce-gtx-1060-6gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1070", canonical: "geforce-gtx-1070"}
+  - {kind: "gpu", alias: "GTX 1070", canonical: "geforce-gtx-1070"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1080", canonical: "geforce-gtx-1080"}
+  - {kind: "gpu", alias: "GTX 1080", canonical: "geforce-gtx-1080"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1080 Ti", canonical: "geforce-gtx-1080-ti"}
+  - {kind: "gpu", alias: "GTX 1080 Ti", canonical: "geforce-gtx-1080-ti"}
+  - {kind: "gpu", alias: "NVIDIA Tesla P40", canonical: "tesla-p40"}
+  - {kind: "gpu", alias: "NVIDIA Tesla V100 16GB PCIe", canonical: "tesla-v100-16gb-pcie"}
+  - {kind: "gpu", alias: "NVIDIA Tesla V100 32GB SXM2", canonical: "tesla-v100-32gb-sxm2"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1650", canonical: "geforce-gtx-1650"}
+  - {kind: "gpu", alias: "GTX 1650", canonical: "geforce-gtx-1650"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1650 SUPER", canonical: "geforce-gtx-1650-super"}
+  - {kind: "gpu", alias: "GTX 1650 SUPER", canonical: "geforce-gtx-1650-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1660", canonical: "geforce-gtx-1660"}
+  - {kind: "gpu", alias: "GTX 1660", canonical: "geforce-gtx-1660"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1660 SUPER", canonical: "geforce-gtx-1660-super"}
+  - {kind: "gpu", alias: "GTX 1660 SUPER", canonical: "geforce-gtx-1660-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce GTX 1660 Ti", canonical: "geforce-gtx-1660-ti"}
+  - {kind: "gpu", alias: "GTX 1660 Ti", canonical: "geforce-gtx-1660-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2060", canonical: "geforce-rtx-2060"}
+  - {kind: "gpu", alias: "RTX 2060", canonical: "geforce-rtx-2060"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2060 12GB", canonical: "geforce-rtx-2060-12gb"}
+  - {kind: "gpu", alias: "RTX 2060 12GB", canonical: "geforce-rtx-2060-12gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2060 SUPER", canonical: "geforce-rtx-2060-super"}
+  - {kind: "gpu", alias: "RTX 2060 SUPER", canonical: "geforce-rtx-2060-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2070", canonical: "geforce-rtx-2070"}
+  - {kind: "gpu", alias: "RTX 2070", canonical: "geforce-rtx-2070"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2070 SUPER", canonical: "geforce-rtx-2070-super"}
+  - {kind: "gpu", alias: "RTX 2070 SUPER", canonical: "geforce-rtx-2070-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2080", canonical: "geforce-rtx-2080"}
+  - {kind: "gpu", alias: "RTX 2080", canonical: "geforce-rtx-2080"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2080 SUPER", canonical: "geforce-rtx-2080-super"}
+  - {kind: "gpu", alias: "RTX 2080 SUPER", canonical: "geforce-rtx-2080-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2080 Ti", canonical: "geforce-rtx-2080-ti"}
+  - {kind: "gpu", alias: "RTX 2080 Ti", canonical: "geforce-rtx-2080-ti"}
+  - {kind: "gpu", alias: "NVIDIA TITAN RTX", canonical: "titan-rtx"}
+  - {kind: "gpu", alias: "NVIDIA Tesla T4", canonical: "tesla-t4"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2060 Laptop", canonical: "geforce-rtx-2060-laptop"}
+  - {kind: "gpu", alias: "RTX 2060 Laptop", canonical: "geforce-rtx-2060-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2070 Max-Q Laptop", canonical: "geforce-rtx-2070-max-q-laptop"}
+  - {kind: "gpu", alias: "RTX 2070 Max-Q Laptop", canonical: "geforce-rtx-2070-max-q-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 2080 Max-Q Laptop", canonical: "geforce-rtx-2080-max-q-laptop"}
+  - {kind: "gpu", alias: "RTX 2080 Max-Q Laptop", canonical: "geforce-rtx-2080-max-q-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3050 8GB", canonical: "geforce-rtx-3050-8gb"}
+  - {kind: "gpu", alias: "RTX 3050 8GB", canonical: "geforce-rtx-3050-8gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3050 6GB", canonical: "geforce-rtx-3050-6gb"}
+  - {kind: "gpu", alias: "RTX 3050 6GB", canonical: "geforce-rtx-3050-6gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3060", canonical: "geforce-rtx-3060"}
+  - {kind: "gpu", alias: "RTX 3060", canonical: "geforce-rtx-3060"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3060 Ti", canonical: "geforce-rtx-3060-ti"}
+  - {kind: "gpu", alias: "RTX 3060 Ti", canonical: "geforce-rtx-3060-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3070", canonical: "geforce-rtx-3070"}
+  - {kind: "gpu", alias: "RTX 3070", canonical: "geforce-rtx-3070"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3070 Ti", canonical: "geforce-rtx-3070-ti"}
+  - {kind: "gpu", alias: "RTX 3070 Ti", canonical: "geforce-rtx-3070-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3080 10GB", canonical: "geforce-rtx-3080-10gb"}
+  - {kind: "gpu", alias: "RTX 3080 10GB", canonical: "geforce-rtx-3080-10gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3080 12GB", canonical: "geforce-rtx-3080-12gb"}
+  - {kind: "gpu", alias: "RTX 3080 12GB", canonical: "geforce-rtx-3080-12gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3080 Ti", canonical: "geforce-rtx-3080-ti"}
+  - {kind: "gpu", alias: "RTX 3080 Ti", canonical: "geforce-rtx-3080-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3090", canonical: "geforce-rtx-3090"}
+  - {kind: "gpu", alias: "RTX 3090", canonical: "geforce-rtx-3090"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3090 Ti", canonical: "geforce-rtx-3090-ti"}
+  - {kind: "gpu", alias: "RTX 3090 Ti", canonical: "geforce-rtx-3090-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3060 Laptop", canonical: "geforce-rtx-3060-laptop"}
+  - {kind: "gpu", alias: "RTX 3060 Laptop", canonical: "geforce-rtx-3060-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3070 Ti Laptop", canonical: "geforce-rtx-3070-ti-laptop"}
+  - {kind: "gpu", alias: "RTX 3070 Ti Laptop", canonical: "geforce-rtx-3070-ti-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3080 Laptop 16GB", canonical: "geforce-rtx-3080-laptop-16gb"}
+  - {kind: "gpu", alias: "RTX 3080 Laptop 16GB", canonical: "geforce-rtx-3080-laptop-16gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 3080 Ti Laptop", canonical: "geforce-rtx-3080-ti-laptop"}
+  - {kind: "gpu", alias: "RTX 3080 Ti Laptop", canonical: "geforce-rtx-3080-ti-laptop"}
+  - {kind: "gpu", alias: "NVIDIA A100 40GB PCIe", canonical: "a100-40gb-pcie"}
+  - {kind: "gpu", alias: "NVIDIA A100 80GB PCIe", canonical: "a100-80gb-pcie"}
+  - {kind: "gpu", alias: "NVIDIA A100 80GB SXM4", canonical: "a100-80gb-sxm4"}
+  - {kind: "gpu", alias: "NVIDIA A30", canonical: "a30"}
+  - {kind: "gpu", alias: "NVIDIA A10", canonical: "a10"}
+  - {kind: "gpu", alias: "NVIDIA A40", canonical: "a40"}
+  - {kind: "gpu", alias: "NVIDIA RTX A6000", canonical: "rtx-a6000"}
+  - {kind: "gpu", alias: "NVIDIA RTX A5000", canonical: "rtx-a5000"}
+  - {kind: "gpu", alias: "NVIDIA RTX A4000", canonical: "rtx-a4000"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4060", canonical: "geforce-rtx-4060"}
+  - {kind: "gpu", alias: "RTX 4060", canonical: "geforce-rtx-4060"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4060 Ti 8GB", canonical: "geforce-rtx-4060-ti-8gb"}
+  - {kind: "gpu", alias: "RTX 4060 Ti 8GB", canonical: "geforce-rtx-4060-ti-8gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4060 Ti 16GB", canonical: "geforce-rtx-4060-ti-16gb"}
+  - {kind: "gpu", alias: "RTX 4060 Ti 16GB", canonical: "geforce-rtx-4060-ti-16gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4070", canonical: "geforce-rtx-4070"}
+  - {kind: "gpu", alias: "RTX 4070", canonical: "geforce-rtx-4070"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4070 SUPER", canonical: "geforce-rtx-4070-super"}
+  - {kind: "gpu", alias: "RTX 4070 SUPER", canonical: "geforce-rtx-4070-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4070 Ti", canonical: "geforce-rtx-4070-ti"}
+  - {kind: "gpu", alias: "RTX 4070 Ti", canonical: "geforce-rtx-4070-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4070 Ti SUPER", canonical: "geforce-rtx-4070-ti-super"}
+  - {kind: "gpu", alias: "RTX 4070 Ti SUPER", canonical: "geforce-rtx-4070-ti-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4080", canonical: "geforce-rtx-4080"}
+  - {kind: "gpu", alias: "RTX 4080", canonical: "geforce-rtx-4080"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4080 SUPER", canonical: "geforce-rtx-4080-super"}
+  - {kind: "gpu", alias: "RTX 4080 SUPER", canonical: "geforce-rtx-4080-super"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4090", canonical: "geforce-rtx-4090"}
+  - {kind: "gpu", alias: "RTX 4090", canonical: "geforce-rtx-4090"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4090 D", canonical: "geforce-rtx-4090-d"}
+  - {kind: "gpu", alias: "RTX 4090 D", canonical: "geforce-rtx-4090-d"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4050 Laptop", canonical: "geforce-rtx-4050-laptop"}
+  - {kind: "gpu", alias: "RTX 4050 Laptop", canonical: "geforce-rtx-4050-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4060 Laptop", canonical: "geforce-rtx-4060-laptop"}
+  - {kind: "gpu", alias: "RTX 4060 Laptop", canonical: "geforce-rtx-4060-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4070 Laptop", canonical: "geforce-rtx-4070-laptop"}
+  - {kind: "gpu", alias: "RTX 4070 Laptop", canonical: "geforce-rtx-4070-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4080 Laptop", canonical: "geforce-rtx-4080-laptop"}
+  - {kind: "gpu", alias: "RTX 4080 Laptop", canonical: "geforce-rtx-4080-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 4090 Laptop", canonical: "geforce-rtx-4090-laptop"}
+  - {kind: "gpu", alias: "RTX 4090 Laptop", canonical: "geforce-rtx-4090-laptop"}
+  - {kind: "gpu", alias: "NVIDIA L4", canonical: "l4"}
+  - {kind: "gpu", alias: "NVIDIA L40", canonical: "l40"}
+  - {kind: "gpu", alias: "NVIDIA L40S", canonical: "l40s"}
+  - {kind: "gpu", alias: "NVIDIA RTX 6000 Ada", canonical: "rtx-6000-ada"}
+  - {kind: "gpu", alias: "NVIDIA RTX 4000 Ada", canonical: "rtx-4000-ada"}
+  - {kind: "gpu", alias: "NVIDIA H100 PCIe 80GB", canonical: "h100-pcie-80gb"}
+  - {kind: "gpu", alias: "NVIDIA H100 SXM5 80GB", canonical: "h100-sxm5-80gb"}
+  - {kind: "gpu", alias: "NVIDIA H100 NVL 94GB", canonical: "h100-nvl-94gb"}
+  - {kind: "gpu", alias: "NVIDIA H200 SXM 141GB", canonical: "h200-sxm-141gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5050", canonical: "geforce-rtx-5050"}
+  - {kind: "gpu", alias: "RTX 5050", canonical: "geforce-rtx-5050"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5060", canonical: "geforce-rtx-5060"}
+  - {kind: "gpu", alias: "RTX 5060", canonical: "geforce-rtx-5060"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5060 Ti 8GB", canonical: "geforce-rtx-5060-ti-8gb"}
+  - {kind: "gpu", alias: "RTX 5060 Ti 8GB", canonical: "geforce-rtx-5060-ti-8gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5060 Ti 16GB", canonical: "geforce-rtx-5060-ti-16gb"}
+  - {kind: "gpu", alias: "RTX 5060 Ti 16GB", canonical: "geforce-rtx-5060-ti-16gb"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5070", canonical: "geforce-rtx-5070"}
+  - {kind: "gpu", alias: "RTX 5070", canonical: "geforce-rtx-5070"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5070 Ti", canonical: "geforce-rtx-5070-ti"}
+  - {kind: "gpu", alias: "RTX 5070 Ti", canonical: "geforce-rtx-5070-ti"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5080", canonical: "geforce-rtx-5080"}
+  - {kind: "gpu", alias: "RTX 5080", canonical: "geforce-rtx-5080"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5090", canonical: "geforce-rtx-5090"}
+  - {kind: "gpu", alias: "RTX 5090", canonical: "geforce-rtx-5090"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5070 Laptop", canonical: "geforce-rtx-5070-laptop"}
+  - {kind: "gpu", alias: "RTX 5070 Laptop", canonical: "geforce-rtx-5070-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5070 Ti Laptop", canonical: "geforce-rtx-5070-ti-laptop"}
+  - {kind: "gpu", alias: "RTX 5070 Ti Laptop", canonical: "geforce-rtx-5070-ti-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5080 Laptop", canonical: "geforce-rtx-5080-laptop"}
+  - {kind: "gpu", alias: "RTX 5080 Laptop", canonical: "geforce-rtx-5080-laptop"}
+  - {kind: "gpu", alias: "NVIDIA GeForce RTX 5090 Laptop", canonical: "geforce-rtx-5090-laptop"}
+  - {kind: "gpu", alias: "RTX 5090 Laptop", canonical: "geforce-rtx-5090-laptop"}
+  - {kind: "gpu", alias: "NVIDIA RTX PRO 6000 Blackwell", canonical: "rtx-pro-6000-blackwell"}
+  - {kind: "gpu", alias: "NVIDIA B200 SXM 192GB", canonical: "b200-sxm-192gb"}
+  - {kind: "gpu", alias: "NVIDIA DGX Spark GB10", canonical: "dgx-spark-gb10"}
+  - {kind: "gpu", alias: "AMD Radeon VII", canonical: "radeon-vii"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) VII", canonical: "radeon-vii"}
+  - {kind: "gpu", alias: "AMD Radeon RX 5600 XT", canonical: "radeon-rx-5600-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 5600 XT", canonical: "radeon-rx-5600-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 5700", canonical: "radeon-rx-5700"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 5700", canonical: "radeon-rx-5700"}
+  - {kind: "gpu", alias: "AMD Radeon RX 5700 XT", canonical: "radeon-rx-5700-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 5700 XT", canonical: "radeon-rx-5700-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6400", canonical: "radeon-rx-6400"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6400", canonical: "radeon-rx-6400"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6500 XT", canonical: "radeon-rx-6500-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6500 XT", canonical: "radeon-rx-6500-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6600", canonical: "radeon-rx-6600"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6600", canonical: "radeon-rx-6600"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6600 XT", canonical: "radeon-rx-6600-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6600 XT", canonical: "radeon-rx-6600-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6650 XT", canonical: "radeon-rx-6650-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6650 XT", canonical: "radeon-rx-6650-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6700 XT", canonical: "radeon-rx-6700-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6700 XT", canonical: "radeon-rx-6700-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6750 XT", canonical: "radeon-rx-6750-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6750 XT", canonical: "radeon-rx-6750-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6800", canonical: "radeon-rx-6800"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6800", canonical: "radeon-rx-6800"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6800 XT", canonical: "radeon-rx-6800-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6800 XT", canonical: "radeon-rx-6800-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6900 XT", canonical: "radeon-rx-6900-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6900 XT", canonical: "radeon-rx-6900-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 6950 XT", canonical: "radeon-rx-6950-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 6950 XT", canonical: "radeon-rx-6950-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7600", canonical: "radeon-rx-7600"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7600", canonical: "radeon-rx-7600"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7600 XT", canonical: "radeon-rx-7600-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7600 XT", canonical: "radeon-rx-7600-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7700 XT", canonical: "radeon-rx-7700-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7700 XT", canonical: "radeon-rx-7700-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7800 XT", canonical: "radeon-rx-7800-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7800 XT", canonical: "radeon-rx-7800-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7900 GRE", canonical: "radeon-rx-7900-gre"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7900 GRE", canonical: "radeon-rx-7900-gre"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7900 XT", canonical: "radeon-rx-7900-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7900 XT", canonical: "radeon-rx-7900-xt"}
+  - {kind: "gpu", alias: "AMD Radeon RX 7900 XTX", canonical: "radeon-rx-7900-xtx"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 7900 XTX", canonical: "radeon-rx-7900-xtx"}
+  - {kind: "gpu", alias: "AMD Radeon RX 9060 XT 8GB", canonical: "radeon-rx-9060-xt-8gb"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 9060 XT 8GB", canonical: "radeon-rx-9060-xt-8gb"}
+  - {kind: "gpu", alias: "AMD Radeon RX 9060 XT 16GB", canonical: "radeon-rx-9060-xt-16gb"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 9060 XT 16GB", canonical: "radeon-rx-9060-xt-16gb"}
+  - {kind: "gpu", alias: "AMD Radeon RX 9070", canonical: "radeon-rx-9070"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 9070", canonical: "radeon-rx-9070"}
+  - {kind: "gpu", alias: "AMD Radeon RX 9070 XT", canonical: "radeon-rx-9070-xt"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) RX 9070 XT", canonical: "radeon-rx-9070-xt"}
+  - {kind: "gpu", alias: "AMD Radeon Pro W6800", canonical: "radeon-pro-w6800"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) Pro W6800", canonical: "radeon-pro-w6800"}
+  - {kind: "gpu", alias: "AMD Radeon Pro W7800", canonical: "radeon-pro-w7800"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) Pro W7800", canonical: "radeon-pro-w7800"}
+  - {kind: "gpu", alias: "AMD Radeon Pro W7900", canonical: "radeon-pro-w7900"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) Pro W7900", canonical: "radeon-pro-w7900"}
+  - {kind: "gpu", alias: "AMD Radeon AI PRO R9700", canonical: "radeon-ai-pro-r9700"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) AI PRO R9700", canonical: "radeon-ai-pro-r9700"}
+  - {kind: "gpu", alias: "AMD Instinct MI50 32GB", canonical: "instinct-mi50-32gb"}
+  - {kind: "gpu", alias: "AMD Instinct MI100", canonical: "instinct-mi100"}
+  - {kind: "gpu", alias: "AMD Instinct MI210", canonical: "instinct-mi210"}
+  - {kind: "gpu", alias: "AMD Instinct MI250X", canonical: "instinct-mi250x"}
+  - {kind: "gpu", alias: "AMD Instinct MI300X", canonical: "instinct-mi300x"}
+  - {kind: "gpu", alias: "AMD Instinct MI325X", canonical: "instinct-mi325x"}
+  - {kind: "gpu", alias: "AMD Instinct MI350X", canonical: "instinct-mi350x"}
+  - {kind: "gpu", alias: "AMD Instinct MI355X", canonical: "instinct-mi355x"}
+  - {kind: "gpu", alias: "AMD Radeon 780M", canonical: "radeon-780m"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) 780M", canonical: "radeon-780m"}
+  - {kind: "gpu", alias: "AMD Radeon 890M", canonical: "radeon-890m"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) 890M", canonical: "radeon-890m"}
+  - {kind: "gpu", alias: "AMD Radeon 8060S", canonical: "radeon-8060s"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) 8060S", canonical: "radeon-8060s"}
+  - {kind: "gpu", alias: "AMD Radeon 8050S", canonical: "radeon-8050s"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) 8050S", canonical: "radeon-8050s"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) A310 Graphics", canonical: "arc-a310"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) A380 Graphics", canonical: "arc-a380"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) A580 Graphics", canonical: "arc-a580"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) A750 Graphics", canonical: "arc-a750"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) B570 Graphics", canonical: "arc-b570"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) B580 Graphics", canonical: "arc-b580"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) 140V Graphics", canonical: "arc-140v"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) 140T Graphics", canonical: "arc-140t"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) Graphics 8-core (Meteor Lake) Graphics", canonical: "arc-graphics-8-core-meteor-lake"}
+  - {kind: "gpu", alias: "RTX 2070S", canonical: "geforce-rtx-2070-super"}
+  - {kind: "gpu", alias: "AMD Radeon RX 9070 XT Series", canonical: "radeon-rx-9070-xt"}
+  - {kind: "gpu", alias: "Radeon RX 9070 XT", canonical: "radeon-rx-9070-xt"}
+  - {kind: "gpu", alias: "RX 9070 XT", canonical: "radeon-rx-9070-xt"}
+  - {kind: "gpu", alias: "NVIDIA H100 80GB HBM3", canonical: "h100-sxm5-80gb"}
+  - {kind: "gpu", alias: "NVIDIA H100 PCIe", canonical: "h100-pcie-80gb"}
+  - {kind: "gpu", alias: "NVIDIA A100-SXM4-80GB", canonical: "a100-80gb-sxm4"}
+  - {kind: "gpu", alias: "NVIDIA A100-PCIE-40GB", canonical: "a100-40gb-pcie"}
+  - {kind: "gpu", alias: "Tesla T4", canonical: "tesla-t4"}
+  - {kind: "gpu", alias: "NVIDIA T4", canonical: "tesla-t4"}
+  - {kind: "gpu", alias: "Apple M1", canonical: "apple-m1-8-core-gpu"}
+  - {kind: "gpu", alias: "Apple M4 Max", canonical: "apple-m4-max-40-core-gpu"}
+  - {kind: "gpu", alias: "Apple M4", canonical: "apple-m4-10-core-gpu"}
+  - {kind: "gpu", alias: "Apple M3", canonical: "apple-m3-10-core-gpu"}
+  - {kind: "gpu", alias: "Apple M2", canonical: "apple-m2-10-core-gpu"}
+  - {kind: "gpu", alias: "Apple M3 Max", canonical: "apple-m3-max-40-core-gpu"}
+  - {kind: "gpu", alias: "Apple M2 Ultra", canonical: "apple-m2-ultra-76-core-gpu"}
+  - {kind: "gpu", alias: "Apple M1 Ultra", canonical: "apple-m1-ultra-64-core-gpu"}
+  - {kind: "gpu", alias: "AMD Radeon(TM) Graphics (Strix Halo)", canonical: "radeon-8060s"}
+  - {kind: "gpu", alias: "Intel(R) Arc(TM) Graphics (140V)", canonical: "arc-140v"}
+  - {kind: "cpu", alias: "AMD Ryzen 9 7950X 16-Core Processor", canonical: "amd-ryzen-9-7950x"}
+  - {kind: "cpu", alias: "AMD Ryzen 7 5800X3D 8-Core Processor", canonical: "amd-ryzen-7-5800x3d"}
+  - {kind: "cpu", alias: "AMD Ryzen 7 7800X3D 8-Core Processor", canonical: "amd-ryzen-7-7800x3d"}
+  - {kind: "cpu", alias: "AMD Ryzen 9 9950X 16-Core Processor", canonical: "amd-ryzen-9-9950x"}
+  - {kind: "cpu", alias: "AMD Ryzen 5 3600 6-Core Processor", canonical: "amd-ryzen-5-3600"}
+  - {kind: "cpu", alias: "AMD Ryzen 7 5700X 8-Core Processor", canonical: "amd-ryzen-7-5700x"}
+  - {kind: "cpu", alias: "AMD Ryzen 5 5600X 6-Core Processor", canonical: "amd-ryzen-5-5600x"}
+  - {kind: "cpu", alias: "AMD Ryzen 9 5950X 16-Core Processor", canonical: "amd-ryzen-9-5950x"}
+  - {kind: "cpu", alias: "13th Gen Intel(R) Core(TM) i9-13900K", canonical: "intel-core-i9-13900k"}
+  - {kind: "cpu", alias: "12th Gen Intel(R) Core(TM) i7-12700K", canonical: "intel-core-i7-12700k"}
+  - {kind: "cpu", alias: "14th Gen Intel(R) Core(TM) i9-14900K", canonical: "intel-core-i9-14900k"}
+  - {kind: "cpu", alias: "Intel(R) Core(TM) Ultra 9 285K", canonical: "intel-core-ultra-9-285k"}
+  - {kind: "cpu", alias: "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz", canonical: "intel-core-i9-10900k"}
+  - {kind: "cpu", alias: "AMD EPYC 9654 96-Core Processor", canonical: "amd-epyc-9654"}
+  - {kind: "cpu", alias: "AMD Ryzen AI Max+ 395 w/ Radeon 8060S", canonical: "amd-ryzen-ai-max-395"}
+  - {kind: "engine", alias: "llama-server", canonical: "llamacpp"}
+  - {kind: "engine", alias: "llama.cpp server", canonical: "llamacpp"}
+  - {kind: "engine", alias: "llama_cpp", canonical: "llamacpp"}
+  - {kind: "engine", alias: "ik_llama.cpp", canonical: "ik-llamacpp"}
+  - {kind: "engine", alias: "ik_llama", canonical: "ik-llamacpp"}
+  - {kind: "engine", alias: "Ollama", canonical: "ollama"}
+  - {kind: "engine", alias: "LM Studio", canonical: "lmstudio"}
+  - {kind: "engine", alias: "lm-studio", canonical: "lmstudio"}
+  - {kind: "engine", alias: "vLLM", canonical: "vllm"}
+  - {kind: "engine", alias: "SGLang", canonical: "sglang"}
+  - {kind: "engine", alias: "text-generation-inference", canonical: "tgi"}
+  - {kind: "engine", alias: "KoboldCpp", canonical: "koboldcpp"}
+  - {kind: "engine", alias: "tabbyAPI", canonical: "tabbyapi"}
+  - {kind: "engine", alias: "mlx_lm", canonical: "mlx-lm"}
+  - {kind: "engine", alias: "MLX-LM", canonical: "mlx-lm"}
+  - {kind: "engine", alias: "Llamafile", canonical: "llamafile"}
+  - {kind: "model", alias: "qwen3.6:35b-a3b", canonical: "qwen3.6-35b-a3b"}
+  - {kind: "model", alias: "qwen3.6:35b", canonical: "qwen3.6-35b-a3b"}
+  - {kind: "model", alias: "Qwen/Qwen3.6-35B-A3B", canonical: "qwen3.6-35b-a3b"}
+  - {kind: "model", alias: "qwen3.8:27b", canonical: "qwen3.8-27b"}
+  - {kind: "model", alias: "gpt-oss:20b", canonical: "gpt-oss-20b"}
+  - {kind: "model", alias: "openai/gpt-oss-20b", canonical: "gpt-oss-20b"}
+  - {kind: "model", alias: "gpt-oss:120b", canonical: "gpt-oss-120b"}
+  - {kind: "model", alias: "gemma4:26b", canonical: "gemma-4-26b-a4b"}
+  - {kind: "model", alias: "gemma4:12b", canonical: "gemma-4-12b"}
+  - {kind: "model", alias: "qwen3:0.6b", canonical: "qwen3-0.6b"}
+  - {kind: "model", alias: "qwen3:1.7b", canonical: "qwen3-1.7b"}
+  - {kind: "model", alias: "qwen3:4b", canonical: "qwen3-4b"}
+  - {kind: "model", alias: "qwen3:8b", canonical: "qwen3-8b"}
+  - {kind: "model", alias: "qwen3:14b", canonical: "qwen3-14b"}
+  - {kind: "model", alias: "qwen3:32b", canonical: "qwen3-32b"}
+  - {kind: "model", alias: "qwen3:30b-a3b", canonical: "qwen3-30b-a3b"}
+  - {kind: "model", alias: "qwen3:30b", canonical: "qwen3-30b-a3b"}
+  - {kind: "model", alias: "qwen3:235b", canonical: "qwen3-235b-a22b"}
+  - {kind: "model", alias: "qwen3-coder:30b", canonical: "qwen3-coder-30b-a3b"}
+  - {kind: "model", alias: "llama3.1:8b", canonical: "llama-3.1-8b"}
+  - {kind: "model", alias: "llama3.1:70b", canonical: "llama-3.1-70b"}
+  - {kind: "model", alias: "llama3.2:1b", canonical: "llama-3.2-1b"}
+  - {kind: "model", alias: "llama3.2:3b", canonical: "llama-3.2-3b"}
+  - {kind: "model", alias: "llama3.3:70b", canonical: "llama-3.3-70b"}
+  - {kind: "model", alias: "llama4:scout", canonical: "llama-4-scout"}
+  - {kind: "model", alias: "gemma3:1b", canonical: "gemma-3-1b"}
+  - {kind: "model", alias: "gemma3:4b", canonical: "gemma-3-4b"}
+  - {kind: "model", alias: "gemma3:12b", canonical: "gemma-3-12b"}
+  - {kind: "model", alias: "gemma3:27b", canonical: "gemma-3-27b"}
+  - {kind: "model", alias: "mistral-small3.2:24b", canonical: "mistral-small-3.2-24b"}
+  - {kind: "model", alias: "devstral:24b", canonical: "devstral-small-24b"}
+  - {kind: "model", alias: "mistral-nemo:12b", canonical: "mistral-nemo-12b"}
+  - {kind: "model", alias: "mixtral:8x7b", canonical: "mixtral-8x7b"}
+  - {kind: "model", alias: "phi4:14b", canonical: "phi-4"}
+  - {kind: "model", alias: "phi4-mini:3.8b", canonical: "phi-4-mini"}
+  - {kind: "model", alias: "deepseek-r1:32b", canonical: "deepseek-r1-distill-qwen-32b"}
+  - {kind: "model", alias: "deepseek-r1:671b", canonical: "deepseek-r1"}
+  - {kind: "model", alias: "smollm3:3b", canonical: "smollm3-3b"}
+  - {kind: "model", alias: "qwen/qwen3-8b", canonical: "qwen3-8b"}
+  - {kind: "model", alias: "Qwen/Qwen3-30B-A3B-Instruct-2507", canonical: "qwen3-30b-a3b"}
+  - {kind: "model", alias: "unsloth/gpt-oss-20b", canonical: "gpt-oss-20b"}
+  - {kind: "model", alias: "ggml-org/gpt-oss-20b-GGUF", canonical: "gpt-oss-20b"}
+  - {kind: "quant", alias: "Q4_K_M", canonical: "Q4_K_M"}
+  - {kind: "quant", alias: "Q4KM", canonical: "Q4_K_M"}
+  - {kind: "quant", alias: "q4_0", canonical: "Q4_0"}
+  - {kind: "quant", alias: "q8_0", canonical: "Q8_0"}
+  - {kind: "quant", alias: "fp16", canonical: "F16"}
+  - {kind: "quant", alias: "f16", canonical: "F16"}
+  - {kind: "quant", alias: "bf16", canonical: "BF16"}
+  - {kind: "quant", alias: "mxfp4", canonical: "MXFP4"}
+  - {kind: "quant", alias: "Q4_K_XL", canonical: "Q4_K_M"}
+  - {kind: "quant", alias: "UD-Q4_K_XL", canonical: "Q4_K_M"}

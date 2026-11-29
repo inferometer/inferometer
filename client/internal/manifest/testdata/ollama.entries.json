@@ -1,0 +1,50 @@
+[
+  {
+    "id": "ollama-linux-amd64",
+    "engine": "ollama",
+    "platforms": ["linux-amd64"],
+    "install": {
+      "kind": "github_release",
+      "repo": "ollama/ollama",
+      "pin": "v0.40.19",
+      "assets": [
+        {"platform": "linux-amd64", "name": "ollama-linux-amd64.tar.zst", "sha256": "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f"}
+      ]
+    },
+    "launch": "{bin}/bin/ollama serve",
+    "env": {
+      "OLLAMA_HOST": "127.0.0.1:{port}",
+      "OLLAMA_MODELS": "{store}",
+      "OLLAMA_CONTEXT_LENGTH": "{ctx}",
+      "OLLAMA_KEEP_ALIVE": "-1",
+      "OLLAMA_FLASH_ATTENTION": "1"
+    },
+    "setup": {"kind": "ollama_import"},
+    "ready": {"http_get": "/api/version", "expect_status": 200, "timeout_s": 120},
+    "formats": ["gguf"]
+  },
+  {
+    "id": "ollama-windows-amd64",
+    "engine": "ollama",
+    "platforms": ["windows-amd64"],
+    "install": {
+      "kind": "github_release",
+      "repo": "ollama/ollama",
+      "pin": "v0.40.19",
+      "assets": [
+        {"platform": "windows-amd64", "name": "ollama-windows-amd64.zip", "sha256": "0114b9f103d783b96f14390cf7f11d0fa360040b3ee9941f370fdee503cca308"}
+      ]
+    },
+    "launch": "{bin}/ollama.exe serve",
+    "env": {
+      "OLLAMA_HOST": "127.0.0.1:{port}",
+      "OLLAMA_MODELS": "{store}",
+      "OLLAMA_CONTEXT_LENGTH": "{ctx}",
+      "OLLAMA_KEEP_ALIVE": "-1",
+      "OLLAMA_FLASH_ATTENTION": "1"
+    },
+    "setup": {"kind": "ollama_import"},
+    "ready": {"http_get": "/api/version", "expect_status": 200, "timeout_s": 120},
+    "formats": ["gguf"]
+  }
+]

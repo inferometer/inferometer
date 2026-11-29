@@ -1,0 +1,1 @@
+NVIDIA-SMI 580.178.04             Driver Version: 580.178.04     CUDA Version: 13.0     |

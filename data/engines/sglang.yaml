@@ -1,0 +1,81 @@
+# SGLang (python -m sglang.launch_server). --disable-radix-cache is recorded as prefix_caching=false.
+id: "sglang"
+engine: "sglang"
+name: "SGLang"
+repo_url: "https://github.com/sgl-project/sglang"
+core_engine: ""
+backends: ["cuda", "rocm", "cpu", "sycl"]
+formats: ["safetensors"]
+probe: {detect: ["GET /get_server_info", "GET /get_model_info"], native_timing: "/metrics if enabled", tokenize: "via /v1 extras where available", notes: "ignore_eos; verify Turing/RDNA4 support"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["python", "python3", "sglang", "serve", "launch_server"]
+positional_model: false
+bool_style: "Bare switches (--enable-torch-compile); inverse switches (--disable-radix-cache) are negations"
+flag_map:
+  "--model-path": "model_file"
+  "--model": "model_file"
+  "--tp-size": "tensor_parallel"
+  "--tp": "tensor_parallel"
+  "--tensor-parallel-size": "tensor_parallel"
+  "--pp-size": "pipeline_parallel"
+  "--pipeline-parallel-size": "pipeline_parallel"
+  "--dp-size": "data_parallel"
+  "--dp": "data_parallel"
+  "--data-parallel-size": "data_parallel"
+  "--quantization": "quantization"
+  "--kv-cache-dtype": "kv_cache_dtype"
+  "--max-running-requests": "max_num_seqs"
+  "--context-length": "ctx_size"
+  "--mem-fraction-static": "mem_fraction_static"
+  "--dtype": "dtype"
+  "--speculative-draft-model-path": "draft_model"
+  "--speculative-algorithm": "speculative_config"
+  "--attention-backend": "attention_backend"
+  "--enable-torch-compile": "enable_torch_compile"
+  "--chunked-prefill-size": "chunked_prefill_size"
+  "--ep-size": "enable_ep"
+  "--expert-parallel-size": "enable_ep"
+negations:
+  "--disable-radix-cache": "prefix_caching"
+fixed: {}
+value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", data_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", mem_fraction_static: "float", dtype: "string", draft_model: "path", speculative_config: "string", attention_backend: "string", enable_torch_compile: "bool", chunked_prefill_size: "int", enable_ep: "int"}
+repeatable: []
+ignore: ["--host", "--port", "--api-key", "--served-model-name", "--chat-template"]
+env_map: {}
+implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding"}
+
+# Declarative client profile (see README.md "api:").
+api:
+  detected_by: "GET /get_server_info"
+  logprob_semantics: unknown
+  detect:
+    rules:
+      - {get: /get_server_info, when: [{path: model_path, exists: true}], score: 92}
+      - {get: /get_server_info, when: [{path: "", nonempty: true}], score: 70}
+  probe:
+    sources:
+      - {name: info, get: /get_server_info, required: true}
+      - {name: version, get: /version}
+      - {name: model, get: /get_model_info}
+      - {name: models, get: /v1/models}
+    fields:
+      version: [{from: info, path: version}, {from: version, path: version}]
+      n_ctx: [{from: info, path: context_length}]
+      slots: [{from: info, path: max_running_requests}]
+      model_ref: [{from: model, path: model_path}]
+      served_ids: [{from: model, path: model_path}, {from: models, path: "data[*].id"}]
+      raw:
+        weight_version: [{from: model, path: weight_version}]
+      raw_copy:
+        - {from: info, path: "", keys: [tp_size, dp_size, dtype, quantization, attention_backend, kv_cache_dtype, mem_fraction_static]}
+  endpoints: {chat_prefix: /v1, raw_completions: true}
+  knobs:
+    ignore_eos: {ignore_eos: true}
+    min_tokens: {min_tokens: "$min_tokens"}
+    assistant_prefill: {continue_final_message: true, add_generation_prompt: false}   # verify against a live SGLang
+    keep_special_tokens: {skip_special_tokens: false}   # suite 1.3: under ignore_eos, skipped special tokens stream as empty chunks
+  # Needs --enable-metrics. Metric names follow SGLang's Prometheus exporter; verify against a live server (the
+  # client treats absent metrics as "unavailable", never as zero).
+  load: {format: prometheus, running: ["sglang:num_running_reqs"], waiting: ["sglang:num_queue_reqs"], requests: ["sglang:e2e_request_latency_seconds_count"], tokens: ["sglang:generation_tokens_total"]}
+  timings: {format: none}
+  caps: {logprobs: true, echo: true, json_schema: true, tools: true}

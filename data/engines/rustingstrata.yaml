@@ -1,0 +1,51 @@
+# RustingStrata (github.com/RustingStudio/RustingStrata): pure-Rust GGUF engine, MoE experts spill to CPU, MTP speculative drafts; OpenAI + Anthropic.
+id: "rustingstrata"
+engine: "rustingstrata"
+name: "RustingStrata"
+repo_url: "https://github.com/RustingStudio/RustingStrata"
+core_engine: ""
+backends: ["cuda", "vulkan"]   # verify
+formats: ["gguf"]   # verify
+probe: {detect: ["GET /health service"], native_timing: "verify: llama.cpp-style timings assumed (Strata family)", tokenize: "", notes: "Strata-family /health service field; MTP drafts must set spec_decoding"}
+install: null
+binaries: []
+positional_model: false
+bool_style: ""
+flag_map: {}
+negations: {}
+fixed: {}
+value_types: {}
+repeatable: []
+ignore: []
+env_map: {}
+implies: {}
+
+# UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
+# Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
+api:
+  detected_by: "GET /health service"
+  logprob_semantics: unknown   # verify
+  anthropic_messages_path: /v1/messages   # verify
+  detect:
+    rules:
+      - {get: /health, when: [{path: service, regex: '(?i)rusting'}], score: 90}   # verify service string
+      - {get: /health, when: [{path: service, regex: '(?i)strata'}], score: 30}    # generic Strata-family hint only
+  probe:
+    set_model: true
+    sources:
+      - {name: health, get: /health}   # verify
+      - {name: models, get: /v1/models}
+      - {name: metrics, get: /metrics}   # verify
+    fields:
+      served_ids: [{from: models, path: "data[*].id"}]
+      n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
+      version: [{from: health, path: version}]   # verify
+      spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # verify: needs a /metrics source; MTP is a headline feature
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: false   # verify
+  knobs:
+    disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
+    thinking_always_on: possible
+  timings: {format: llama_cpp_timings}   # verify
+  caps: {max_slots: 0}

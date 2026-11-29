@@ -1,0 +1,153 @@
+package runner
+
+import (
+	"context"
+	"errors"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/prompt"
+	"github.com/inferometer/inferometer/schema"
+)
+
+// StubPhase is a no-op placeholder (P1, P6, P7 until the coordinator wires suite packages).
+type StubPhase struct{ Phase string }
+
+func (s StubPhase) ID() string                    { return s.Phase }
+func (StubPhase) Run(context.Context, *Env) error { return nil }
+
+// Config configures a Runner.
+type Config struct {
+	Adapter adapters.Adapter
+	Profile schema.Profile
+	Mode    schema.Mode
+	Clock   Clock // nil = real clock
+	RunID   string
+	Client  schema.ClientInfo
+	// Challenge (optional) is the server challenge this run is bound to; its seed selects seeded task and canary items.
+	Challenge *schema.Challenge
+	Hardware  schema.Hardware
+	Engine    schema.EngineInfo // pre-filled launch cmd / flags (optional)
+	Model     schema.ModelInfo  // pre-filled UserConfirmed (optional)
+	Phases    map[string]Phase  // overrides/additions keyed by phase id (P1, P5, P6, P7, ...)
+	Progress  func(Event)
+	Tele      TelemetrySampler
+	Prompts   *prompt.Builder
+	// GPUCheck counts other GPU compute processes before P2 and before P6 (BENCHMARK_SPEC §2.1). nil = skipped
+	// (remote engine, tests).
+	GPUCheck func(ctx context.Context, hw *schema.Hardware, when string)
+}
+
+// Runner executes a profile.
+type Runner struct{ cfg Config }
+
+func New(cfg Config) *Runner {
+	if cfg.Clock == nil {
+		cfg.Clock = RealClock
+	}
+	if cfg.Prompts == nil {
+		cfg.Prompts = prompt.New()
+	}
+	if cfg.Profile == "" {
+		cfg.Profile = schema.ProfileStandard
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = schema.ModeRun
+	}
+	if cfg.RunID == "" {
+		cfg.RunID = "local"
+	}
+	return &Runner{cfg}
+}
+
+func (r *Runner) phaseFor(id string) Phase {
+	if p, ok := r.cfg.Phases[id]; ok && p != nil {
+		return p
+	}
+	switch id {
+	case P0:
+		return DetectPhase{}
+	case P2:
+		return WarmupPhase{}
+	case P3:
+		return PerfPhase{}
+	case P4:
+		return ConcPhase{}
+	case P5:
+		return ScenarioPhase{}
+	}
+	return StubPhase{id}
+}
+
+// Run executes all enabled phases and returns the (possibly partial) run document.
+// The returned *schema.Run is always non-nil; err reports why it is incomplete, if it is.
+func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
+	c := r.cfg
+	def := Profiles(c.Profile)
+	start := c.Clock.Now()
+	run := &schema.Run{
+		SchemaVersion: schema.SchemaVersion, SuiteVersion: schema.SuiteVersion,
+		Client: c.Client, Challenge: c.Challenge, Mode: c.Mode, Profile: def.Name, StartedAt: start,
+		Hardware: c.Hardware, Engine: c.Engine, Model: c.Model,
+		Perf: []schema.PerfResult{}, Concurrency: []schema.ConcurrencyResult{},
+		Scenarios: []schema.ScenarioResult{}, Skips: []schema.Skip{}, Complete: true,
+	}
+	if run.Hardware.DetectionWarnings == nil {
+		run.Hardware.DetectionWarnings = []string{}
+	}
+	busy := &busyAdapter{Adapter: c.Adapter}
+	env := &Env{
+		Adapter: busy, Prompts: c.Prompts, Clock: c.Clock, Run: run, RunID: c.RunID,
+		Planner: NewPlanner(c.Clock, def), Profile: def, Progress: c.Progress, Tele: c.Tele,
+		GPUCheck: c.GPUCheck, busy: busy,
+	}
+	env.Loader = adapters.LoaderFor(c.Adapter) // nil when the engine has no counters: no idle wait, no contamination diff
+	var runErr error
+loop:
+	for _, id := range def.Phases {
+		ph := r.phaseFor(id)
+		env.phase = id
+		busy.sequential.Store(id == P3) // engine-global counters may be attributed to a request only here (§5)
+		env.Planner.BeginPhase(id)
+		if c.Tele != nil {
+			c.Tele.SetPhase(id)
+		}
+		if (id == P2 || id == P6) && env.GPUCheck != nil {
+			env.GPUCheck(ctx, &run.Hardware, "before "+id)
+		}
+		env.Emit("start", phaseNames[id], "", 0, 0)
+		err := ph.Run(ctx, env)
+		env.Emit("end", phaseNames[id], errString(err), 0, 0)
+		env.Planner.EndPhase()
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrCap):
+			run.Complete, runErr = false, err
+			break loop
+		case ctx.Err() != nil:
+			run.Complete, runErr = false, ctx.Err()
+			run.Failure = &schema.Failure{Class: schema.FailTimeout, LogTail: err.Error()}
+			break loop
+		case id == P0 || id == P2 || errors.Is(err, ErrEngineDead):
+			run.Complete, runErr = false, err
+			run.Failure = &schema.Failure{Class: schema.FailCrash, LogTail: err.Error()}
+			break loop
+		default: // fail soft: later phases still run
+			run.Complete = false
+			run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, id+": "+err.Error())
+		}
+	}
+	if !run.Complete && runErr == nil {
+		runErr = errors.New("one or more phases failed")
+	}
+	run.DurationS = c.Clock.Now().Sub(start).Seconds()
+	b := busy.Busy().Seconds()
+	run.EngineBusyS = &b
+	return run, runErr
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

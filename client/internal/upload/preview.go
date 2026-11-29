@@ -1,0 +1,265 @@
+package upload
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/inferometer/inferometer/schema"
+)
+
+// Encode returns the exact JSON document that Upload sends (before gzip).
+func Encode(run *schema.Run) ([]byte, error) {
+	return json.MarshalIndent(run, "", "  ")
+}
+
+// Sections lists every top-level key of the document with its encoded size in bytes.
+func Sections(run *schema.Run) (names []string, sizes map[string]int, err error) {
+	raw, err := json.Marshal(run)
+	if err != nil {
+		return nil, nil, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, nil, err
+	}
+	sizes = map[string]int{}
+	for k, v := range m {
+		names = append(names, k)
+		sizes[k] = len(v)
+	}
+	sort.Strings(names)
+	return names, sizes, nil
+}
+
+// Preview renders the human summary of what will be uploaded. telemetryBytes < 0 means no
+// telemetry blob accompanies the run. The caller passes the already-scrubbed run.
+func Preview(run *schema.Run, telemetryBytes int64) string {
+	var b strings.Builder
+	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	p("Upload preview")
+	p("  Engine:    %s %s (backend %s%s)", run.Engine.Name, run.Engine.Version, orDash(run.Engine.Backend), backendVia(run.Engine.BackendSource))
+	if mi := run.Model.UserConfirmed; mi != nil {
+		p("  Model:     %s  %s  %s  (quantizer %s)", orDash(mi.BaseModel), orDash(mi.Quant), orDash(mi.Format), orDash(mi.Quantizer))
+	} else {
+		p("  Model:     (not confirmed)")
+	}
+	hw := run.Hardware
+	gpus := make([]string, 0, len(hw.GPUs))
+	for _, g := range hw.GPUs {
+		gpus = append(gpus, fmt.Sprintf("%s %.0f GB", g.Name, g.VRAMGB))
+	}
+	p("  Hardware:  %s | %s | %.0f GB RAM | %s %s", orDash(strings.Join(gpus, ", ")), orDash(hw.CPU.Model), hw.RAM.TotalGB, hw.OS.Name, hw.OS.Version)
+	p("  Run:       profile=%s mode=%s complete=%v duration=%.0fs suite=%s client=%s", run.Profile, run.Mode, run.Complete, run.DurationS, run.SuiteVersion, run.Client.Version)
+	for _, pr := range run.Perf {
+		if pr.Concurrency > 1 || pr.Depth != 0 {
+			continue
+		}
+		switch {
+		case pr.PP != nil && strings.HasPrefix(pr.Test, "pp"):
+			p("  Key:       %s = %.1f t/s (median of %d)", pr.Test, pr.PP.Median, pr.PP.N)
+		case pr.TG != nil && strings.HasPrefix(pr.Test, "tg"):
+			p("  Key:       %s = %.1f t/s (median of %d)", pr.Test, pr.TG.Median, pr.TG.N)
+		}
+	}
+	p("  Counts:    %d perf, %d concurrency, %d scenarios, %d skips, %d hardware warnings",
+		len(run.Perf), len(run.Concurrency), len(run.Scenarios), len(run.Skips), len(hw.DetectionWarnings))
+	for _, line := range ValidityLines(run) {
+		p("  Validity:  %s", line)
+	}
+	for _, line := range TaskLines(run) {
+		p("  Tasks:     %s", line)
+	}
+	if run.Engine.LaunchCmdRaw != "" {
+		p("  Launch:    %s", run.Engine.LaunchCmdRaw)
+	}
+	for _, line := range ProvenanceLines(run) {
+		p("  %s", line)
+	}
+	p("  Install id: %s (random, per install; not linked to a person)", orDash(run.Client.InstallID))
+	p("  Identity:  public key %s; build hash %s (the private key never leaves this machine)", orDash(run.Client.Pubkey), orDash(run.Client.BuildHash))
+	p("  Client:    inferometer %s (%s/%s), commit %s%s, %s", orDash(run.Client.Version), run.Client.OS, run.Client.Arch,
+		orDash(run.Client.Commit), map[bool]string{true: " (modified)", false: ""}[run.Client.Modified], orDash(run.Client.GoVersion))
+	if run.Challenge != nil {
+		p("  Challenge: id %s, seed %d (server-issued; selects extra task and canary items)", run.Challenge.ID, run.Challenge.Seed)
+	} else {
+		p("  Challenge: none (the run will be labelled unchallenged)")
+	}
+
+	names, sizes, err := Sections(run)
+	if err == nil {
+		p("")
+		p("Sections that will be sent (top-level keys of the JSON document):")
+		for _, n := range names {
+			p("  - %-18s %7d bytes", n, sizes[n])
+		}
+	}
+	if raw, err := json.Marshal(run); err == nil {
+		var gz bytes.Buffer
+		zw := gzip.NewWriter(&gz)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		p("Total: %d bytes JSON, %d bytes gzip", len(raw), gz.Len())
+	}
+	if telemetryBytes >= 0 {
+		p("Plus a telemetry time series (%d bytes, zstd JSON lines: GPU/CPU/RAM samples, timestamps, phase names).", telemetryBytes)
+	} else {
+		p("No telemetry time series will be sent.")
+	}
+	p("Never sent: API keys, endpoint URL, hostname, username, full file paths. Use --show-json to see the full document.")
+	p("By uploading you agree to the Inferometer data terms (docs/DATA_TERMS.md): the service may store and publish these results.")
+	return b.String()
+}
+
+// ProvenanceLines renders the audit-trail section (run.provenance) as a short "Provenance:" block: profile id
+// and short hash, manifest short hash with engine id@pin and asset count, launch argv size. Audit only; the
+// full values are in the JSON (--show-json, --dry-run). Nil when the run has no provenance.
+func ProvenanceLines(run *schema.Run) []string {
+	pv := run.Provenance
+	if pv == nil {
+		return nil
+	}
+	short := func(h string) string {
+		if len(h) > 12 {
+			return h[:12]
+		}
+		return h
+	}
+	out := []string{"Provenance (audit trail only, not used for ranking):"}
+	if e := pv.EngineProfile; e != nil {
+		out = append(out, fmt.Sprintf("  engine profile  %s  sha256 %s", e.ID, short(e.SHA256)))
+	}
+	if m := pv.Manifest; m != nil {
+		line := fmt.Sprintf("  manifest        sha256 %s  key %s", short(m.SHA256), orDash(m.KeyID))
+		if e := m.Engine; e != nil {
+			line += fmt.Sprintf("  engine %s@%s, %d assets", e.ID, orDash(e.Pin), len(e.Assets))
+		}
+		out = append(out, line)
+	}
+	if n := len(pv.LaunchArgv); n > 0 {
+		out = append(out, fmt.Sprintf("  launch argv     %d arguments (paths reduced to file names)", n))
+	}
+	if len(out) == 1 {
+		return nil
+	}
+	return out
+}
+
+// ValidityLines summarizes the suite 1.3 measurement-validity fields that are uploaded, so the user sees what
+// they say about the run before confirming. The full values are in the JSON (--show-json).
+func ValidityLines(run *schema.Run) []string {
+	var out []string
+	var cacheHit, cacheUnverified, contaminated, remeasured, unavailable, notReached, lowConf, unstable, measured int
+	for _, pr := range run.Perf {
+		if pr.Skipped != nil || len(pr.Reps) == 0 {
+			continue
+		}
+		measured++
+		switch {
+		case pr.CacheHit == nil:
+			cacheUnverified++
+		case *pr.CacheHit:
+			cacheHit++
+		}
+		switch pr.ContaminationCheck {
+		case schema.ContamContaminated:
+			contaminated++
+		case schema.ContamRemeasured:
+			remeasured++
+		case schema.ContamUnavailable:
+			unavailable++
+		}
+		if pr.Repeatability == schema.RepUnstable {
+			unstable++
+		}
+		for _, q := range []*schema.Pctl{pr.ITLp50, pr.ITLp99, pr.ITLChunkP50, pr.ITLChunkP99} {
+			if q != nil && !q.Valid {
+				lowConf++
+			}
+		}
+	}
+	for _, c := range run.Concurrency {
+		if c.Skipped != nil {
+			continue
+		}
+		switch c.ContaminationCheck {
+		case schema.ContamContaminated:
+			contaminated++
+		case schema.ContamRemeasured:
+			remeasured++
+		case schema.ContamUnavailable:
+			unavailable++
+		}
+		if c.ConcurrencyNotReached {
+			notReached++
+		}
+	}
+	if measured > 0 {
+		out = append(out, fmt.Sprintf("cache check: %d of %d perf tests marked cache hit, %d unverified (engine reports no cached tokens)", cacheHit, measured, cacheUnverified))
+		out = append(out, fmt.Sprintf("foreign traffic: %d points contaminated, %d re-measured clean, %d unchecked (engine exposes no counters)", contaminated, remeasured, unavailable))
+		out = append(out, fmt.Sprintf("percentiles: %d low-confidence ITL percentiles (shown with 95%% intervals); %d tests unstable (cv > 10%%)", lowConf, unstable))
+	}
+	if notReached > 0 {
+		out = append(out, fmt.Sprintf("concurrency: %d levels did not reach their target", notReached))
+	}
+	var gpus []string
+	for i, g := range run.Hardware.GPUs {
+		if g.OtherComputeProcesses != nil {
+			gpus = append(gpus, fmt.Sprintf("GPU %d: %d", i, *g.OtherComputeProcesses))
+		}
+	}
+	if len(gpus) > 0 {
+		out = append(out, "other compute processes on the GPUs (count only): "+strings.Join(gpus, ", "))
+	}
+	return out
+}
+
+// TaskLines summarizes the suite 1.3 task-suite fields that are uploaded: harness errors, replies whose answer
+// stayed in the reasoning field, the control-token list and the chat-template check matrix.
+func TaskLines(run *schema.Run) []string {
+	if run.Tasks == nil {
+		return nil
+	}
+	var out []string
+	var n, errs, air int
+	for _, s := range run.Tasks.Summary {
+		n += s.N
+		errs += s.Errors
+		air += s.AnswerInReasoning
+	}
+	if n+errs > 0 {
+		out = append(out, fmt.Sprintf("%d items scored, %d harness errors excluded from accuracy, %d answers left in the reasoning field (scored wrong)", n, errs, air))
+	}
+	if k := len(run.Tasks.ForbiddenTokens); k > 0 {
+		out = append(out, fmt.Sprintf("%d chat-template control tokens checked for leaks in every reply (list uploaded)", k))
+	}
+	var parts []string
+	for _, c := range run.Tasks.TemplateChecks {
+		if c.N == 0 {
+			parts = append(parts, c.Structure+" skipped")
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %d/%d (plain %d/%d, leaks %d)", c.Structure, c.StructuredPass, c.N, c.PlainPass, c.N, c.StructuredLeaks+c.PlainLeaks))
+	}
+	if len(parts) > 0 {
+		out = append(out, "chat-template checks (structured pass / pairs): "+strings.Join(parts, "; "))
+	}
+	return out
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+func backendVia(src string) string {
+	if src == "" {
+		return ""
+	}
+	return ", via " + src
+}

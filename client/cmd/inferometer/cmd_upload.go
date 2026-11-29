@@ -1,0 +1,194 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/inferometer/inferometer/client/internal/upload"
+	"github.com/inferometer/inferometer/schema"
+)
+
+// serverURL resolves the API base: flag, then INFEROMETER_SERVER. Empty disables upload.
+func serverURL(flag string) string {
+	if flag != "" {
+		return flag
+	}
+	return os.Getenv("INFEROMETER_SERVER")
+}
+
+// telemetryPathFor is where `inferometer run` saves the telemetry blob next to out.
+func telemetryPathFor(out string) string {
+	return strings.TrimSuffix(out, ".json") + ".telemetry.jsonl.zst"
+}
+
+type uploadOpts struct {
+	server, telemetry string
+	yes, showJSON     bool
+	open              bool   // --open: open the report page in the browser after a successful upload
+	dryRun            bool   // --dry-run: prepare and preview, write the exact document, never contact the server
+	dryRunOut         string // --out: where --dry-run writes the document (default: <run>.upload.json)
+}
+
+// uploadRun scrubs, previews, confirms (unless --yes) and uploads the run file.
+func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath string, o uploadOpts) error {
+	server := serverURL(o.server)
+	if server == "" && !o.dryRun {
+		return upload.ErrDisabled
+	}
+	f, err := os.Open(runPath)
+	if err != nil {
+		return err
+	}
+	run, err := schema.DecodeAndValidate(f)
+	f.Close()
+	if err != nil {
+		return fmt.Errorf("%s: %w", runPath, err)
+	}
+	c := &upload.Client{Server: server, Scrub: upload.DefaultScrubOptions(), Challenge: upload.LoadChallenge(runPath, time.Now())}
+	if run.Challenge != nil && c.Challenge == nil {
+		fmt.Fprintln(w, "note: the run's server challenge is missing or expired; it will be uploaded as unchallenged")
+	}
+	clean, err := c.Prepare(run)
+	if err != nil {
+		return err
+	}
+	var tel io.Reader
+	telBytes := int64(-1)
+	if o.telemetry != "" {
+		b, err := os.ReadFile(o.telemetry)
+		if err != nil {
+			return fmt.Errorf("telemetry: %w", err)
+		}
+		tel, telBytes = strings.NewReader(string(b)), int64(len(b))
+	}
+	fmt.Fprintln(w, upload.Preview(clean, telBytes))
+	if o.showJSON {
+		doc, err := upload.Encode(clean)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "\n%s\n\n", doc)
+	}
+	if o.dryRun {
+		return writeDryRun(w, clean, runPath, o.dryRunOut, telBytes)
+	}
+	fmt.Fprintf(w, "Server: %s\n", server)
+	if !o.yes {
+		fmt.Fprint(w, "Upload exactly this? [y/N]: ")
+		line, _ := in.ReadString('\n')
+		if l := strings.ToLower(strings.TrimSpace(line)); l != "y" && l != "yes" {
+			return errors.New("upload cancelled")
+		}
+	}
+	res, err := c.Upload(ctx, clean, tel)
+	if res != nil {
+		fmt.Fprintf(w, "Uploaded: %s\n", res.URL)
+		fmt.Fprintf(w, "To delete it later: inferometer delete %s  (claim token saved in your config dir)\n", res.ID)
+		if tel != nil && res.TelemetryUploaded {
+			fmt.Fprintln(w, "Telemetry uploaded.")
+		}
+		if err == nil {
+			showReport(ctx, w, c, res, server, o.open)
+		}
+	}
+	return err
+}
+
+// writeDryRun saves the exact document an upload would send (after scrubbing) and sends nothing.
+func writeDryRun(w io.Writer, clean *schema.Run, runPath, out string, telBytes int64) error {
+	doc, err := upload.Encode(clean)
+	if err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+	if out == "" {
+		out = strings.TrimSuffix(runPath, filepath.Ext(runPath)) + ".upload.json"
+	}
+	if err := os.WriteFile(out, append(doc, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", out, err)
+	}
+	fmt.Fprintf(w, "Dry run: nothing was sent.\nThe exact document an upload would send is in %s (%d bytes).\n", out, len(doc))
+	if telBytes >= 0 {
+		fmt.Fprintf(w, "The telemetry file would be sent as is (%d bytes).\n", telBytes)
+	}
+	return nil
+}
+
+// showReport prints the short post-upload summary and the report link (ARCHITECTURE §8). It never fails the upload: any
+// error from the report endpoint only shortens the output. The browser opens only with --open.
+func showReport(ctx context.Context, w io.Writer, c *upload.Client, res *upload.Result, server string, open bool) {
+	link := upload.ReportLink(res.URL, server, res.ID)
+	rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	if rep, err := c.FetchReport(rctx, res.ID); err != nil {
+		fmt.Fprintf(w, "(no summary available right now: %v)\n", err)
+	} else {
+		for _, l := range rep.Summary() {
+			fmt.Fprintln(w, l)
+		}
+	}
+	fmt.Fprintf(w, "Report:   %s\n", link)
+	if open {
+		if err := openDefaultBrowser(ctx, link); err != nil {
+			fmt.Fprintf(w, "could not open the browser: %v\n", err)
+		}
+	}
+}
+
+func init() {
+	var o uploadOpts
+	up := &cobra.Command{
+		Use:   "upload run.json",
+		Short: "Preview and upload a run.json (and its telemetry) to an Inferometer server",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.telemetry == "" {
+				if p := telemetryPathFor(args[0]); fileExists(p) {
+					o.telemetry = p
+				}
+			}
+			return uploadRun(cmd.Context(), bufio.NewReader(cmd.InOrStdin()), cmd.OutOrStdout(), args[0], o)
+		},
+	}
+	f := up.Flags()
+	f.StringVar(&o.telemetry, "telemetry", "", "telemetry blob (default: run.telemetry.jsonl.zst next to run.json, if present)")
+	f.BoolVar(&o.yes, "yes", false, "skip the confirmation prompt")
+	f.BoolVar(&o.showJSON, "show-json", false, "print the full JSON document that will be sent")
+	f.BoolVar(&o.open, "open", false, "open the report page in your browser after a successful upload")
+	f.StringVar(&o.server, "server", "", "Inferometer server base URL (or INFEROMETER_SERVER)")
+	f.BoolVar(&o.dryRun, "dry-run", false, "prepare and preview the upload, save the exact document it would send, and send nothing")
+	f.StringVar(&o.dryRunOut, "out", "", "with --dry-run: file for the document (default: <run>.upload.json)")
+	rootCmd.AddCommand(up)
+
+	var server string
+	del := &cobra.Command{
+		Use:   "delete <id>",
+		Short: "Delete a submission you uploaded from this machine",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c := &upload.Client{Server: server}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+			defer cancel()
+			if err := c.Delete(ctx, args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s\n", args[0])
+			return nil
+		},
+	}
+	del.Flags().StringVar(&server, "server", "", "server base URL (default: the one used at upload time)")
+	rootCmd.AddCommand(del)
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}

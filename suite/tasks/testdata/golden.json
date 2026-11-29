@@ -1,0 +1,218 @@
+[
+ {
+  "family": "trace",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "1ff32445844a4d2917d03dd918fc58dbe6201b18d49e6b4267c7c9577fbefaf9",
+  "prompt_head": "What does the following Python program print?\n\n```python\na = 1\nb = 9\nc = 3\nxs = [9, 9, 6]\nif 3 + c != 5 % 2:\n    c -= 3 * 3\nelse:\n    if 9 \u003e 3 // 3:\n        if ",
+  "answer": "-8 | [9, 9, 6, 12, 4]",
+  "max_tokens": 384
+ },
+ {
+  "family": "trace",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "a128764cd90c95cb126ff230d89c05789532a1d6f8d9946a26cb693fa4ff1472",
+  "prompt_head": "What does the following Python program print?\n\n```python\na = 9\nb = 7\nc = 3\nxs = [0, 8, 4]\nxs[(c // 5) % len(xs)] = (3 - xs[(c) % len(xs)]) + a\na = (a + 1) + (a ",
+  "answer": "8 | 4 | [8, 8, 4, 12]",
+  "max_tokens": 384
+ },
+ {
+  "family": "trace",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "df68c576ce3836bf8d749c1fea449ba13f8ca24fe49c3554deeef44897053aac",
+  "prompt_head": "What does the following Python program print?\n\n```python\na = 4\nb = 2\nc = 4\nx = 7\nxs = [5, 8, 5]\nxs[(5 + 9) % len(xs)] = (3 * 3) % 4\na = c\nfor i in range(2):\n   ",
+  "answer": "4 | 17 | [56, 8, 1, 5, 5, 12, 6, -10, -57, 0, 5, -27, 0]",
+  "max_tokens": 384
+ },
+ {
+  "family": "arith_word",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "6ceb1f23cdf283e5b1c11638de68b533b9544e4930359dc193aeb70e4d444928",
+  "prompt_head": "Lucas starts with 52 books. Then Lucas buys 3 more books. Then Lucas buys 24 more books.\n\nHow many books does Lucas have now?\n\nThink step by step, then finish w",
+  "answer": "79",
+  "max_tokens": 256
+ },
+ {
+  "family": "arith_word",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "a44159544d07cb2b7025717f200657256c826fca8faec691225e983e2b95c9c5",
+  "prompt_head": "At the start of the week, Dmitri owns 34 cards. After that, Dmitri gives away 16 cards. Dmitri splits the cards equally into 6 boxes and keeps just one box. Dmi",
+  "answer": "24",
+  "max_tokens": 256
+ },
+ {
+  "family": "arith_word",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "809061c61d890da2226b3d4a9b6c652564b0f672b8459b411f6f0584b7804726",
+  "prompt_head": "Lucas has a collection of 55 stamps. The number of stamps doubles. A neighbour gives Lucas another 11 stamps. Then Lucas buys 4 more stamps. Lucas splits the st",
+  "answer": "25",
+  "max_tokens": 256
+ },
+ {
+  "family": "kv_retrieve",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "042b9cb2b0d3b14156d930ab7d282ae9a69b1a472fd4cc7579897a9a48735039",
+  "prompt_head": "Below is a long document. Scattered inside it are sentences of the form \"The access code for \u003ckey\u003e is \u003cvalue\u003e.\"\n\n--- DOCUMENT START ---\nEarly morning baker is o",
+  "answer": "eulhlz, u8w6uo, w0qaji",
+  "max_tokens": 64
+ },
+ {
+  "family": "kv_retrieve",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "04a400471a7bfa7343915c7f09392ab5a4400d6610114a8ba94f410b6e9ce69f",
+  "prompt_head": "Below is a long document. Scattered inside it are sentences of the form \"The access code for \u003ckey\u003e is \u003cvalue\u003e.\"\n\n--- DOCUMENT START ---\nBecause bells long is ol",
+  "answer": "qrzpyr, hb79fv, vii8pm",
+  "max_tokens": 64
+ },
+ {
+  "family": "kv_retrieve",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "f5b09fca1bdf640578cdff75ca09c2b85a1064ac29ba744a6a67bc698f1a56f4",
+  "prompt_head": "Below is a long document. Scattered inside it are sentences of the form \"The access code for \u003ckey\u003e is \u003cvalue\u003e.\"\n\n--- DOCUMENT START ---\nDay pale rooftops apples",
+  "answer": "pbmjcp, oa06ei, d0zcon",
+  "max_tokens": 64
+ },
+ {
+  "family": "constraints",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "3f34f51c6d64a4416d93d1309811942fe4c9e737ee84aadd952f7d30c4d5d0e1",
+  "prompt_head": "Write a short text about a long train journey. Follow ALL of these rules:\n1. Use at most 30 words.\n2. Use the word \"echo\" at least 3 times.\n\nOutput only the tex",
+  "answer": "max_words:30;word_freq:echo:3",
+  "max_tokens": 256
+ },
+ {
+  "family": "constraints",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "70c14b1fb48ce9321ee858e5c8314a2d57ccf6c91cc305fb43dc2996d4dc9ad2",
+  "prompt_head": "Write a short text about a busy night market. Follow ALL of these rules:\n1. Include exactly 4 bullet points, each on its own line starting with \"- \".\n2. Use the",
+  "answer": "bullets:4;word_freq:spark:3",
+  "max_tokens": 256
+ },
+ {
+  "family": "constraints",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "67382e15cc780556bd8492a50c06be0b059d97223838a4b6a247dedddf41b728",
+  "prompt_head": "Write a short text about the first day at a new school. Follow ALL of these rules:\n1. Include the word \"orchard\".\n2. Use the word \"cloud\" at least 2 times.\n3. S",
+  "answer": "keyword:orchard;word_freq:cloud:2;title",
+  "max_tokens": 256
+ },
+ {
+  "family": "json_fill",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "5670ff2a966dc40a38f8f20359431af02278773da6f0704192eccf1a22a2665f",
+  "prompt_head": "Facts:\n- The person is called Dalia.\n- Dalia speaks Spanish and Greek, in that order of fluency.\n- Dalia lives in Pune.\n- Dalia is 62 years old.\n\nFill in a JSON",
+  "answer": "{\"age\":62,\"city\":\"Pune\",\"languages\":[\"Spanish\",\"Greek\"],\"name\":\"Dalia\"}",
+  "max_tokens": 256
+ },
+ {
+  "family": "json_fill",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "98b226f50daab385f302e5363d84214f14a47561dae9e8b8294e2deb79938806",
+  "prompt_head": "Facts:\n- The person is called Hiro.\n- Hiro lives in Nairobi.\n- Born 58 years ago, Hiro is an adult.\n- Hiro speaks Hindi and Swahili, in that order of fluency.\n-",
+  "answer": "{\"age\":58,\"city\":\"Nairobi\",\"job\":\"pilot\",\"languages\":[\"Hindi\",\"Swahili\"],\"name\":\"Hiro\"}",
+  "max_tokens": 256
+ },
+ {
+  "family": "json_fill",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "7bd338984786422e90045e1bdad8587e7517ba05d74590e89cabda060caf589f",
+  "prompt_head": "Facts:\n- The sales department is where Hiro sits.\n- The person is called Hiro.\n- Hiro is 67 years old.\n- Hiro lives in Osaka.\n- The home address is 174 Harbor L",
+  "answer": "{\"address\":{\"street\":\"174 Harbor Lane\",\"zip\":\"58033\"},\"age\":67,\"city\":\"Osaka\",\"department\":\"sales\",\"job\":\"painter\",\"languages\":[\"Polish\",\"Hindi\"],\"name\":\"Hiro\"}",
+  "max_tokens": 256
+ },
+ {
+  "family": "strings",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "a47fdf4aeb514c9f682b8095e50579b2bc11bed4b36426b502bbd0d695fd15ae",
+  "prompt_head": "Sort these words in alphabetical order: forest, garden, violet, needle.\nGive them separated by single spaces.\n\nFinish with `Final answer: \u003canswer\u003e`.",
+  "answer": "forest garden needle violet",
+  "max_tokens": 128
+ },
+ {
+  "family": "strings",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "4daa2dcae11cff3a37147b5ea7c175c1ee2d6166e909ee7f0f795096c65ff4e7",
+  "prompt_head": "How many times does the letter \"o\" appear in the following text (count lowercase occurrences only)?\n\nmarble whisper harvest silver signal silver engine winter m",
+  "answer": "2",
+  "max_tokens": 128
+ },
+ {
+  "family": "strings",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "f2d758485e7caa4cc9e8356c2579fbfac7cd0531d4561f626b93af350354a583",
+  "prompt_head": "Sort these words in alphabetical order: engine, anchor, whisper, candle, winter, ladder.\nGive them separated by single spaces.\n\nFinish with `Final answer: \u003cansw",
+  "answer": "anchor candle engine ladder whisper winter",
+  "max_tokens": 128
+ },
+ {
+  "family": "calendar",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "10592af63beef742ceca1399f8a08eca02f917ed3d7b3db463ad7b353b4bba91",
+  "prompt_head": "Today is 1990-02-18. Which day of the week will it be in 28 days? Give the full English weekday name.\n\nFinish with `Final answer: \u003canswer\u003e`.",
+  "answer": "Sunday",
+  "max_tokens": 192
+ },
+ {
+  "family": "calendar",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "ba8f9bf4bfbea827f85a1997b9ddced273c120365b56120c6610c26c6f4bca23",
+  "prompt_head": "What date is 111 days before 2001-01-11? Use the proleptic Gregorian calendar and give it as YYYY-MM-DD.\n\nFinish with `Final answer: \u003canswer\u003e`.",
+  "answer": "2000-09-22",
+  "max_tokens": 192
+ },
+ {
+  "family": "calendar",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "5ed49355d450a60ae101478a285b75bea83ec4cad2433b40dd149534342f1a4e",
+  "prompt_head": "How many days are there from 2032-11-16 to 2033-02-08 (the later date minus the earlier date)?\n\nFinish with `Final answer: \u003canswer\u003e`.",
+  "answer": "84",
+  "max_tokens": 192
+ },
+ {
+  "family": "logic_grid",
+  "index": 0,
+  "difficulty": 1,
+  "prompt_sha256": "d2fd0ebf9d861d894355eeca16246ff75d22a1a4a1943fdd9fdbede7ea9dfac3",
+  "prompt_head": "There are 3 houses in a row, numbered 1 to 3 from left to right. Each house has exactly one person. Their names are Carol, David, Erin. The fruits used are grap",
+  "answer": "erin",
+  "max_tokens": 384
+ },
+ {
+  "family": "logic_grid",
+  "index": 1,
+  "difficulty": 2,
+  "prompt_sha256": "2251e1c7ea38498c60ee69a1ba7ab2dec9755f696ce14396a182c9af385faca8",
+  "prompt_head": "There are 3 houses in a row, numbered 1 to 3 from left to right. Each house has exactly one person. Their names are Carol, David, Bob. The sports used are rowin",
+  "answer": "juice",
+  "max_tokens": 384
+ },
+ {
+  "family": "logic_grid",
+  "index": 2,
+  "difficulty": 3,
+  "prompt_sha256": "4dd6379146551c447b5954c35ca97fd215f755329a92a76bcde1fbd2b4706ac3",
+  "prompt_head": "There are 4 houses in a row, numbered 1 to 4 from left to right. Each house has exactly one person. Their names are Carol, David, Alice, Erin. The fruits used a",
+  "answer": "david",
+  "max_tokens": 384
+ }
+]

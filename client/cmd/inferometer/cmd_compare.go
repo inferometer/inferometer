@@ -1,0 +1,465 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/manifest"
+	"github.com/inferometer/inferometer/client/internal/orchestrator"
+	"github.com/inferometer/inferometer/client/internal/phases"
+	"github.com/inferometer/inferometer/client/internal/provenance"
+	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/schema"
+)
+
+type compareOpts struct {
+	model, engines, profile, manifestSrc, outDir string
+	sweep, yes                                   bool
+	engineBin                                    map[string]string
+	cooldown                                     time.Duration
+	cacheDir                                     string
+	ctxSize                                      int
+	// Pre-built reference pack (set by `refpack build --compare`). refPack is a local pack file; refKind is
+	// "file" (scored only when refFileSHA matches the model file) or "base"; refPackID, when set, replaces
+	// fidelity.reference.pack in the written runs (e.g. "local:<sha>"; the server relabels after consensus).
+	refPack, refKind, refPackID, refFileSHA string
+	// pick lets the user choose a subset of the eligible engines (interactive, ignored with --yes).
+	pick bool
+	// test hooks
+	key           []byte
+	readyInterval time.Duration
+}
+
+func init() {
+	var o compareOpts
+	cmd := &cobra.Command{
+		Use:   "compare",
+		Short: "Install, launch and benchmark several engines on one model (comparative mode)",
+		Long: "Runs every eligible engine from the signed manifest sequentially on the same model and context size,\n" +
+			"writes one run.json per engine/config (failures included, as data) and prints a comparison table.\n" +
+			"All runs share a session_id.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runCompare(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.model, "model", "", "model file (GGUF) or directory (safetensors) (required)")
+	f.StringVar(&o.engines, "engines", "", "comma-separated engine ids or engine names (default: all eligible)")
+	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full")
+	f.BoolVar(&o.sweep, "sweep", false, "also run the manifest's flag grid (quick profile) for llama.cpp-family engines")
+	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: $INFEROMETER_BASE_URL/manifest.json)")
+	f.StringVar(&o.outDir, "out-dir", "inferometer-compare", "directory for run.json files")
+	f.BoolVar(&o.yes, "yes", false, "do not ask before installing/launching engines")
+	f.StringToStringVar(&o.engineBin, "engine-bin", nil, "binary path for user-installed engines: id=/path (repeatable)")
+	f.DurationVar(&o.cooldown, "cooldown", 20*time.Second, "pause between engines")
+	f.StringVar(&o.cacheDir, "cache-dir", "", "engine cache directory (default: user cache dir)")
+	f.IntVar(&o.ctxSize, "ctx", 0, "context size for every engine (default: derived from the profile)")
+	_ = cmd.MarkFlagRequired("model")
+	rootCmd.AddCommand(cmd)
+}
+
+// compareCtx is the shared context size: the deepest perf depth of the profile plus headroom.
+func compareCtx(p schema.Profile) int {
+	max := 0
+	for _, d := range runner.Profiles(p).Depths {
+		if d > max {
+			max = d
+		}
+	}
+	c := (max + 4096 + 1023) / 1024 * 1024
+	if c < 8192 {
+		c = 8192
+	}
+	return c
+}
+
+var slugRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+func fileSlug(s string) string { return strings.Trim(slugRe.ReplaceAllString(s, "_"), "_") }
+
+func modelSlug(path string) string {
+	b := filepath.Base(path)
+	b = strings.TrimSuffix(b, filepath.Ext(b))
+	return b
+}
+
+type compareRow struct {
+	label, backend        string
+	pp512, tg128, tgd, st string
+}
+
+func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	br := bufio.NewReader(stdin)
+	prof := schema.Profile(o.profile)
+	switch prof {
+	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull:
+	default:
+		return fmt.Errorf("unknown profile %q (quick|standard|full)", o.profile)
+	}
+	format, err := orchestrator.DetectFormat(o.model)
+	if err != nil {
+		return fmt.Errorf("model: %w", err)
+	}
+	if format == orchestrator.FormatUnknown {
+		return fmt.Errorf("cannot determine the model format of %s (expected a GGUF file or a safetensors directory)", filepath.Base(o.model))
+	}
+	src := o.manifestSrc
+	if src == "" {
+		if b := os.Getenv("INFEROMETER_BASE_URL"); b != "" {
+			src = strings.TrimRight(b, "/") + "/manifest.json"
+		} else {
+			return errors.New("no manifest: pass --manifest URL|file or set INFEROMETER_BASE_URL")
+		}
+	}
+	fo := manifest.FetchOptions{ClientVersion: version}
+	if o.key != nil {
+		fo.Key = o.key
+	}
+	m, err := manifest.Fetch(ctx, src, fo)
+	if err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
+	var hw schema.Hardware
+	if hardwareProbe != nil {
+		hw = hardwareProbe(ctx)
+	}
+	var vendors []string
+	minDriver, vramGB := "", 0.0
+	for _, g := range hw.GPUs {
+		vendors = append(vendors, g.Vendor)
+		if g.Vendor == "nvidia" && g.Driver != "" && (minDriver == "" || manifest.CompareVersions(g.Driver, minDriver) < 0) {
+			minDriver = g.Driver
+		}
+		if vramGB == 0 || g.VRAMGB < vramGB {
+			vramGB = g.VRAMGB
+		}
+	}
+	gpuVendor := ""
+	if len(vendors) > 0 {
+		gpuVendor = vendors[0]
+	}
+	lowVRAM := vramGB > 0 && fileOrDirSizeGB(o.model) > vramGB*0.8
+
+	// select engines
+	want := map[string]bool{}
+	for _, s := range strings.Split(o.engines, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			want[strings.ToLower(s)] = true
+		}
+	}
+	var chosen []*manifest.Engine
+	for i := range m.Engines {
+		e := &m.Engines[i]
+		if len(want) > 0 && !want[strings.ToLower(e.ID)] && !want[strings.ToLower(e.Engine)] {
+			continue
+		}
+		if ok, why := orchestrator.Eligible(e, format, orchestrator.Platform(), vendors, minDriver); !ok {
+			if len(want) > 0 {
+				fmt.Fprintf(w, "skip %s: %s\n", e.ID, why)
+			}
+			continue
+		}
+		if e.Install.Kind == manifest.KindSystem && o.engineBin[e.ID] == "" {
+			fmt.Fprintf(w, "skip %s: user-installed engine; pass --engine-bin %s=/path/to/binary\n", e.ID, e.ID)
+			continue
+		}
+		chosen = append(chosen, e)
+	}
+	if len(chosen) == 0 {
+		return fmt.Errorf("no eligible engines for a %s model on %s", format, orchestrator.Platform())
+	}
+	if o.pick && !o.yes && len(chosen) > 1 {
+		chosen, err = pickEngines(br, w, chosen)
+		if err != nil {
+			return err
+		}
+	}
+	if o.refPack != "" {
+		oldF, oldB := phases.ReferenceFilePack, phases.ReferencePack
+		defer func() { phases.ReferenceFilePack, phases.ReferencePack = oldF, oldB }()
+		if o.refKind == "file" {
+			phases.ReferenceFilePack, phases.ReferenceFilePackSHA256 = o.refPack, ""
+			// the run's model evidence must carry the file hash so kld.SelectPack picks the file pack
+			oldD := detectAdapter
+			defer func() { detectAdapter = oldD }()
+			detectAdapter = func(ctx context.Context, endpoint, model string) (adapters.Adapter, error) {
+				a, err := oldD(ctx, endpoint, model)
+				if err != nil {
+					return nil, err
+				}
+				return &hashedAdapter{Adapter: a, sha: o.refFileSHA}, nil
+			}
+		} else {
+			phases.ReferencePack = o.refPack
+		}
+	}
+	ctxSize := o.ctxSize
+	if ctxSize == 0 {
+		ctxSize = compareCtx(prof)
+	}
+	type job struct {
+		e *manifest.Engine
+		v orchestrator.Variant
+		p schema.Profile
+	}
+	var jobs []job
+	for _, e := range chosen {
+		jobs = append(jobs, job{e, orchestrator.Variant{Label: ""}, prof})
+		if o.sweep {
+			for _, v := range orchestrator.SweepVariants(e, lowVRAM)[1:] {
+				jobs = append(jobs, job{e, v, schema.ProfileQuick})
+			}
+		}
+	}
+	fmt.Fprintf(w, "Model: %s (%s), context %d, profile %s\n", filepath.Base(o.model), format, ctxSize, o.profile)
+	fmt.Fprintf(w, "Plan: %d runs\n", len(jobs))
+	for _, j := range jobs {
+		fmt.Fprintf(w, "  %s  [%s]  %s\n", jobLabel(j.e, j.v), j.e.Install.Kind, j.p)
+	}
+	if !o.yes {
+		fmt.Fprint(w, "This downloads pinned engine builds (sha256 verified) and launches them locally. Continue? [y/N]: ")
+		line, _ := br.ReadString('\n')
+		if l := strings.ToLower(strings.TrimSpace(line)); l != "y" && l != "yes" {
+			return errors.New("aborted")
+		}
+	}
+	if err := os.MkdirAll(o.outDir, 0o755); err != nil {
+		return err
+	}
+	session := uuid.NewString()
+	sess := &orchestrator.Session{
+		Installer: &orchestrator.Installer{CacheDir: o.cacheDir, SystemBin: o.engineBin},
+		Model:     o.model, Ctx: ctxSize, GPUVendor: gpuVendor, Cooldown: o.cooldown, Log: w,
+		ReadyInterval: o.readyInterval,
+	}
+	id := schema.ModelIdentity{BaseModel: modelSlug(o.model), Format: format}
+	var rows []compareRow
+	for i, j := range jobs {
+		if ctx.Err() != nil {
+			break
+		}
+		label := jobLabel(j.e, j.v)
+		out := filepath.Join(o.outDir, fileSlug(label)+".run.json")
+		fmt.Fprintf(w, "\n=== [%d/%d] %s ===\n", i+1, len(jobs), label)
+		started := time.Now().UTC()
+		if i == len(jobs)-1 {
+			sess.Cooldown = 0
+		}
+		var ran bool
+		fail, err := sess.Run(ctx, j.e, j.v, func(ctx context.Context, l orchestrator.Launched) error {
+			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
+				launchArgv: l.Argv, modelID: l.Model,
+				baseModel: id.BaseModel, format: id.Format, out: out}
+			os.Remove(out)
+			ran = true
+			return runBenchmark(ctx, nil, w, ro)
+		})
+		if err != nil {
+			fmt.Fprintf(w, "interrupted: %v\n", err)
+			break
+		}
+		var run *schema.Run
+		if ran && fail == nil {
+			run, err = finishRun(out, session, m, j.e, label)
+			if err != nil {
+				fmt.Fprintf(w, "warning: %v\n", err)
+				fail = &schema.Failure{Class: schema.FailCrash, LogTail: err.Error()}
+			}
+		}
+		if run != nil && o.refPackID != "" && run.Fidelity != nil && run.Fidelity.Reference != nil {
+			run.Fidelity.Reference.Pack = o.refPackID
+			if werr := writeJSON(out, run); werr != nil {
+				fmt.Fprintf(w, "warning: %v\n", werr)
+			}
+		}
+		if fail != nil {
+			run = failureRun(session, m, j.p, started, hw, j.e, j.v, id, fail)
+			if werr := writeJSON(out, run); werr != nil {
+				fmt.Fprintf(w, "warning: %v\n", werr)
+			}
+			fmt.Fprintf(w, "FAILED: %s\n", fail.Class)
+		}
+		rows = append(rows, rowOf(label, j.e, run))
+	}
+	printTable(w, rows)
+	fmt.Fprintf(w, "\nsession %s; results in %s\nUpload is not available yet; results stay local.\n", session, o.outDir)
+	return ctx.Err()
+}
+
+// hashedAdapter adds the locally computed model file hash to the probed model evidence.
+type hashedAdapter struct {
+	adapters.Adapter
+	sha string
+}
+
+func (h *hashedAdapter) Probe(ctx context.Context) (schema.EngineInfo, schema.ModelInfo, error) {
+	e, m, err := h.Adapter.Probe(ctx)
+	if m.Evidence.FileSHA256 == "" {
+		m.Evidence.FileSHA256 = h.sha
+	}
+	return e, m, err
+}
+
+// pickEngines asks which of the eligible engines to run ("all", or numbers like "1,3").
+func pickEngines(in *bufio.Reader, w io.Writer, chosen []*manifest.Engine) ([]*manifest.Engine, error) {
+	fmt.Fprintln(w, "Eligible engines:")
+	for i, e := range chosen {
+		fmt.Fprintf(w, "  %d) %s (%s %s)\n", i+1, e.ID, e.Engine, e.Backend)
+	}
+	fmt.Fprint(w, "Run which? [all]: ")
+	line, _ := in.ReadString('\n')
+	line = strings.TrimSpace(line)
+	if line == "" || strings.EqualFold(line, "all") {
+		return chosen, nil
+	}
+	var out []*manifest.Engine
+	for _, f := range strings.Split(line, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || n < 1 || n > len(chosen) {
+			return nil, fmt.Errorf("invalid selection %q", f)
+		}
+		out = append(out, chosen[n-1])
+	}
+	return out, nil
+}
+
+func jobLabel(e *manifest.Engine, v orchestrator.Variant) string {
+	if v.Label == "" {
+		return e.ID
+	}
+	return e.ID + " " + v.Label
+}
+
+func fileOrDirSizeGB(p string) float64 {
+	var n int64
+	_ = filepath.Walk(p, func(_ string, fi os.FileInfo, err error) error {
+		if err == nil && !fi.IsDir() {
+			n += fi.Size()
+		}
+		return nil
+	})
+	return float64(n) / (1 << 30)
+}
+
+// finishRun marks a completed run as part of the compare session.
+func finishRun(path, session string, m *manifest.Manifest, e *manifest.Engine, label string) (*schema.Run, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("run output missing: %w", err)
+	}
+	var r schema.Run
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	r.SessionID, r.Mode = &session, schema.ModeCompare
+	if mp := provenance.Manifest(m, e); mp != nil {
+		if r.Provenance == nil {
+			r.Provenance = &schema.Provenance{}
+		}
+		r.Provenance.Manifest = mp
+	}
+	if r.Engine.Backend == "" {
+		r.Engine.Backend = e.Backend
+	}
+	if r.Engine.Name == "" {
+		r.Engine.Name = e.Engine
+	}
+	return &r, writeJSON(path, &r)
+}
+
+func failureRun(session string, m *manifest.Manifest, p schema.Profile, started time.Time, hw schema.Hardware, e *manifest.Engine, v orchestrator.Variant, id schema.ModelIdentity, f *schema.Failure) *schema.Run {
+	return &schema.Run{
+		SchemaVersion: schema.SchemaVersion, SuiteVersion: schema.SuiteVersion,
+		Client:    schema.ClientInfo{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH},
+		SessionID: &session, Mode: schema.ModeCompare, Profile: p, StartedAt: started,
+		DurationS: time.Since(started).Seconds(), Hardware: hw,
+		Engine: schema.EngineInfo{Name: e.Engine, Backend: e.Backend, WrapperChain: []schema.WrapperLink{}, LaunchCmdRaw: sanitizeCmd(e.Launch + " " + v.Args)},
+		Model:  schema.ModelInfo{UserConfirmed: &id},
+		Perf:   []schema.PerfResult{}, Concurrency: []schema.ConcurrencyResult{}, Scenarios: []schema.ScenarioResult{},
+		Skips: []schema.Skip{}, Failure: f,
+		Provenance: manifestOnly(m, e),
+	}
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+func rowOf(label string, e *manifest.Engine, r *schema.Run) compareRow {
+	row := compareRow{label: label, backend: e.Backend, pp512: "-", tg128: "-", tgd: "-", st: "ok"}
+	if r == nil {
+		row.st = "interrupted"
+		return row
+	}
+	if r.Engine.Backend != "" {
+		row.backend = r.Engine.Backend
+	}
+	if r.Failure != nil {
+		row.st = "failed: " + r.Failure.Class
+		return row
+	}
+	if !r.Complete {
+		row.st = "partial"
+	}
+	for _, p := range r.Perf {
+		if p.Skipped != nil {
+			continue
+		}
+		switch p.Test {
+		case "pp512":
+			if p.PP != nil {
+				row.pp512 = fmt.Sprintf("%.1f", p.PP.Median)
+			}
+		case "tg128":
+			if p.TG != nil {
+				row.tg128 = fmt.Sprintf("%.1f", p.TG.Median)
+			}
+		case "tg128@d4096":
+			if p.TG != nil {
+				row.tgd = fmt.Sprintf("%.1f", p.TG.Median)
+			}
+		}
+	}
+	return row
+}
+
+func printTable(w io.Writer, rows []compareRow) {
+	fmt.Fprintln(w, "\nComparison (tokens/s)")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "engine\tbackend\tpp512\ttg128\ttg@d4096\tstatus")
+	for _, r := range rows {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.label, r.backend, r.pp512, r.tg128, r.tgd, r.st)
+	}
+	tw.Flush()
+}
+
+// manifestOnly is the provenance of a run that failed before producing a document: just the manifest entry.
+func manifestOnly(m *manifest.Manifest, e *manifest.Engine) *schema.Provenance {
+	if mp := provenance.Manifest(m, e); mp != nil {
+		return &schema.Provenance{Manifest: mp}
+	}
+	return nil
+}

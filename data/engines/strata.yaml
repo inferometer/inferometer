@@ -1,0 +1,54 @@
+# Strata (github.com/Niko1221/Strata). One-click engine; experts spread across VRAM/RAM/NVMe; OpenAI + Anthropic APIs.
+# api: section is verified against real responses captured from Strata 0.1.45 (2026-11-28) (client testdata in strata_test.go).
+# No flag normalization yet (launcher is a one-click app).
+id: "strata"
+engine: "strata"
+name: "Strata"
+repo_url: "https://github.com/Niko1221/Strata"
+core_engine: ""
+backends: ["cuda", "rocm", "sycl", "metal"]   # CUDA, HIP, SYCL, Metal; the server does not report which one is active
+formats: ["gguf"]
+probe: {detect: ["GET /health"], native_timing: "llama.cpp-style timings on the final chunk (incl. draft_n, draft_n_accepted)", tokenize: "", notes: "mimics llama.cpp /props; identify via /health service. Chat completions only (no /v1/completions, no /tokenize). Reasoning on by default."}
+install: null
+binaries: []
+positional_model: false
+bool_style: ""
+flag_map: {}
+negations: {}
+fixed: {}
+value_types: {}
+repeatable: []
+ignore: []
+env_map: {}
+implies: {}
+
+api:
+  detected_by: "GET /health service"
+  logprob_semantics: unknown
+  anthropic_messages_path: /v1/messages   # verify
+  detect:
+    rules:
+      - {get: /health, when: [{path: service, regex: '(?i)^strata$'}], score: 98}
+  probe:
+    set_model: true
+    sources:
+      - {name: health, get: /health, required: true}
+      - {name: metrics, get: /metrics}   # engine{version,context,max_context,batch_slots,model}, totals{drafts_offered,drafts_accepted}, hardware{gpu_util,gpu_mem_used,gpu_power,pcie...}
+    fields:
+      version: [{from: metrics, path: engine.version}, {from: metrics, path: engine.engine}]
+      n_ctx: [{from: metrics, path: engine.context}, {from: health, path: max_context}]
+      slots: [{from: metrics, path: engine.batch_slots, min: 1}]   # batch_slots 0 means a single sequence
+      served_ids: [{from: health, path: model}]
+      spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # MTP drafts
+      # backend is not reported by the server: left empty on purpose
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: false      # chat only: raw prompts are sent as a single user turn
+  knobs:
+    # reasoning_effort is a chat-template variable (effort_map none=0.0 ... max=0.99); "none" is only the lowest effort.
+    disable_thinking: {reasoning_effort: none, chat_template_kwargs: {enable_thinking: false}}
+    thinking_always_on: possible   # Inkling 2 Mini still reasons at effort 0; ReasoningTokens counts reasoning_content deltas
+  # assistant_prefill: intentionally absent. Strata 0.1.45 ignores a trailing assistant message (with or without
+  # continue_final_message / add_generation_prompt, and on /v1/messages) and starts a fresh turn (tested 2026-11-28).
+  timings: {format: llama_cpp_timings}
+  caps: {max_slots: 1}

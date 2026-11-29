@@ -1,0 +1,330 @@
+package schema
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestGenerateGolden(t *testing.T) {
+	if !*update {
+		t.Skip("run with -update to regenerate")
+	}
+	if err := writeGolden(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func loadGolden(t *testing.T) *Run {
+	t.Helper()
+	f, err := os.Open("testdata/run_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r, err := DecodeAndValidate(f)
+	if err != nil {
+		t.Fatalf("golden must validate: %v", err)
+	}
+	return r
+}
+
+func TestGoldenRoundTrip(t *testing.T) {
+	a := loadGolden(t)
+	b1, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := DecodeAndValidate(bytes.NewReader(b1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("decode->encode->decode not equal")
+	}
+	want, _ := json.MarshalIndent(goldenRun(), "", "  ")
+	got, _ := os.ReadFile("testdata/run_v1.json")
+	if !bytes.Equal(bytes.TrimSpace(got), want) {
+		t.Fatal("testdata/run_v1.json is stale vs goldenRun(); run go test -run GenerateGolden -update")
+	}
+}
+
+func TestInvalid(t *testing.T) {
+	big := strings.Repeat("x", MaxOutputBytes+1)
+	cases := []struct {
+		name  string
+		mut   func(r *Run)
+		field string
+	}{
+		{"bad schema version", func(r *Run) { r.SchemaVersion = 7 }, "schema_version"},
+		{"bad suite version", func(r *Run) { r.SuiteVersion = "1" }, "suite_version"},
+		{"bad mode", func(r *Run) { r.Mode = "manual" }, "mode"},
+		{"bad profile", func(r *Run) { r.Profile = "huge" }, "profile"},
+		{"compare without session", func(r *Run) { r.Mode = ModeCompare }, "session_id"},
+		{"no client version", func(r *Run) { r.Client.Version = "" }, "client.version"},
+		{"no cpu model", func(r *Run) { r.Hardware.CPU.Model = "" }, "hardware.cpu.model"},
+		{"no engine name", func(r *Run) { r.Engine.Name = "" }, "engine.name"},
+		{"no gpu non-cpu", func(r *Run) { r.Hardware.GPUs = nil }, "hardware.gpus"},
+		{"negative tg", func(r *Run) { r.Perf[2].TG.Median = -1 }, "perf[2].tg.median"},
+		{"NaN pp", func(r *Run) { r.Perf[3].PP.Median = math.NaN() }, "perf[3].pp.median"},
+		{"Inf rep", func(r *Run) { r.Perf[0].Reps[1].TGClient = math.Inf(1) }, "perf[0].reps[1].tg_client"},
+		{"tok/s too big", func(r *Run) { r.Perf[0].PP.Median = 2e7 }, "perf[0].pp.median"},
+		{"depth too big", func(r *Run) { r.Perf[4].Depth = 3_000_000 }, "perf[4].depth"},
+		{"bad perf skip", func(r *Run) { r.Perf[7].Skipped = sp("lazy") }, "perf[7].skipped"},
+		{"bad skip reason", func(r *Run) { r.Skips[0].Reason = "nope" }, "skips[0].reason"},
+		{"bad failure class", func(r *Run) { r.Failure = &Failure{Class: "meh"} }, "failure.class"},
+		{"oracle too long", func(r *Run) { r.Fidelity.Oracle[0].Text = big }, "fidelity.oracle[0].text"},
+		{"task too long", func(r *Run) { r.Tasks.Items[1].Output = big }, "tasks.items[1].output"},
+		{"file path unix", func(r *Run) { r.Model.Evidence.FileName = "/home/bob/m.gguf" }, "model.evidence.file_name"},
+		{"file path windows", func(r *Run) { r.Model.Evidence.FileName = `C:\m\m.gguf` }, "model.evidence.file_name"},
+		{"empty perf no failure", func(r *Run) { r.Perf = nil }, "perf"},
+		{"pctl ci order", func(r *Run) { r.Perf[2].ITLp50 = &Pctl{Value: 5, N: 30, CILo: fp(9), CIHi: fp(4)} }, "perf[2].itl_p50"},
+		{"pctl ci half", func(r *Run) { r.Perf[2].ITLp99 = &Pctl{Value: 5, N: 30, CILo: fp(1)} }, "perf[2].itl_p99"},
+		{"bad repeatability", func(r *Run) { r.Perf[2].Repeatability = "meh" }, "perf[2].repeatability"},
+		{"honored range", func(r *Run) { r.Perf[2].IgnoreEOSHonored = fp(1.5) }, "perf[2].ignore_eos_honored"},
+		{"contaminated needs check", func(r *Run) { r.Perf[2].Contaminated = true }, "perf[2].contaminated"},
+		{"bad contam check", func(r *Run) { r.Concurrency[0].ContaminationCheck = "?" }, "concurrency[0].contamination_check"},
+		{"negative peak", func(r *Run) { r.Concurrency[0].PeakInFlight = ip(-1) }, "concurrency[0].peak_in_flight"},
+		{"negative other procs", func(r *Run) { r.Hardware.GPUs[0].OtherComputeProcesses = ip(-1) }, "hardware.gpus[0].other_compute_processes"},
+		{"accuracy with n=0", func(r *Run) { r.Tasks.Summary["x"] = TaskSummary{Accuracy: fp(0.5)} }, "tasks.summary.x.accuracy"},
+		{"air > n", func(r *Run) { r.Tasks.Summary["x"] = TaskSummary{N: 2, Correct: 1, AnswerInReasoning: 3} }, "tasks.summary.x.answer_in_reasoning"},
+		{"template check pass > n", func(r *Run) {
+			r.Tasks.TemplateChecks = []TemplateCheck{{Structure: "system", N: 2, StructuredPass: 3}}
+		}, "tasks.template_checks[0]"},
+		{"forbidden token too long", func(r *Run) { r.Tasks.ForbiddenTokens = []string{strings.Repeat("x", 129)} }, "tasks.forbidden_tokens"},
+		{"too many forbidden tokens", func(r *Run) { r.Tasks.ForbiddenTokens = make([]string, 65) }, "tasks.forbidden_tokens"},
+		{"bad concurrency skip", func(r *Run) { r.Concurrency[3].Skipped = sp("x") }, "concurrency[3].skipped"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := loadGolden(t)
+			tc.mut(r)
+			err := r.Validate()
+			var ve ValidationErrors
+			if !errors.As(err, &ve) {
+				t.Fatalf("want ValidationErrors, got %v", err)
+			}
+			if !ve.Has(tc.field) {
+				t.Fatalf("want error at %q, got %v", tc.field, ve)
+			}
+		})
+	}
+}
+
+func TestValidVariants(t *testing.T) {
+	r := loadGolden(t)
+	r.Perf = nil
+	r.Failure = &Failure{Class: FailOOM, LogTail: "out of memory"}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("failure with empty perf: %v", err)
+	}
+	r = loadGolden(t)
+	r.Hardware.GPUs = nil
+	r.Engine.Backend = "cpu"
+	if err := r.Validate(); err != nil {
+		t.Fatalf("cpu backend: %v", err)
+	}
+	r = loadGolden(t)
+	r.Mode, r.SessionID = ModeCompare, sp("s-1")
+	if err := r.Validate(); err != nil {
+		t.Fatalf("compare: %v", err)
+	}
+}
+
+func TestDecodeRejects(t *testing.T) {
+	g, _ := os.ReadFile("testdata/run_v1.json")
+	unknown := bytes.Replace(g, []byte(`"schema_version": 1,`), []byte(`"schema_version": 1, "bogus": 1,`), 1)
+	if _, err := DecodeAndValidate(bytes.NewReader(unknown)); err == nil {
+		t.Error("unknown field accepted")
+	}
+	if _, err := DecodeAndValidate(bytes.NewReader(append(append([]byte{}, g...), []byte(" {}")...))); err == nil {
+		t.Error("trailing data accepted")
+	}
+	huge := append(append([]byte{}, g...), bytes.Repeat([]byte(" "), MaxDocBytes)...)
+	if _, err := DecodeAndValidate(bytes.NewReader(huge)); err == nil {
+		t.Error("oversize accepted")
+	}
+}
+
+func TestSourceURL(t *testing.T) {
+	cases := map[string]bool{
+		"https://github.com/someone/llama.cpp": true,
+		"https://codeberg.org/x/y":             true,
+		"http://github.com/x/y":                false,
+		"https://user:pw@github.com/x/y":       false,
+		"https://localhost/x":                  false,
+		"https://192.168.1.5/repo":             false,
+		"git@github.com:x/y.git":               false,
+	}
+	for u, ok := range cases {
+		if got := checkSourceURL(u) == ""; got != ok {
+			t.Errorf("%s: got ok=%v want %v", u, got, ok)
+		}
+	}
+}
+
+func TestSigningFieldsValidation(t *testing.T) {
+	good := goldenRun()
+	good.Client.BuildHash = strings.Repeat("ab", 32)
+	good.Client.Pubkey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+	good.Challenge = &Challenge{ID: strings.Repeat("0f", 16), Seed: 12345}
+	if err := good.Validate(); err != nil {
+		t.Fatalf("good: %v", err)
+	}
+	for field, mut := range map[string]func(r *Run){
+		"client.build_hash": func(r *Run) { r.Client.BuildHash = "XYZ" },
+		"client.pubkey":     func(r *Run) { r.Client.Pubkey = "not-base64!" },
+		"challenge.id":      func(r *Run) { r.Challenge.ID = "short" },
+		"challenge.seed":    func(r *Run) { r.Challenge.Seed = MaxChallengeSeed + 1 },
+	} {
+		r := goldenRun()
+		r.Challenge = &Challenge{ID: strings.Repeat("0f", 16), Seed: 1}
+		mut(r)
+		err := r.Validate()
+		var ve ValidationErrors
+		if !errors.As(err, &ve) || !ve.Has(field) {
+			t.Errorf("%s: want error, got %v", field, err)
+		}
+	}
+}
+
+func TestSuite13FieldsRoundTrip(t *testing.T) {
+	r := loadGolden(t)
+	r.SuiteVersion = "1.3"
+	r.Hardware.GPUs[0].OtherComputeProcesses = ip(1)
+	r.Perf[2].ITLp50 = &Pctl{Value: 8, Valid: true, N: 380, CILo: fp(7.5), CIHi: fp(8.6)}
+	r.Perf[2].ITLChunkP99 = &Pctl{Value: 20, N: 40}
+	r.Perf[2].CachedTokens, r.Perf[2].CacheHit = ip(0), bp(false)
+	r.Perf[2].IgnoreEOSHonored = fp(1)
+	r.Perf[2].CV, r.Perf[2].Repeatability = fp(0.03), RepStable
+	r.Perf[0].Contaminated, r.Perf[0].ContaminationCheck = true, ContamContaminated
+	r.Concurrency[0].PeakInFlight, r.Concurrency[0].EnginePeakRunning = ip(1), ip(1)
+	r.Concurrency[0].ConcurrencyNotReached = true
+	r.Concurrency[0].TTFTP99 = &Pctl{Value: 300, N: 3}
+	r.Tasks.Summary["x"] = TaskSummary{N: 0, Errors: 8}
+	r.Tasks.Summary["y"] = TaskSummary{N: 10, Correct: 7, Errors: 1, AnswerInReasoning: 2}
+	r.Tasks.Items[0].Errored, r.Tasks.Items[0].ErrorKind = true, "timeout"
+	r.Tasks.Items[0].Forbidden, r.Tasks.Items[0].ForbiddenHit = []string{"cat"}, []string{"<|im_end|>"}
+	r.Tasks.ForbiddenTokens = []string{"<|im_end|>"}
+	r.Tasks.TemplateChecks = []TemplateCheck{{Structure: "tool_call", N: 4, StructuredPass: 2, PlainPass: 4, Errors: 1}}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeAndValidate(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !reflect.DeepEqual(got.Perf[2].ITLp50, r.Perf[2].ITLp50) || got.Concurrency[0].PeakInFlight == nil ||
+		got.Tasks.TemplateChecks[0].StructuredPass != 2 || !got.Tasks.Items[0].Errored {
+		t.Fatalf("round trip lost fields: %+v", got.Perf[2])
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	sum := m["tasks"].(map[string]any)["summary"].(map[string]any)
+	if v, ok := sum["x"].(map[string]any)["accuracy"]; !ok || v != nil {
+		t.Errorf("n=0 summary must carry accuracy: null, got %v", sum["x"])
+	}
+	if v := sum["y"].(map[string]any)["accuracy"]; v != 0.7 {
+		t.Errorf("accuracy = %v, want 0.7", v)
+	}
+}
+
+func TestStatStdevNullForSingleRep(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		s    Stat
+		want any
+	}{
+		{"one rep", Stat{Median: 5, Min: 5, Max: 5, N: 1}, nil},
+		{"three reps", Stat{Median: 5, Min: 4, Max: 6, Stdev: 0.5, N: 3}, 0.5},
+	} {
+		b, err := json.Marshal(tc.s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := m["stdev"]; !ok || v != tc.want {
+			t.Errorf("%s: stdev = %v (present %v), want %v in %s", tc.name, v, ok, tc.want, b)
+		}
+	}
+}
+
+func TestProvenanceValidation(t *testing.T) {
+	hex64 := strings.Repeat("ab", 32)
+	good := func() *Provenance {
+		return &Provenance{
+			EngineProfile: &ProfileProvenance{ID: "llamacpp", SHA256: hex64},
+			Manifest: &ManifestProvenance{SHA256: hex64, KeyID: "0123456789abcdef", SuiteVersion: "1.3",
+				Engine: &ManifestEngineProvenance{ID: "llamacpp-cuda", Pin: "b7012", InstallKind: "github_release",
+					Assets:         []ManifestAssetProvenance{{Name: "llama.zip", SHA256: hex64}},
+					LaunchTemplate: "{bin}/llama-server -m {model}", ReadyPath: "/health"}},
+			LaunchArgv: []string{"llama-server", "-m", "q.gguf"},
+		}
+	}
+	for name, mut := range map[string]func(p *Provenance){
+		"absent": func(p *Provenance) { *p = Provenance{} },
+		"good":   func(p *Provenance) {},
+	} {
+		r := goldenRun()
+		r.Provenance = good()
+		mut(r.Provenance)
+		if err := r.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := goldenRun().Validate(); err != nil {
+		t.Errorf("no provenance: %v", err)
+	}
+	long := strings.Repeat("x", MaxLaunchArgvLen+1)
+	for field, mut := range map[string]func(p *Provenance){
+		"provenance.engine_profile.sha256":            func(p *Provenance) { p.EngineProfile.SHA256 = hex64[:63] },
+		"provenance.engine_profile.id":                func(p *Provenance) { p.EngineProfile.ID = "" },
+		"provenance.manifest.sha256":                  func(p *Provenance) { p.Manifest.SHA256 = strings.ToUpper(hex64) },
+		"provenance.manifest.key_id":                  func(p *Provenance) { p.Manifest.KeyID = hex64 },
+		"provenance.manifest.suite_version":           func(p *Provenance) { p.Manifest.SuiteVersion = "x" },
+		"provenance.manifest.engine.id":               func(p *Provenance) { p.Manifest.Engine.ID = "" },
+		"provenance.manifest.engine.assets[0].sha256": func(p *Provenance) { p.Manifest.Engine.Assets[0].SHA256 = "zz" },
+		"provenance.manifest.engine.assets[0].name":   func(p *Provenance) { p.Manifest.Engine.Assets[0].Name = "" },
+		"provenance.launch_argv[1]":                   func(p *Provenance) { p.LaunchArgv[1] = long },
+		"provenance.launch_argv":                      func(p *Provenance) { p.LaunchArgv = make([]string, MaxLaunchArgv+1) },
+	} {
+		r := goldenRun()
+		r.Provenance = good()
+		mut(r.Provenance)
+		err := r.Validate()
+		var ve ValidationErrors
+		if !errors.As(err, &ve) || !ve.Has(field) {
+			t.Errorf("%s: want error, got %v", field, err)
+		}
+	}
+}
+
+func TestProvenanceDecode(t *testing.T) {
+	g, _ := os.ReadFile("testdata/run_v1.json")
+	withProv := bytes.Replace(g, []byte(`"schema_version": 1,`), []byte(`"schema_version": 1, "provenance": {"engine_profile": {"id": "llamacpp", "sha256": "`+strings.Repeat("0", 64)+`"}},`), 1)
+	r, err := DecodeAndValidate(bytes.NewReader(withProv))
+	if err != nil || r.Provenance == nil || r.Provenance.EngineProfile.ID != "llamacpp" {
+		t.Fatalf("provenance should decode and validate: %v", err)
+	}
+	bad := bytes.Replace(g, []byte(`"schema_version": 1,`), []byte(`"schema_version": 1, "provenance": {"engine_profile": {"id": "x", "sha256": "nothex"}},`), 1)
+	if _, err := DecodeAndValidate(bytes.NewReader(bad)); err == nil {
+		t.Fatal("malformed sha256 must be rejected")
+	}
+	unk := bytes.Replace(g, []byte(`"schema_version": 1,`), []byte(`"schema_version": 1, "provenance": {"hostname": "box"},`), 1)
+	if _, err := DecodeAndValidate(bytes.NewReader(unk)); err == nil {
+		t.Fatal("unknown provenance fields must be rejected")
+	}
+}

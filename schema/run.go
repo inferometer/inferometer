@@ -1,0 +1,669 @@
+// Package schema defines the Inferometer submission document (run.json).
+// These structs are the single source of truth (ARCHITECTURE D7); JSON Schema and
+// TypeScript types are generated from them. See docs/DATA_MODEL.md §1.
+package schema
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"time"
+)
+
+const (
+	SchemaVersion = 1
+	// 1.3: measurement-validity fields (BENCHMARK_SPEC §12): other GPU work, cache-miss verification, percentile
+	// validity + CIs, repeatability, peak in-flight, foreign-traffic checks, task harness errors, template checks.
+	// All additive and optional, so SchemaVersion stays 1. 1.2: canary prompts redesigned around seeded
+	// high-entropy content with output validity gates (additive: only fidelity.canaries changes). 1.1: seeded
+	// challenge items + canary prompts.
+	SuiteVersion = "1.3"
+	// MaxDocBytes is the decompressed size cap for a submission.
+	MaxDocBytes = 4 << 20
+	// MaxOutputBytes caps each oracle/task output text.
+	MaxOutputBytes = 2048
+)
+
+type Mode string
+
+// Hardware sources.
+const (
+	HardwareLocal    = "local"
+	HardwareImported = "imported"
+	HardwareRemote   = "remote"
+)
+
+const (
+	ModeRun     Mode = "run"
+	ModeCompare Mode = "compare"
+)
+
+type Profile string
+
+const (
+	ProfileQuick    Profile = "quick"
+	ProfileStandard Profile = "standard"
+	ProfileFull     Profile = "full"
+)
+
+// SkipReason values (BENCHMARK_SPEC §6, §10).
+const (
+	SkipCtx         = "ctx"
+	SkipSlots       = "slots"
+	SkipBudget      = "budget"
+	SkipUnsupported = "unsupported"
+	SkipError       = "error"
+)
+
+// Failure classes (BENCHMARK_SPEC §11).
+const (
+	FailInstall          = "install_failed"
+	FailLoad             = "load_failed"
+	FailOOM              = "oom"
+	FailUnsupportedArch  = "unsupported_arch"
+	FailUnsupportedModel = "unsupported_model"
+	FailCrash            = "crash"
+	FailTimeout          = "timeout"
+)
+
+// Run is the full submission document.
+type Run struct {
+	SchemaVersion int        `json:"schema_version"`
+	SuiteVersion  string     `json:"suite_version"`
+	Client        ClientInfo `json:"client"`
+	Challenge     *Challenge `json:"challenge,omitempty"`
+	SessionID     *string    `json:"session_id"`
+	Mode          Mode       `json:"mode"`
+	Profile       Profile    `json:"profile"`
+	StartedAt     time.Time  `json:"started_at"`
+	DurationS     float64    `json:"duration_s"`
+	// EngineBusyS is the wall time during which at least one engine request was in flight (all phases,
+	// overlapping requests counted once). Used by the server's duration-consistency check.
+	EngineBusyS      *float64            `json:"engine_busy_s,omitempty"`
+	Complete         bool                `json:"complete"`
+	Hardware         Hardware            `json:"hardware"`
+	Microbench       *Microbench         `json:"microbench,omitempty"`
+	Engine           EngineInfo          `json:"engine"`
+	Model            ModelInfo           `json:"model"`
+	Perf             []PerfResult        `json:"perf"`
+	Concurrency      []ConcurrencyResult `json:"concurrency"`
+	Scenarios        []ScenarioResult    `json:"scenarios"`
+	Fidelity         *Fidelity           `json:"fidelity,omitempty"`
+	Tasks            *Tasks              `json:"tasks,omitempty"`
+	TelemetrySummary *TelemetrySummary   `json:"telemetry_summary,omitempty"`
+	Skips            []Skip              `json:"skips"`
+	Failure          *Failure            `json:"failure"`
+	// Provenance is an audit trail of what the client executed. Never used for aggregation or ranking.
+	Provenance *Provenance `json:"provenance,omitempty"`
+}
+
+// ---------- Provenance (BENCHMARK_SPEC §11; audit only) ----------
+
+// Provenance records exactly which declarative engine profile, signed manifest entry and launch argv a run
+// used. All fields are optional; absent means the client had nothing to record (e.g. no profile matched, or
+// plain `run` mode, which executes no engine). It is additive to schema v1 and never aggregated.
+type Provenance struct {
+	EngineProfile *ProfileProvenance  `json:"engine_profile,omitempty"`
+	Manifest      *ManifestProvenance `json:"manifest,omitempty"` // compare mode only
+	// LaunchArgv is the argv the client executed, with every path reduced to its base name (as launch_cmd_raw).
+	LaunchArgv []string `json:"launch_argv,omitempty"`
+}
+
+// ProfileProvenance identifies the data/engines/<id>.yaml profile (embedded in the client) that drove the run.
+type ProfileProvenance struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"` // lowercase hex sha256 of the exact YAML bytes
+}
+
+// ManifestProvenance identifies the signed manifest that verified and the entry that was used (compare mode).
+type ManifestProvenance struct {
+	SHA256       string                    `json:"sha256"`                  // sha256 of the manifest bytes as verified
+	KeyID        string                    `json:"key_id"`                  // first 16 hex of sha256(public key) that verified it
+	SuiteVersion string                    `json:"suite_version,omitempty"` // as stated by the manifest
+	Engine       *ManifestEngineProvenance `json:"engine,omitempty"`
+}
+
+// ManifestEngineProvenance is the manifest engine entry as used (public release facts).
+type ManifestEngineProvenance struct {
+	ID             string                    `json:"id"`
+	Pin            string                    `json:"pin,omitempty"`
+	InstallKind    string                    `json:"install_kind,omitempty"`
+	Assets         []ManifestAssetProvenance `json:"assets,omitempty"`
+	LaunchTemplate string                    `json:"launch_template,omitempty"` // with {bin}/{model} placeholders, not resolved
+	ReadyPath      string                    `json:"ready_path,omitempty"`
+}
+
+type ManifestAssetProvenance struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
+
+// Limits for Provenance.LaunchArgv.
+const (
+	MaxLaunchArgv    = 256
+	MaxLaunchArgvLen = 1024
+)
+
+type ClientInfo struct {
+	Version   string `json:"version"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+	InstallID string `json:"install_id"`
+	// BuildHash is the hex sha256 of the client executable; Pubkey is the install's base64 ed25519
+	// public key. Both are self-reported labels, not proof (ARCHITECTURE §6, upload signing).
+	BuildHash string `json:"build_hash,omitempty"`
+	Pubkey    string `json:"pubkey,omitempty"`
+	// Commit/Modified/GoVersion come from the binary's embedded Go build info (vcs.revision,
+	// vcs.modified, runtime version). Self-reported like BuildHash.
+	Commit    string `json:"commit,omitempty"`
+	Modified  bool   `json:"modified,omitempty"`
+	GoVersion string `json:"go_version,omitempty"`
+}
+
+// Challenge binds a run to a server challenge (POST /v1/challenges). Seed selects the run's
+// randomized task items (suite/tasks SeededItems). Absent = "unchallenged".
+type Challenge struct {
+	ID   string `json:"id"`
+	Seed uint64 `json:"seed"`
+}
+
+// MaxChallengeSeed keeps seeds exactly representable in JSON numbers (JS clients, the web UI).
+const MaxChallengeSeed = 1<<53 - 1
+
+// ---------- Hardware ----------
+
+type Hardware struct {
+	// Source says where these facts come from: "local" (engine runs on the benchmarking machine),
+	// "imported" (`inferometer detect --json` run on the engine host, passed with --hardware), or
+	// "remote" (engine ran on another machine and no hardware was supplied: shown as "run remotely",
+	// excluded from hardware rankings).
+	Source            string            `json:"source,omitempty"`
+	Fingerprint       string            `json:"fingerprint"`
+	CPU               CPU               `json:"cpu"`
+	RAM               RAM               `json:"ram"`
+	GPUs              []GPU             `json:"gpus"`
+	OS                OSInfo            `json:"os"`
+	Runtimes          map[string]string `json:"runtimes,omitempty"` // cuda_driver (max CUDA the driver supports), cuda_toolkit, rocm, vulkan, metal, oneapi
+	Laptop            *bool             `json:"laptop,omitempty"`
+	DetectionWarnings []string          `json:"detection_warnings"`
+}
+
+type CPU struct {
+	Vendor    string   `json:"vendor"`
+	Model     string   `json:"model"`
+	Cores     int      `json:"cores"`
+	Threads   int      `json:"threads"`
+	BaseMHz   int      `json:"base_mhz,omitempty"`
+	BoostMHz  int      `json:"boost_mhz,omitempty"`
+	L3MB      float64  `json:"l3_mb,omitempty"`
+	ISA       []string `json:"isa,omitempty"`        // avx2, avx512f, amx, neon, sve...
+	Sockets   int      `json:"sockets,omitempty"`    // physical CPU packages (multi-socket servers); Model is per socket
+	NUMANodes int      `json:"numa_nodes,omitempty"` // NUMA nodes visible to the OS
+	PCores    int      `json:"p_cores,omitempty"`    // hybrid CPUs: performance cores (Intel P / Apple P)
+	ECores    int      `json:"e_cores,omitempty"`    // hybrid CPUs: efficiency cores
+}
+
+type RAM struct {
+	TotalGB  float64 `json:"total_gb"`
+	Type     string  `json:"type,omitempty"` // DDR4, DDR5, LPDDR5X, unified
+	SpeedMTs int     `json:"speed_mts,omitempty"`
+	Channels int     `json:"channels,omitempty"`
+	DIMMs    int     `json:"dimms,omitempty"`
+}
+
+type GPU struct {
+	Index       int       `json:"index"`
+	Vendor      string    `json:"vendor"` // nvidia, amd, intel, apple
+	Name        string    `json:"name"`
+	PCIID       string    `json:"pci_id,omitempty"`    // "10de:2684" lowercase hex
+	SubsysID    string    `json:"subsys_id,omitempty"` // "1043:88e2"
+	VRAMGB      float64   `json:"vram_gb"`
+	Driver      string    `json:"driver,omitempty"`
+	Compute     string    `json:"compute,omitempty"` // CUDA cc "8.9", AMD gfx target "gfx1201", Apple family
+	PCIe        *PCIeLink `json:"pcie,omitempty"`
+	PowerLimitW float64   `json:"power_limit_w,omitempty"`
+	Integrated  bool      `json:"integrated,omitempty"`
+	// OtherComputeProcesses is the number of compute processes on this GPU other than the engine's own
+	// (BENCHMARK_SPEC §2.1, suite 1.3): the highest count seen before P2 and before P6. Only a count, never
+	// names, ids or paths. Absent = not measured (see detection_warnings); 0 = measured, none.
+	OtherComputeProcesses *int `json:"other_compute_processes,omitempty"`
+}
+
+type PCIeLink struct {
+	GenCur   int `json:"gen_cur,omitempty"`
+	WidthCur int `json:"width_cur,omitempty"`
+	GenMax   int `json:"gen_max,omitempty"`
+	WidthMax int `json:"width_max,omitempty"`
+}
+
+type OSInfo struct {
+	Name      string `json:"name"`
+	Version   string `json:"version,omitempty"`
+	Kernel    string `json:"kernel,omitempty"`
+	WSL       bool   `json:"wsl"`
+	Container bool   `json:"container"`
+}
+
+// ---------- Microbench (BENCHMARK_SPEC §3) ----------
+
+type Microbench struct {
+	RAMReadGBs     *float64 `json:"ram_read_gbs,omitempty"`
+	RAMWriteGBs    *float64 `json:"ram_write_gbs,omitempty"`
+	RAMCopyGBs     *float64 `json:"ram_copy_gbs,omitempty"`
+	RAMLatencyNs   *float64 `json:"ram_latency_ns,omitempty"`
+	VRAMReadGBs    *float64 `json:"vram_read_gbs,omitempty"`
+	VRAMCopyGBs    *float64 `json:"vram_copy_gbs,omitempty"`
+	H2DGBs         *float64 `json:"h2d_gbs,omitempty"`
+	D2HGBs         *float64 `json:"d2h_gbs,omitempty"`
+	FP16TFLOPS     *float64 `json:"fp16_tflops,omitempty"`
+	Tool           string   `json:"tool,omitempty"`
+	GPUMicroSource string   `json:"gpu_micro_source,omitempty"` // "ibgpu" | "" (missing)
+}
+
+// ---------- Engine (BENCHMARK_SPEC §2.2, §2.4) ----------
+
+type EngineInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Backend string `json:"backend,omitempty"` // cuda, rocm, vulkan, metal, sycl, cpu
+	// BackendSource records how Backend was determined: probe (engine API), libs (ggml-<backend>
+	// libraries next to the serving executable, opt-in process inspection), flag (--engine-backend or
+	// the launch command) or user (typed in the confirm step). Empty when Backend is empty or the run predates this field.
+	BackendSource    string         `json:"backend_source,omitempty"`
+	WrapperChain     []WrapperLink  `json:"wrapper_chain"` // outermost first, e.g. ollama -> llama.cpp
+	DetectedBy       string         `json:"detected_by,omitempty"`
+	NCtx             int            `json:"n_ctx,omitempty"`
+	Slots            int            `json:"slots,omitempty"`
+	LaunchCmdRaw     string         `json:"launch_cmd_raw,omitempty"`
+	Flags            map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
+	FlagsExtra       map[string]any `json:"flags_extra,omitempty"` // unknown flags
+	SpecDecoding     bool           `json:"spec_decoding"`
+	LogprobSemantics string         `json:"logprob_semantics,omitempty"` // raw | post_sampling | unknown
+	// Runtimes the engine itself uses (vs Hardware.Runtimes = what the system/driver supports), e.g.
+	// cuda_runtime "12.9.79", cublas "12.9.1.4", hip "6.4.1". From --engine-runtime or opt-in process inspection.
+	Runtimes map[string]string `json:"runtimes,omitempty"`
+	// SourceURL is the public repository (often a fork) the engine was built from, as given by the user.
+	SourceURL string `json:"source_url,omitempty"`
+	// SourceBranch is the branch of SourceURL that was built (e.g. a feature branch on a fork).
+	SourceBranch string `json:"source_branch,omitempty"`
+	// SourceTag is the tag of the build: exact tag if HEAD is tagged, else `git describe` form
+	// (e.g. "v0.2.22-5-g6e61054"), so fork builds have a readable version.
+	SourceTag string `json:"source_tag,omitempty"`
+	// SourceRef is the commit of SourceURL that was built.
+	SourceRef string `json:"source_ref,omitempty"`
+	// SourceDirty: the build tree had uncommitted changes (only known when auto-detected).
+	SourceDirty bool `json:"source_dirty,omitempty"`
+}
+
+// Values of EngineInfo.BackendSource.
+const (
+	BackendSourceProbe = "probe"
+	BackendSourceLibs  = "libs"
+	BackendSourceFlag  = "flag"
+	BackendSourceUser  = "user"
+)
+
+type WrapperLink struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+}
+
+// ---------- Model (BENCHMARK_SPEC §2.3) ----------
+
+type ModelInfo struct {
+	Evidence      ModelEvidence  `json:"evidence"`
+	UserConfirmed *ModelIdentity `json:"user_confirmed,omitempty"`
+}
+
+type ModelEvidence struct {
+	ServedIDs     []string       `json:"served_ids,omitempty"`
+	FileName      string         `json:"file_name,omitempty"` // basename only, never a full path
+	FileSHA256    string         `json:"file_sha256,omitempty"`
+	GGUF          *GGUFInfo      `json:"gguf,omitempty"`
+	OllamaDigest  string         `json:"ollama_digest,omitempty"`
+	LMStudioQuant string         `json:"lmstudio_quant,omitempty"`
+	HFRepo        string         `json:"hf_repo,omitempty"`
+	Raw           map[string]any `json:"raw,omitempty"` // other adapter-reported metadata
+}
+
+type GGUFInfo struct {
+	Architecture  string           `json:"architecture"`
+	Basename      string           `json:"basename,omitempty"`
+	SizeLabel     string           `json:"size_label,omitempty"`
+	FileType      string           `json:"file_type,omitempty"` // e.g. Q4_K_M
+	WeightBytes   int64            `json:"weight_bytes"`
+	ParamsTotal   int64            `json:"params_total"`
+	ParamsActive  int64            `json:"params_active"`
+	ExpertsTotal  *int             `json:"experts_total,omitempty"`
+	ExpertsActive *int             `json:"experts_active,omitempty"`
+	ContextLength int              `json:"context_length,omitempty"`
+	TensorTypes   map[string]int64 `json:"tensor_types,omitempty"` // ggml type name -> total bytes
+}
+
+type ModelIdentity struct {
+	BaseModel string `json:"base_model"`          // canonical slug, e.g. "qwen3.6-35b-a3b"
+	Quant     string `json:"quant"`               // Q4_K_M, AWQ, FP8, MXFP4, BF16...
+	Format    string `json:"format"`              // gguf, safetensors, exl3, mlx
+	Quantizer string `json:"quantizer,omitempty"` // unsloth, bartowski, official...
+}
+
+// ---------- Performance (BENCHMARK_SPEC §6) ----------
+
+type PerfResult struct {
+	Test         string   `json:"test"` // pp512, tg128, pp512@d4096, tg128@d16384...
+	Depth        int      `json:"depth"`
+	PromptTokens int      `json:"prompt_tokens"`
+	GenTokens    int      `json:"gen_tokens"`
+	Concurrency  int      `json:"concurrency"`
+	Reps         []Rep    `json:"reps"`
+	PP           *Stat    `json:"pp"`
+	TG           *Stat    `json:"tg"`
+	TTFTms       *Stat    `json:"ttft_ms"`
+	ITLp50ms     *float64 `json:"itl_p50_ms,omitempty"`
+	ITLp99ms     *float64 `json:"itl_p99_ms,omitempty"`
+	TimingSource string   `json:"timing_source"` // native | client
+	Skipped      *string  `json:"skipped"`
+
+	// ---- Suite 1.3 validity fields (BENCHMARK_SPEC §5, §6.1, §6.3, §6.6). All optional. ----
+
+	// ITLp50/ITLp99 are the per-token ITL percentiles pooled over all reps, in ms, with validity and a block
+	// bootstrap CI (blocks = requests). ITLChunkP50/ITLChunkP99 are the same for the plain inter-chunk gap.
+	ITLp50      *Pctl `json:"itl_p50,omitempty"`
+	ITLp99      *Pctl `json:"itl_p99,omitempty"`
+	ITLChunkP50 *Pctl `json:"itl_chunk_p50,omitempty"`
+	ITLChunkP99 *Pctl `json:"itl_chunk_p99,omitempty"`
+	// CachedTokens is the median engine-reported cached prompt tokens over reps; absent = unverified.
+	CachedTokens *int `json:"cached_tokens,omitempty"`
+	// CacheHit is true when CachedTokens exceeds 5% of the prompt (excluded from rankings); absent = unverified.
+	CacheHit *bool `json:"cache_hit,omitempty"`
+	// IgnoreEOSHonored is the fraction of reps that reached the requested max_tokens (0..1).
+	IgnoreEOSHonored *float64 `json:"ignore_eos_honored,omitempty"`
+	// CV is stdev/mean of the test's primary rate (pp for pp tests, tg for tg tests) for tests with >= 2 reps;
+	// Repeatability is the advisory verdict: stable (<=5%), noisy (<=10%) or unstable.
+	CV            *float64 `json:"cv,omitempty"`
+	Repeatability string   `json:"repeatability,omitempty"`
+	// Contaminated is true when foreign traffic was seen on the engine and a re-measure did not clear it
+	// (kept out of rankings). ContaminationCheck: ok | remeasured | contaminated | unavailable.
+	Contaminated       bool   `json:"contaminated,omitempty"`
+	ContaminationCheck string `json:"contamination_check,omitempty"`
+}
+
+// Pctl is a percentile value with its validity and 95% bootstrap interval (BENCHMARK_SPEC §6.6).
+// Valid is false ("low confidence") when fewer than 10 samples lie beyond the percentile.
+type Pctl struct {
+	Value float64  `json:"value"`
+	Valid bool     `json:"valid"`
+	N     int      `json:"n"`               // samples the percentile was computed from
+	CILo  *float64 `json:"ci_lo,omitempty"` // 95% bootstrap interval; absent when fewer than 2 resampling blocks
+	CIHi  *float64 `json:"ci_hi,omitempty"`
+}
+
+// Contamination check values (PerfResult/ConcurrencyResult.ContaminationCheck).
+const (
+	ContamOK           = "ok"
+	ContamRemeasured   = "remeasured"
+	ContamContaminated = "contaminated"
+	ContamUnavailable  = "unavailable"
+)
+
+// Repeatability verdicts (BENCHMARK_SPEC §6.6).
+const (
+	RepStable   = "stable"
+	RepNoisy    = "noisy"
+	RepUnstable = "unstable"
+)
+
+// Rep is one measured request.
+type Rep struct {
+	PromptTokens int      `json:"prompt_tokens"`
+	GenTokens    int      `json:"gen_tokens"`
+	TTFTms       float64  `json:"ttft_ms"`
+	E2Ems        float64  `json:"e2e_ms"`
+	PPClient     float64  `json:"pp_client"`
+	TGClient     float64  `json:"tg_client"`
+	PPNative     *float64 `json:"pp_native,omitempty"`
+	TGNative     *float64 `json:"tg_native,omitempty"`
+	ITLp50ms     float64  `json:"itl_p50_ms"`
+	ITLp99ms     float64  `json:"itl_p99_ms"`
+	// Suite 1.3: inter-chunk gap percentiles of this request (ms) and the engine-reported cached prompt tokens.
+	ITLChunkP50ms *float64 `json:"itl_chunk_p50_ms,omitempty"`
+	ITLChunkP99ms *float64 `json:"itl_chunk_p99_ms,omitempty"`
+	CachedTokens  *int     `json:"cached_tokens,omitempty"`
+}
+
+// Stat summarizes the reps of one test. Stdev is JSON null (never 0) when N < 2 (see MarshalJSON);
+// readers of the Go struct see 0 there.
+type Stat struct {
+	Median float64 `json:"median"`
+	Min    float64 `json:"min"`
+	Max    float64 `json:"max"`
+	Stdev  float64 `json:"stdev" jsonschema:"oneof_type=number;null"`
+	N      int     `json:"n"`
+}
+
+// MarshalJSON writes stdev as null for a single sample: one rep has no spread (BENCHMARK_SPEC §6.6).
+func (s Stat) MarshalJSON() ([]byte, error) {
+	var sd *float64
+	if s.N >= 2 {
+		sd = &s.Stdev
+	}
+	return json.Marshal(struct {
+		Median float64  `json:"median"`
+		Min    float64  `json:"min"`
+		Max    float64  `json:"max"`
+		Stdev  *float64 `json:"stdev"`
+		N      int      `json:"n"`
+	}{s.Median, s.Min, s.Max, sd, s.N})
+}
+
+type ConcurrencyResult struct {
+	C           int     `json:"c"`
+	AggTG       float64 `json:"agg_tg"`
+	StreamTGP50 float64 `json:"stream_tg_p50"`
+	TTFTP50ms   float64 `json:"ttft_p50_ms"`
+	TTFTP99ms   float64 `json:"ttft_p99_ms"`
+	Skipped     *string `json:"skipped"`
+
+	// ---- Suite 1.3 (BENCHMARK_SPEC §6.4, §6.6). All optional. ----
+
+	// TTFTP50/TTFTP99 are the TTFT percentiles (ms) with validity and bootstrap CI; p99 is normally low confidence.
+	TTFTP50 *Pctl `json:"ttft_p50,omitempty"`
+	TTFTP99 *Pctl `json:"ttft_p99,omitempty"`
+	// PeakInFlight is the most requests the client had open at once; EnginePeakRunning is the highest
+	// running-requests gauge sampled from the engine (absent when the engine exposes none).
+	PeakInFlight      *int `json:"peak_in_flight,omitempty"`
+	EnginePeakRunning *int `json:"engine_peak_running,omitempty"`
+	// ConcurrencyNotReached: PeakInFlight < C. Kept out of concurrency rankings.
+	ConcurrencyNotReached bool   `json:"concurrency_not_reached,omitempty"`
+	Contaminated          bool   `json:"contaminated,omitempty"`
+	ContaminationCheck    string `json:"contamination_check,omitempty"`
+}
+
+type ScenarioResult struct {
+	ID      string               `json:"id"`
+	Metrics map[string]float64   `json:"metrics"`
+	Series  map[string][]float64 `json:"series,omitempty"` // e.g. ttft_ms_by_turn
+	Skipped *string              `json:"skipped"`
+}
+
+// ---------- Fidelity (BENCHMARK_SPEC §7) ----------
+
+type Fidelity struct {
+	Oracle        []OracleOutput `json:"oracle"`
+	SelfMatchRate *float64       `json:"self_match_rate,omitempty"`
+	Reference     *ReferenceKLD  `json:"reference,omitempty"`
+	// Canaries are the challenge-selected canary prompt outputs (suite/oracle CanaryPrompt); the
+	// server compares them with other runs of the same model variant.
+	Canaries []CanaryOutput `json:"canaries,omitempty"`
+}
+
+type CanaryOutput struct {
+	Index  int    `json:"index"` // canary pool index
+	Text   string `json:"text"`
+	SHA256 string `json:"sha256"`
+	// CompletionTokens (optional) is the engine-reported token count; the server's minimum-length gate uses it,
+	// else approximates with len(text)/4.
+	CompletionTokens int `json:"completion_tokens,omitempty"`
+}
+
+type OracleOutput struct {
+	PromptID         string           `json:"prompt_id"`
+	Mode             string           `json:"mode"` // raw | chat
+	Text             string           `json:"text"`
+	SHA256           string           `json:"sha256"`
+	CompletionTokens int              `json:"completion_tokens"`
+	TopLogprobs      [][]TokenLogprob `json:"top_logprobs,omitempty"` // per position, top-5
+}
+
+type TokenLogprob struct {
+	T  string  `json:"t"`
+	LP float64 `json:"lp"`
+}
+
+type ReferenceKLD struct {
+	Pack            string  `json:"pack"` // e.g. "qwen3.6-35b-a3b@1"
+	KLDMean         float64 `json:"kld_mean"`
+	KLDP99          float64 `json:"kld_p99"`
+	Top1Agree       float64 `json:"top1_agree"`
+	RefInTop5       float64 `json:"ref_in_top5"`
+	PositionsScored int     `json:"positions_scored"`
+	Coverage        float64 `json:"coverage"`
+	Method          string  `json:"method"` // prompt_logprobs | echo | stepwise | greedy_probe_est | greedy_probe_prefill_est
+	// Estimated is true when KLDMean is a noise-model estimate from greedy probes, not a measured KL
+	// (BENCHMARK_SPEC §7.2b). Top1Agree is then the teacher-forced agreement; KLDP99 is the p99 of the
+	// per-position expected KL under the fitted noise; RefInTop5 is 0 (not measured).
+	Estimated bool `json:"estimated,omitempty"`
+	// KLDCI is the 95% bootstrap (over prompts) interval [lo, hi] of KLDMean when Estimated.
+	KLDCI []float64 `json:"kld_ci,omitempty"`
+}
+
+// ---------- Tasks (BENCHMARK_SPEC §8) ----------
+
+type Tasks struct {
+	Items   []TaskItem             `json:"items"`
+	Summary map[string]TaskSummary `json:"summary"`
+	// ForbiddenTokens are the model's chat-template control tokens that every item forbids (BENCHMARK_SPEC §8.3),
+	// read from the engine's /props or the GGUF header. Absent = unknown.
+	ForbiddenTokens []string `json:"forbidden_tokens,omitempty"`
+	// TemplateChecks is the per-structure pass matrix of the chat-template pairs (§8.4); not part of the score.
+	TemplateChecks []TemplateCheck `json:"template_checks,omitempty"`
+}
+
+type TaskItem struct {
+	Family          string `json:"family"`
+	Index           int    `json:"index"`
+	Difficulty      int    `json:"difficulty"`
+	Output          string `json:"output"`
+	ClientCorrect   bool   `json:"client_correct"`
+	ReasoningTokens int    `json:"reasoning_tokens,omitempty"`
+
+	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3). All optional. ----
+
+	// Errored marks a harness error (HTTP error, timeout, truncated stream): the item is excluded from N and
+	// counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short class (http, timeout, truncated).
+	Errored   bool   `json:"errored,omitempty"`
+	ErrorKind string `json:"error_kind,omitempty"`
+	// AnswerInReasoning: the reasoning field was non-empty but the content was empty (scored wrong).
+	AnswerInReasoning bool `json:"answer_in_reasoning,omitempty"`
+	// Forbidden are the item's own forbidden strings (two-sided grading); ForbiddenHit lists those that appeared
+	// in the output, including template control tokens from Tasks.ForbiddenTokens.
+	Forbidden    []string `json:"forbidden,omitempty"`
+	ForbiddenHit []string `json:"forbidden_hit,omitempty"`
+}
+
+type TaskSummary struct {
+	N       int `json:"n"`
+	Correct int `json:"correct"`
+	// Suite 1.3: Errors are harness errors excluded from N; AnswerInReasoning counts replies whose answer
+	// stayed in the reasoning field (included in N, scored wrong). Accuracy is Correct/N, or JSON null
+	// ("withheld") when no item was scorable (N == 0); see MarshalJSON.
+	Errors            int      `json:"errors,omitempty"`
+	AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
+	Accuracy          *float64 `json:"accuracy" jsonschema:"oneof_type=number;null"`
+}
+
+// UnmarshalJSON drops an accuracy that is just Correct/N, so documents round-trip with Accuracy nil.
+func (t *TaskSummary) UnmarshalJSON(b []byte) error {
+	var a struct {
+		N                 int      `json:"n"`
+		Correct           int      `json:"correct"`
+		Errors            int      `json:"errors"`
+		AnswerInReasoning int      `json:"answer_in_reasoning"`
+		Accuracy          *float64 `json:"accuracy"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&a); err != nil {
+		return err
+	}
+	*t = TaskSummary{N: a.N, Correct: a.Correct, Errors: a.Errors, AnswerInReasoning: a.AnswerInReasoning, Accuracy: a.Accuracy}
+	if a.Accuracy != nil && a.N > 0 && math.Abs(*a.Accuracy-float64(a.Correct)/float64(a.N)) < 1e-9 {
+		t.Accuracy = nil
+	}
+	return nil
+}
+
+// MarshalJSON always writes accuracy: Correct/N when a value is set or N > 0, else null ("withheld", never 0).
+func (t TaskSummary) MarshalJSON() ([]byte, error) {
+	acc := t.Accuracy
+	if acc == nil && t.N > 0 {
+		a := float64(t.Correct) / float64(t.N)
+		acc = &a
+	}
+	if t.N == 0 {
+		acc = nil
+	}
+	return json.Marshal(struct {
+		N                 int      `json:"n"`
+		Correct           int      `json:"correct"`
+		Errors            int      `json:"errors,omitempty"`
+		AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
+		Accuracy          *float64 `json:"accuracy"`
+	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, acc})
+}
+
+// TemplateCheck is one row of the chat-template check matrix (BENCHMARK_SPEC §8.4): the same seeded code is
+// delivered through real chat structure (Structured) and as one plain user message (Plain).
+type TemplateCheck struct {
+	Structure       string `json:"structure"` // system | assistant_turn | tool_call
+	N               int    `json:"n"`         // scorable pairs
+	StructuredPass  int    `json:"structured_pass"`
+	PlainPass       int    `json:"plain_pass"`
+	StructuredLeaks int    `json:"structured_leaks,omitempty"` // template control tokens seen in structured replies
+	PlainLeaks      int    `json:"plain_leaks,omitempty"`
+	Errors          int    `json:"errors,omitempty"` // harness errors excluded from N
+}
+
+// ---------- Telemetry (BENCHMARK_SPEC §4) ----------
+
+type TelemetrySummary struct {
+	SampleHz float64                   `json:"sample_hz"`
+	Phases   map[string]PhaseTelemetry `json:"phases"` // keyed by phase id P0..P7
+}
+
+// PhaseTelemetry: per-GPU slices are indexed like Hardware.GPUs.
+type PhaseTelemetry struct {
+	DurationS  float64   `json:"duration_s"`
+	GPUUtilAvg []float64 `json:"gpu_util_avg,omitempty"`
+	GPUUtilP95 []float64 `json:"gpu_util_p95,omitempty"`
+	VRAMPeakGB []float64 `json:"vram_peak_gb,omitempty"`
+	PowerAvgW  []float64 `json:"power_avg_w,omitempty"`
+	CPUUtilAvg float64   `json:"cpu_util_avg"`
+	RAMPeakGB  float64   `json:"ram_peak_gb"`
+	EnergyJ    *float64  `json:"energy_j,omitempty"`
+	JPerToken  *float64  `json:"j_per_token,omitempty"`
+	Throttled  bool      `json:"throttled"`
+}
+
+// ---------- Misc ----------
+
+type Skip struct {
+	Test   string `json:"test"`
+	Reason string `json:"reason"`
+}
+
+type Failure struct {
+	Class   string `json:"class"`
+	LogTail string `json:"log_tail,omitempty"`
+}

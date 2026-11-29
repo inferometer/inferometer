@@ -1,0 +1,31 @@
+# TGI launcher flags. --speculate N enables n-gram speculation -> spec_decoding=true.
+id: "tgi"
+engine: "tgi"
+name: "Text Generation Inference"
+repo_url: "https://github.com/huggingface/text-generation-inference"
+core_engine: ""
+backends: ["cuda", "rocm", "sycl", "cpu"]
+formats: ["safetensors"]
+probe: {detect: ["GET /info"], native_timing: "response details", tokenize: "POST /tokenize", notes: "maintenance mode upstream (verify); backends beyond cuda/rocm verify"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["text-generation-launcher"]
+positional_model: false
+bool_style: "bare switches"
+flag_map:
+  "--model-id": "model_file"
+  "--quantize": "quantization"
+  "--num-shard": "tensor_parallel"
+  "--max-total-tokens": "ctx_size"
+  "--max-batch-size": "max_num_seqs"
+  "--max-batch-prefill-tokens": "batch"
+  "--speculate": "speculative_config"
+  "--dtype": "dtype"
+  "--kv-cache-dtype": "kv_cache_dtype"
+  "--cuda-memory-fraction": "gpu_memory_utilization"
+negations: {}
+fixed: {}
+value_types: {model_file: "path", quantization: "string", tensor_parallel: "int", ctx_size: "int", max_num_seqs: "int", batch: "int", speculative_config: "int", dtype: "string", kv_cache_dtype: "string", gpu_memory_utilization: "float"}
+repeatable: []
+ignore: ["--hostname", "--port", "--api-key", "--huggingface-hub-api-token"]
+env_map: {}
+implies: {speculative_config: "spec_decoding"}

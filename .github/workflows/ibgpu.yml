@@ -1,0 +1,48 @@
+name: ibgpu
+on:
+  push:
+    paths: ['helpers/ibgpu/**', '.github/workflows/ibgpu.yml']
+  pull_request:
+    paths: ['helpers/ibgpu/**', '.github/workflows/ibgpu.yml']
+  workflow_dispatch:
+
+jobs:
+  vulkan:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install glslang (linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools ninja-build
+      - name: Configure
+        run: cmake -S helpers/ibgpu -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release -j
+      - name: Locate binary
+        shell: bash
+        run: |
+          mkdir out
+          cp build/ibgpu out/ 2>/dev/null || cp build/Release/ibgpu.exe out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibgpu-${{ matrix.os }}
+          path: out/*
+
+  metal:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (swiftc)
+        run: |
+          mkdir out
+          swiftc -O helpers/ibgpu/metal/ibgpu.swift -o out/ibgpu
+      - name: Smoke test
+        run: ./out/ibgpu --list
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibgpu-macos
+          path: out/ibgpu

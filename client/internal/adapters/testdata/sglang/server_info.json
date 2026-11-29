@@ -1,0 +1,1 @@
+{"model_path":"Qwen/Qwen3-8B","tokenizer_path":"Qwen/Qwen3-8B","dtype":"bfloat16","tp_size":1,"dp_size":1,"context_length":32768,"max_running_requests":128,"attention_backend":"flashinfer","mem_fraction_static":0.88,"version":"0.4.9","internal_states":[{"avg_spec_accept_length":null}]}

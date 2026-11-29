@@ -1,0 +1,2 @@
+{"Win32_Processor":"cmd/cpu.json","Win32_PhysicalMemory":"cmd/mem.json","Win32_OperatingSystem":"cmd/os.json","Win32_VideoController":"cmd/gpu.json","Win32_Battery":"cmd/bat.json",
+"nvidia-smi --query-gpu":"cmd/nvsmi.csv","nvidia-smi":"cmd/nvsmi.txt"}

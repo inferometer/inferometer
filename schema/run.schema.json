@@ -1,0 +1,1454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inferometer.fyi/schema/run.v1.json",
+  "$ref": "#/$defs/Run",
+  "$defs": {
+    "CPU": {
+      "properties": {
+        "vendor": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "cores": {
+          "type": "integer"
+        },
+        "threads": {
+          "type": "integer"
+        },
+        "base_mhz": {
+          "type": "integer"
+        },
+        "boost_mhz": {
+          "type": "integer"
+        },
+        "l3_mb": {
+          "type": "number"
+        },
+        "isa": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sockets": {
+          "type": "integer"
+        },
+        "numa_nodes": {
+          "type": "integer"
+        },
+        "p_cores": {
+          "type": "integer"
+        },
+        "e_cores": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "vendor",
+        "model",
+        "cores",
+        "threads"
+      ]
+    },
+    "CanaryOutput": {
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "completion_tokens": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "index",
+        "text",
+        "sha256"
+      ]
+    },
+    "Challenge": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "seed"
+      ]
+    },
+    "ClientInfo": {
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "install_id": {
+          "type": "string"
+        },
+        "build_hash": {
+          "type": "string"
+        },
+        "pubkey": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "modified": {
+          "type": "boolean"
+        },
+        "go_version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "version",
+        "os",
+        "arch",
+        "install_id"
+      ]
+    },
+    "ConcurrencyResult": {
+      "properties": {
+        "c": {
+          "type": "integer"
+        },
+        "agg_tg": {
+          "type": "number"
+        },
+        "stream_tg_p50": {
+          "type": "number"
+        },
+        "ttft_p50_ms": {
+          "type": "number"
+        },
+        "ttft_p99_ms": {
+          "type": "number"
+        },
+        "skipped": {
+          "type": "string"
+        },
+        "ttft_p50": {
+          "$ref": "#/$defs/Pctl"
+        },
+        "ttft_p99": {
+          "$ref": "#/$defs/Pctl"
+        },
+        "peak_in_flight": {
+          "type": "integer"
+        },
+        "engine_peak_running": {
+          "type": "integer"
+        },
+        "concurrency_not_reached": {
+          "type": "boolean"
+        },
+        "contaminated": {
+          "type": "boolean"
+        },
+        "contamination_check": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "c",
+        "agg_tg",
+        "stream_tg_p50",
+        "ttft_p50_ms",
+        "ttft_p99_ms",
+        "skipped"
+      ]
+    },
+    "EngineInfo": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "backend_source": {
+          "type": "string"
+        },
+        "wrapper_chain": {
+          "items": {
+            "$ref": "#/$defs/WrapperLink"
+          },
+          "type": "array"
+        },
+        "detected_by": {
+          "type": "string"
+        },
+        "n_ctx": {
+          "type": "integer"
+        },
+        "slots": {
+          "type": "integer"
+        },
+        "launch_cmd_raw": {
+          "type": "string"
+        },
+        "flags": {
+          "type": "object"
+        },
+        "flags_extra": {
+          "type": "object"
+        },
+        "spec_decoding": {
+          "type": "boolean"
+        },
+        "logprob_semantics": {
+          "type": "string"
+        },
+        "runtimes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "source_url": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "source_tag": {
+          "type": "string"
+        },
+        "source_ref": {
+          "type": "string"
+        },
+        "source_dirty": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "wrapper_chain",
+        "spec_decoding"
+      ]
+    },
+    "Failure": {
+      "properties": {
+        "class": {
+          "type": "string"
+        },
+        "log_tail": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "class"
+      ]
+    },
+    "Fidelity": {
+      "properties": {
+        "oracle": {
+          "items": {
+            "$ref": "#/$defs/OracleOutput"
+          },
+          "type": "array"
+        },
+        "self_match_rate": {
+          "type": "number"
+        },
+        "reference": {
+          "$ref": "#/$defs/ReferenceKLD"
+        },
+        "canaries": {
+          "items": {
+            "$ref": "#/$defs/CanaryOutput"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "oracle"
+      ]
+    },
+    "GGUFInfo": {
+      "properties": {
+        "architecture": {
+          "type": "string"
+        },
+        "basename": {
+          "type": "string"
+        },
+        "size_label": {
+          "type": "string"
+        },
+        "file_type": {
+          "type": "string"
+        },
+        "weight_bytes": {
+          "type": "integer"
+        },
+        "params_total": {
+          "type": "integer"
+        },
+        "params_active": {
+          "type": "integer"
+        },
+        "experts_total": {
+          "type": "integer"
+        },
+        "experts_active": {
+          "type": "integer"
+        },
+        "context_length": {
+          "type": "integer"
+        },
+        "tensor_types": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "architecture",
+        "weight_bytes",
+        "params_total",
+        "params_active"
+      ]
+    },
+    "GPU": {
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pci_id": {
+          "type": "string"
+        },
+        "subsys_id": {
+          "type": "string"
+        },
+        "vram_gb": {
+          "type": "number"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "compute": {
+          "type": "string"
+        },
+        "pcie": {
+          "$ref": "#/$defs/PCIeLink"
+        },
+        "power_limit_w": {
+          "type": "number"
+        },
+        "integrated": {
+          "type": "boolean"
+        },
+        "other_compute_processes": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "index",
+        "vendor",
+        "name",
+        "vram_gb"
+      ]
+    },
+    "Hardware": {
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "cpu": {
+          "$ref": "#/$defs/CPU"
+        },
+        "ram": {
+          "$ref": "#/$defs/RAM"
+        },
+        "gpus": {
+          "items": {
+            "$ref": "#/$defs/GPU"
+          },
+          "type": "array"
+        },
+        "os": {
+          "$ref": "#/$defs/OSInfo"
+        },
+        "runtimes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "laptop": {
+          "type": "boolean"
+        },
+        "detection_warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "fingerprint",
+        "cpu",
+        "ram",
+        "gpus",
+        "os",
+        "detection_warnings"
+      ]
+    },
+    "ManifestAssetProvenance": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "ManifestEngineProvenance": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "pin": {
+          "type": "string"
+        },
+        "install_kind": {
+          "type": "string"
+        },
+        "assets": {
+          "items": {
+            "$ref": "#/$defs/ManifestAssetProvenance"
+          },
+          "type": "array"
+        },
+        "launch_template": {
+          "type": "string"
+        },
+        "ready_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id"
+      ]
+    },
+    "ManifestProvenance": {
+      "properties": {
+        "sha256": {
+          "type": "string"
+        },
+        "key_id": {
+          "type": "string"
+        },
+        "suite_version": {
+          "type": "string"
+        },
+        "engine": {
+          "$ref": "#/$defs/ManifestEngineProvenance"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "sha256",
+        "key_id"
+      ]
+    },
+    "Microbench": {
+      "properties": {
+        "ram_read_gbs": {
+          "type": "number"
+        },
+        "ram_write_gbs": {
+          "type": "number"
+        },
+        "ram_copy_gbs": {
+          "type": "number"
+        },
+        "ram_latency_ns": {
+          "type": "number"
+        },
+        "vram_read_gbs": {
+          "type": "number"
+        },
+        "vram_copy_gbs": {
+          "type": "number"
+        },
+        "h2d_gbs": {
+          "type": "number"
+        },
+        "d2h_gbs": {
+          "type": "number"
+        },
+        "fp16_tflops": {
+          "type": "number"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "gpu_micro_source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ModelEvidence": {
+      "properties": {
+        "served_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "file_sha256": {
+          "type": "string"
+        },
+        "gguf": {
+          "$ref": "#/$defs/GGUFInfo"
+        },
+        "ollama_digest": {
+          "type": "string"
+        },
+        "lmstudio_quant": {
+          "type": "string"
+        },
+        "hf_repo": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ModelIdentity": {
+      "properties": {
+        "base_model": {
+          "type": "string"
+        },
+        "quant": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "quantizer": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "base_model",
+        "quant",
+        "format"
+      ]
+    },
+    "ModelInfo": {
+      "properties": {
+        "evidence": {
+          "$ref": "#/$defs/ModelEvidence"
+        },
+        "user_confirmed": {
+          "$ref": "#/$defs/ModelIdentity"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "evidence"
+      ]
+    },
+    "OSInfo": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "wsl": {
+          "type": "boolean"
+        },
+        "container": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "wsl",
+        "container"
+      ]
+    },
+    "OracleOutput": {
+      "properties": {
+        "prompt_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "completion_tokens": {
+          "type": "integer"
+        },
+        "top_logprobs": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/TokenLogprob"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "prompt_id",
+        "mode",
+        "text",
+        "sha256",
+        "completion_tokens"
+      ]
+    },
+    "PCIeLink": {
+      "properties": {
+        "gen_cur": {
+          "type": "integer"
+        },
+        "width_cur": {
+          "type": "integer"
+        },
+        "gen_max": {
+          "type": "integer"
+        },
+        "width_max": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Pctl": {
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "n": {
+          "type": "integer"
+        },
+        "ci_lo": {
+          "type": "number"
+        },
+        "ci_hi": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "value",
+        "valid",
+        "n"
+      ]
+    },
+    "PerfResult": {
+      "properties": {
+        "test": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "gen_tokens": {
+          "type": "integer"
+        },
+        "concurrency": {
+          "type": "integer"
+        },
+        "reps": {
+          "items": {
+            "$ref": "#/$defs/Rep"
+          },
+          "type": "array"
+        },
+        "pp": {
+          "$ref": "#/$defs/Stat"
+        },
+        "tg": {
+          "$ref": "#/$defs/Stat"
+        },
+        "ttft_ms": {
+          "$ref": "#/$defs/Stat"
+        },
+        "itl_p50_ms": {
+          "type": "number"
+        },
+        "itl_p99_ms": {
+          "type": "number"
+        },
+        "timing_source": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "string"
+        },
+        "itl_p50": {
+          "$ref": "#/$defs/Pctl"
+        },
+        "itl_p99": {
+          "$ref": "#/$defs/Pctl"
+        },
+        "itl_chunk_p50": {
+          "$ref": "#/$defs/Pctl"
+        },
+        "itl_chunk_p99": {
+          "$ref": "#/$defs/Pctl"
+        },
+        "cached_tokens": {
+          "type": "integer"
+        },
+        "cache_hit": {
+          "type": "boolean"
+        },
+        "ignore_eos_honored": {
+          "type": "number"
+        },
+        "cv": {
+          "type": "number"
+        },
+        "repeatability": {
+          "type": "string"
+        },
+        "contaminated": {
+          "type": "boolean"
+        },
+        "contamination_check": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "test",
+        "depth",
+        "prompt_tokens",
+        "gen_tokens",
+        "concurrency",
+        "reps",
+        "pp",
+        "tg",
+        "ttft_ms",
+        "timing_source",
+        "skipped"
+      ]
+    },
+    "PhaseTelemetry": {
+      "properties": {
+        "duration_s": {
+          "type": "number"
+        },
+        "gpu_util_avg": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "gpu_util_p95": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "vram_peak_gb": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "power_avg_w": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "cpu_util_avg": {
+          "type": "number"
+        },
+        "ram_peak_gb": {
+          "type": "number"
+        },
+        "energy_j": {
+          "type": "number"
+        },
+        "j_per_token": {
+          "type": "number"
+        },
+        "throttled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "duration_s",
+        "cpu_util_avg",
+        "ram_peak_gb",
+        "throttled"
+      ]
+    },
+    "ProfileProvenance": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "sha256"
+      ]
+    },
+    "Provenance": {
+      "properties": {
+        "engine_profile": {
+          "$ref": "#/$defs/ProfileProvenance"
+        },
+        "manifest": {
+          "$ref": "#/$defs/ManifestProvenance"
+        },
+        "launch_argv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "RAM": {
+      "properties": {
+        "total_gb": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string"
+        },
+        "speed_mts": {
+          "type": "integer"
+        },
+        "channels": {
+          "type": "integer"
+        },
+        "dimms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "total_gb"
+      ]
+    },
+    "ReferenceKLD": {
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "kld_mean": {
+          "type": "number"
+        },
+        "kld_p99": {
+          "type": "number"
+        },
+        "top1_agree": {
+          "type": "number"
+        },
+        "ref_in_top5": {
+          "type": "number"
+        },
+        "positions_scored": {
+          "type": "integer"
+        },
+        "coverage": {
+          "type": "number"
+        },
+        "method": {
+          "type": "string"
+        },
+        "estimated": {
+          "type": "boolean"
+        },
+        "kld_ci": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "pack",
+        "kld_mean",
+        "kld_p99",
+        "top1_agree",
+        "ref_in_top5",
+        "positions_scored",
+        "coverage",
+        "method"
+      ]
+    },
+    "Rep": {
+      "properties": {
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "gen_tokens": {
+          "type": "integer"
+        },
+        "ttft_ms": {
+          "type": "number"
+        },
+        "e2e_ms": {
+          "type": "number"
+        },
+        "pp_client": {
+          "type": "number"
+        },
+        "tg_client": {
+          "type": "number"
+        },
+        "pp_native": {
+          "type": "number"
+        },
+        "tg_native": {
+          "type": "number"
+        },
+        "itl_p50_ms": {
+          "type": "number"
+        },
+        "itl_p99_ms": {
+          "type": "number"
+        },
+        "itl_chunk_p50_ms": {
+          "type": "number"
+        },
+        "itl_chunk_p99_ms": {
+          "type": "number"
+        },
+        "cached_tokens": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "prompt_tokens",
+        "gen_tokens",
+        "ttft_ms",
+        "e2e_ms",
+        "pp_client",
+        "tg_client",
+        "itl_p50_ms",
+        "itl_p99_ms"
+      ]
+    },
+    "Run": {
+      "properties": {
+        "schema_version": {
+          "type": "integer"
+        },
+        "suite_version": {
+          "type": "string"
+        },
+        "client": {
+          "$ref": "#/$defs/ClientInfo"
+        },
+        "challenge": {
+          "$ref": "#/$defs/Challenge"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "run",
+            "compare"
+          ]
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "standard",
+            "full"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "duration_s": {
+          "type": "number"
+        },
+        "engine_busy_s": {
+          "type": "number"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "hardware": {
+          "$ref": "#/$defs/Hardware"
+        },
+        "microbench": {
+          "$ref": "#/$defs/Microbench"
+        },
+        "engine": {
+          "$ref": "#/$defs/EngineInfo"
+        },
+        "model": {
+          "$ref": "#/$defs/ModelInfo"
+        },
+        "perf": {
+          "items": {
+            "$ref": "#/$defs/PerfResult"
+          },
+          "type": "array"
+        },
+        "concurrency": {
+          "items": {
+            "$ref": "#/$defs/ConcurrencyResult"
+          },
+          "type": "array"
+        },
+        "scenarios": {
+          "items": {
+            "$ref": "#/$defs/ScenarioResult"
+          },
+          "type": "array"
+        },
+        "fidelity": {
+          "$ref": "#/$defs/Fidelity"
+        },
+        "tasks": {
+          "$ref": "#/$defs/Tasks"
+        },
+        "telemetry_summary": {
+          "$ref": "#/$defs/TelemetrySummary"
+        },
+        "skips": {
+          "items": {
+            "$ref": "#/$defs/Skip"
+          },
+          "type": "array"
+        },
+        "failure": {
+          "$ref": "#/$defs/Failure"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "schema_version",
+        "suite_version",
+        "client",
+        "session_id",
+        "mode",
+        "profile",
+        "started_at",
+        "duration_s",
+        "complete",
+        "hardware",
+        "engine",
+        "model",
+        "perf",
+        "concurrency",
+        "scenarios",
+        "skips",
+        "failure"
+      ]
+    },
+    "ScenarioResult": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "type": "object"
+        },
+        "series": {
+          "additionalProperties": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "skipped": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "metrics",
+        "skipped"
+      ]
+    },
+    "Skip": {
+      "properties": {
+        "test": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "test",
+        "reason"
+      ]
+    },
+    "Stat": {
+      "properties": {
+        "median": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "stdev": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "n": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "median",
+        "min",
+        "max",
+        "stdev",
+        "n"
+      ]
+    },
+    "TaskItem": {
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "difficulty": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "string"
+        },
+        "client_correct": {
+          "type": "boolean"
+        },
+        "reasoning_tokens": {
+          "type": "integer"
+        },
+        "errored": {
+          "type": "boolean"
+        },
+        "error_kind": {
+          "type": "string"
+        },
+        "answer_in_reasoning": {
+          "type": "boolean"
+        },
+        "forbidden": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "forbidden_hit": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "family",
+        "index",
+        "difficulty",
+        "output",
+        "client_correct"
+      ]
+    },
+    "TaskSummary": {
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "correct": {
+          "type": "integer"
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "answer_in_reasoning": {
+          "type": "integer"
+        },
+        "accuracy": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "n",
+        "correct",
+        "accuracy"
+      ]
+    },
+    "Tasks": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TaskItem"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TaskSummary"
+          },
+          "type": "object"
+        },
+        "forbidden_tokens": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "template_checks": {
+          "items": {
+            "$ref": "#/$defs/TemplateCheck"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "items",
+        "summary"
+      ]
+    },
+    "TelemetrySummary": {
+      "properties": {
+        "sample_hz": {
+          "type": "number"
+        },
+        "phases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PhaseTelemetry"
+          },
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "sample_hz",
+        "phases"
+      ]
+    },
+    "TemplateCheck": {
+      "properties": {
+        "structure": {
+          "type": "string"
+        },
+        "n": {
+          "type": "integer"
+        },
+        "structured_pass": {
+          "type": "integer"
+        },
+        "plain_pass": {
+          "type": "integer"
+        },
+        "structured_leaks": {
+          "type": "integer"
+        },
+        "plain_leaks": {
+          "type": "integer"
+        },
+        "errors": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "structure",
+        "n",
+        "structured_pass",
+        "plain_pass"
+      ]
+    },
+    "TokenLogprob": {
+      "properties": {
+        "t": {
+          "type": "string"
+        },
+        "lp": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "t",
+        "lp"
+      ]
+    },
+    "WrapperLink": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name"
+      ]
+    }
+  },
+  "title": "Inferometer run document"
+}

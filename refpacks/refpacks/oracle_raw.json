@@ -1,0 +1,125 @@
+{
+ "note": "Generated from suite/oracle/oracle.go (frozen set); tests verify they match.",
+ "prompts": [
+  {
+   "id": "o01",
+   "raw": "The old lighthouse keeper climbed the spiral stairs one last time, and as he reached the lamp room he",
+   "chat_user": "Continue this story in a few sentences: The old lighthouse keeper climbed the spiral stairs one last time, and as he reached the lamp room he"
+  },
+  {
+   "id": "o02",
+   "raw": "In the early days of the printing press, books were rare and expensive. Over the following centuries,",
+   "chat_user": "Continue this passage in a few sentences: In the early days of the printing press, books were rare and expensive. Over the following centuries,"
+  },
+  {
+   "id": "o03",
+   "raw": "Dear Maria,\n\nThank you so much for the lovely gift. I was especially touched by",
+   "chat_user": "Continue this letter in a few sentences: Dear Maria, Thank you so much for the lovely gift. I was especially touched by"
+  },
+  {
+   "id": "o04",
+   "raw": "The market square was quiet at dawn. A single baker was setting out trays of bread when",
+   "chat_user": "Continue this scene in a few sentences: The market square was quiet at dawn. A single baker was setting out trays of bread when"
+  },
+  {
+   "id": "o05",
+   "raw": "Question: What is the capital city of Australia?\nAnswer:",
+   "chat_user": "What is the capital city of Australia? Answer briefly."
+  },
+  {
+   "id": "o06",
+   "raw": "Question: Who wrote the novel \"Pride and Prejudice\"?\nAnswer:",
+   "chat_user": "Who wrote the novel \"Pride and Prejudice\"? Answer briefly."
+  },
+  {
+   "id": "o07",
+   "raw": "Question: What is the chemical symbol for gold, and what is its atomic number?\nAnswer:",
+   "chat_user": "What is the chemical symbol for gold, and what is its atomic number? Answer briefly."
+  },
+  {
+   "id": "o08",
+   "raw": "Question: Why is the sky blue during the day?\nAnswer:",
+   "chat_user": "Why is the sky blue during the day? Explain in two or three sentences."
+  },
+  {
+   "id": "o09",
+   "raw": "def fibonacci(n):\n    \"\"\"Return the n-th Fibonacci number.\"\"\"\n",
+   "chat_user": "Write a Python function fibonacci(n) that returns the n-th Fibonacci number."
+  },
+  {
+   "id": "o10",
+   "raw": "// Go: reverse a slice of ints in place\nfunc reverse(xs []int) {\n",
+   "chat_user": "Write a Go function reverse(xs []int) that reverses a slice of ints in place."
+  },
+  {
+   "id": "o11",
+   "raw": "-- SQL: the five customers with the highest total order value\nSELECT",
+   "chat_user": "Write a SQL query that returns the five customers with the highest total order value from tables customers(id, name) and orders(id, customer_id, total)."
+  },
+  {
+   "id": "o12",
+   "raw": "#include <stdio.h>\n\nint main(void) {\n",
+   "chat_user": "Write a C program that prints the numbers 1 to 10, one per line."
+  },
+  {
+   "id": "o13",
+   "raw": "Question: What is 17 multiplied by 23?\nAnswer:",
+   "chat_user": "What is 17 multiplied by 23? Show your work briefly."
+  },
+  {
+   "id": "o14",
+   "raw": "Question: A train travels 150 km in 2.5 hours. What is its average speed in km/h?\nAnswer:",
+   "chat_user": "A train travels 150 km in 2.5 hours. What is its average speed in km/h? Show your work briefly."
+  },
+  {
+   "id": "o15",
+   "raw": "Question: What is 1234 + 8765 - 999?\nAnswer:",
+   "chat_user": "What is 1234 + 8765 - 999? Show your work briefly."
+  },
+  {
+   "id": "o16",
+   "raw": "Question: If 3x + 7 = 31, what is x?\nAnswer:",
+   "chat_user": "If 3x + 7 = 31, what is x? Show your work briefly."
+  },
+  {
+   "id": "o17",
+   "raw": "日本の首都は東京です。東京は",
+   "chat_user": "日本の首都について、三文で説明してください。"
+  },
+  {
+   "id": "o18",
+   "raw": "質問：富士山の高さは何メートルですか。\n答え：",
+   "chat_user": "富士山の高さは何メートルですか。簡潔に答えてください。"
+  },
+  {
+   "id": "o19",
+   "raw": "中国的首都是北京。北京是一座",
+   "chat_user": "请用三句话介绍中国的首都北京。"
+  },
+  {
+   "id": "o20",
+   "raw": "问题：水在标准大气压下的沸点是多少摄氏度？\n答案：",
+   "chat_user": "水在标准大气压下的沸点是多少摄氏度？请简要回答。"
+  },
+  {
+   "id": "o21",
+   "raw": "Die Hauptstadt von Deutschland ist Berlin. Berlin ist bekannt für",
+   "chat_user": "Beschreibe in drei Sätzen, wofür Berlin bekannt ist."
+  },
+  {
+   "id": "o22",
+   "raw": "Frage: Wie viele Bundesländer hat Deutschland?\nAntwort:",
+   "chat_user": "Wie viele Bundesländer hat Deutschland? Antworte kurz."
+  },
+  {
+   "id": "o23",
+   "raw": "La capital de España es Madrid. Madrid es famosa por",
+   "chat_user": "Describe en tres frases por qué es famosa la ciudad de Madrid."
+  },
+  {
+   "id": "o24",
+   "raw": "Pregunta: ¿Cuántos continentes hay en el mundo?\nRespuesta:",
+   "chat_user": "¿Cuántos continentes hay en el mundo? Responde brevemente."
+  }
+ ]
+}

@@ -1,0 +1,246 @@
+package upload
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/inferometer/inferometer/client/internal/install"
+	"github.com/inferometer/inferometer/schema"
+)
+
+func goldenRun(t *testing.T) *schema.Run {
+	t.Helper()
+	f, err := os.Open("../../../schema/testdata/run_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	run, err := schema.DecodeAndValidate(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func tmpConfig(t *testing.T) {
+	d := t.TempDir()
+	old := install.ConfigDir
+	install.ConfigDir = func() (string, error) { return d, nil }
+	t.Cleanup(func() { install.ConfigDir = old })
+}
+
+func newClient(srv string) *Client {
+	return &Client{Server: srv, Sleep: func(time.Duration) {}, Scrub: ScrubOptions{Hostname: "mybox", Username: "alice"}}
+}
+
+func TestScrub(t *testing.T) {
+	run := goldenRun(t)
+	run.Engine.LaunchCmdRaw = "llama-server -m /home/alice/models/q.gguf --host mybox --api-key sk-abcdefghijklmnop1234 --url http://127.0.0.1:8080/v1 C:\\Users\\alice\\x.bin"
+	run.Hardware.DetectionWarnings = []string{"read /sys/class/drm/card0 failed on MYBOX", "user alice_home"}
+	run.Model.Evidence.HFRepo = "unsloth/Qwen3"
+	out, n, err := Scrub(run, ScrubOptions{Hostname: "mybox", Username: "alice", Secrets: []string{"supersecretkey"}})
+	if err != nil || n == 0 {
+		t.Fatal(n, err)
+	}
+	b, _ := json.Marshal(out)
+	s := string(b)
+	for _, bad := range []string{"/home/", "alice", "mybox", "MYBOX", "sk-abc", "127.0.0.1", "C:\\\\Users", "/sys/class"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("scrubbed doc still contains %q: %s", bad, out.Engine.LaunchCmdRaw)
+		}
+	}
+	if !strings.Contains(out.Engine.LaunchCmdRaw, "q.gguf") || !strings.Contains(s, "unsloth/Qwen3") {
+		t.Errorf("over-scrubbed: %s", out.Engine.LaunchCmdRaw)
+	}
+	if run.Engine.LaunchCmdRaw == out.Engine.LaunchCmdRaw {
+		t.Error("input mutated or nothing changed")
+	}
+	if err := out.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreview(t *testing.T) {
+	run := goldenRun(t)
+	p := Preview(run, 1234)
+	for _, want := range []string{"Upload preview", run.Engine.Name, "Sections that will be sent", "- perf", "- hardware", "- engine", "- telemetry_summary", "bytes gzip", "1234 bytes", "Never sent"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("preview missing %q:\n%s", want, p)
+		}
+	}
+	if !strings.Contains(Preview(run, -1), "No telemetry") {
+		t.Error("no-telemetry line missing")
+	}
+}
+
+type fake struct {
+	posts, puts, deletes atomic.Int32
+	failFirst            int32
+	gotDoc               []byte
+	gotTel               []byte
+	gotAuth              string
+}
+
+func (f *fake) server(t *testing.T) *httptest.Server {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/submissions":
+			if n := f.posts.Add(1); n <= f.failFirst {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(429)
+				io.WriteString(w, `{"error":"rate limit exceeded"}`)
+				return
+			}
+			if r.Header.Get("Content-Encoding") != "gzip" {
+				t.Error("not gzip")
+			}
+			zr, err := gzip.NewReader(r.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.gotDoc, _ = io.ReadAll(zr)
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]string{"id": "abc123", "url": "https://x/s/abc123", "claim_token": "tok-1", "telemetry_upload_url": srv.URL + "/put"})
+		case r.Method == "PUT" && r.URL.Path == "/put":
+			f.puts.Add(1)
+			f.gotTel, _ = io.ReadAll(r.Body)
+		case r.Method == "DELETE" && r.URL.Path == "/v1/submissions/abc123":
+			f.deletes.Add(1)
+			f.gotAuth = r.Header.Get("Authorization")
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestUploadHappyAndDelete(t *testing.T) {
+	tmpConfig(t)
+	f := &fake{}
+	srv := f.server(t)
+	run := goldenRun(t)
+	run.Engine.LaunchCmdRaw = "srv -m /home/alice/m.gguf"
+	c := newClient(srv.URL + "/")
+	res, err := c.Upload(context.Background(), run, bytes.NewReader([]byte("blob")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ID != "abc123" || !res.TelemetryUploaded || string(f.gotTel) != "blob" {
+		t.Fatalf("%+v tel=%q", res, f.gotTel)
+	}
+	if bytes.Contains(f.gotDoc, []byte("alice")) {
+		t.Error("server received unscrubbed doc")
+	}
+	u, ok, _ := install.Lookup("abc123")
+	if !ok || u.ClaimToken != "tok-1" {
+		t.Fatalf("claim token not saved: %+v", u)
+	}
+	if err := c.Delete(context.Background(), "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if f.gotAuth != "Claim tok-1" {
+		t.Errorf("auth %q", f.gotAuth)
+	}
+	if _, ok, _ := install.Lookup("abc123"); ok {
+		t.Error("token not forgotten")
+	}
+	// Token forgotten: the delete falls back to a signature by this install's key.
+	if err := c.Delete(context.Background(), "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(f.gotAuth, "Sig ") {
+		t.Errorf("fallback auth %q", f.gotAuth)
+	}
+}
+
+func TestSignedUpload(t *testing.T) {
+	tmpConfig(t)
+	var body []byte
+	var hdr http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		hdr = r.Header.Clone()
+		w.WriteHeader(201)
+		io.WriteString(w, `{"id":"abc123","url":"https://x/s/abc123","claim_token":"t"}`)
+	}))
+	t.Cleanup(srv.Close)
+	ch := &Challenge{Challenge: "chal-token", Seed: 7, ExpiresAt: time.Now().Add(time.Hour)}
+	run := goldenRun(t)
+	run.Challenge = &schema.Challenge{ID: ch.ID(), Seed: ch.Seed}
+	run.Client.BuildHash = strings.Repeat("ab", 32)
+	c := newClient(srv.URL)
+	c.Challenge = ch
+	if _, err := c.Upload(context.Background(), run, nil); err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := base64.StdEncoding.DecodeString(hdr.Get(schema.HeaderPubkey))
+	sig, _ := base64.StdEncoding.DecodeString(hdr.Get(schema.HeaderSignature))
+	if hdr.Get(schema.HeaderChallenge) != "chal-token" {
+		t.Fatalf("challenge header %q", hdr.Get(schema.HeaderChallenge))
+	}
+	msg := schema.SigningMessage(body, "chal-token", run.Client.Version, run.Client.BuildHash)
+	if !ed25519.Verify(pub, msg, sig) {
+		t.Fatal("signature does not verify")
+	}
+	// NoSign sends no identity headers.
+	c.NoSign = true
+	if _, err := c.Upload(context.Background(), run, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hdr.Get(schema.HeaderSignature) != "" {
+		t.Fatal("NoSign still signed")
+	}
+}
+
+func TestRetry429(t *testing.T) {
+	tmpConfig(t)
+	f := &fake{failFirst: 2}
+	srv := f.server(t)
+	var slept []time.Duration
+	c := newClient(srv.URL)
+	c.Sleep = func(d time.Duration) { slept = append(slept, d) }
+	if _, err := c.Upload(context.Background(), goldenRun(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.posts.Load() != 3 || len(slept) != 2 || slept[0] != time.Second {
+		t.Fatalf("posts=%d slept=%v", f.posts.Load(), slept)
+	}
+}
+
+func TestClientErrorSurfaced(t *testing.T) {
+	tmpConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(422)
+		io.WriteString(w, `{"error":"perf[0].tg.median out of range"}`)
+	}))
+	defer srv.Close()
+	_, err := newClient(srv.URL).Upload(context.Background(), goldenRun(t), nil)
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 422 || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestDisabled(t *testing.T) {
+	_, err := newClient("").Upload(context.Background(), goldenRun(t), nil)
+	if !errors.Is(err, ErrDisabled) {
+		t.Fatal(err)
+	}
+}

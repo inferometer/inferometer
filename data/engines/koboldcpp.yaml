@@ -1,0 +1,73 @@
+# KoboldCpp flags (single-dash-free, e.g. --gpulayers). --multiuser N is recorded as parallel; fixed backends: --usecublas/--usevulkan -> backend.
+# The 'mmap' flag is on by default; --nommap records mmap=false. verify option spellings per release.
+id: "koboldcpp"
+engine: "koboldcpp"
+name: "KoboldCpp"
+repo_url: "https://github.com/LostRuins/koboldcpp"
+core_engine: "llamacpp"
+relation: "fork"
+backends: ["cuda", "rocm", "vulkan", "cpu", "metal", "opencl"]
+formats: ["gguf"]
+probe: {detect: ["GET /api/extra/version", "GET /api/v1/model"], native_timing: "/api/extra/perf", tokenize: "/api/extra/tokencount", notes: "ROCm via the yellowrose fork build; verify"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["koboldcpp", "koboldcpp.py", "koboldcpp.exe", "python", "python3"]
+positional_model: true
+bool_style: "bare switches; --quantkv takes 0|1|2 (f16|q8|q4) for both K and V"
+flag_map:
+  "--model": "model_file"
+  "--model_param": "model_file"
+  "--gpulayers": "gpu_layers"
+  "--contextsize": "ctx_size"
+  "--flashattention": "flash_attn"
+  "--quantkv": "kv_cache_quant"
+  "--threads": "threads"
+  "--blasthreads": "threads_batch"
+  "--blasbatchsize": "batch"
+  "--usemlock": "mlock"
+  "--multiuser": "parallel"
+  "--tensor_split": "tensor_split"
+  "--draftmodel": "draft_model"
+  "--draftgpulayers": "draft_gpu_layers"
+  "--moecpu": "n_cpu_moe"
+  "--overridetensors": "override_tensor"
+  "--usecpu": "use_cpu"
+negations:
+  "--nommap": "mmap"
+  "--noflashattention": "flash_attn"
+fixed:
+  "--usecublas": "backend=cuda"
+  "--usecuda": "backend=cuda"
+  "--usevulkan": "backend=vulkan"
+  "--useclblast": "backend=opencl"
+  "--usemetal": "backend=metal"
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", flash_attn: "bool", kv_cache_quant: "int", threads: "int", threads_batch: "int", batch: "int", mlock: "bool", parallel: "int", tensor_split: "string", draft_model: "path", draft_gpu_layers: "int", n_cpu_moe: "int", override_tensor: "string", use_cpu: "bool", mmap: "bool", backend: "string"}
+repeatable: ["override_tensor"]
+ignore: ["--host", "--port", "--password", "--config", "--sdmodel", "--whispermodel", "--ttsmodel", "--embeddingsmodel", "--mmproj"]
+env_map: {}
+implies: {draft_model: "spec_decoding"}
+
+# Declarative client profile (see README.md "api:").
+api:
+  detected_by: "GET /api/extra/version"
+  logprob_semantics: unknown
+  detect:
+    rules:
+      - {get: /api/extra/version, when: [{path: result, regex: '(?i)^koboldcpp$'}], score: 96}
+      - {get: /api/extra/version, when: [{path: version, nonempty: true}], score: 60}
+  probe:
+    sources:
+      - {name: version, get: /api/extra/version, required: true}
+      - {name: model, get: /api/v1/model}
+      - {name: ctx, get: /api/v1/config/max_context_length}
+    fields:
+      version: [{from: version, path: version}]
+      served_ids: [{from: model, path: result}]
+      model_file: [{from: model, path: result, strip_prefix: "koboldcpp/"}]
+      n_ctx: [{from: ctx, path: value}]
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: true
+    tokenize: {path: /api/extra/tokencount, body: {prompt: "$text"}, count_paths: [value]}
+  # /api/extra/perf is global (last request); accepted only when its token count matches this request.
+  timings: {format: koboldcpp_perf, endpoint: /api/extra/perf}
+  caps: {logprobs: true}

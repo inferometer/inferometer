@@ -1,0 +1,7 @@
+[
+  {"gpu": 0, "process_list": [
+    {"process_info": {"name": "other-app", "pid": 3100, "mem_usage": {"value": 1024, "unit": "B"}}},
+    {"process_info": {"name": "other-app", "pid": 3200, "mem_usage": {"value": 2048, "unit": "B"}}}
+  ]},
+  {"gpu": 1, "process_list": [{"process_info": "No running processes detected"}]}
+]

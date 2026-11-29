@@ -1,0 +1,88 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write      # create the release
+  id-token: write      # Sigstore keyless signing + build provenance
+  attestations: write  # GitHub artifact attestations (SLSA provenance)
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: client/go.mod
+      - uses: sigstore/cosign-installer@v3
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MANIFEST_PUBKEY_B64: ${{ secrets.MANIFEST_PUBKEY_B64 }}
+      - name: Binary checksums (the server matches clients' self-reported build_hash against these)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist
+          find . -path './inferometer_*' -type f \( -name inferometer -o -name inferometer.exe \) | sort | xargs sha256sum > binaries.sha256
+          cosign sign-blob --yes --output-certificate binaries.sha256.pem --output-signature binaries.sha256.sig binaries.sha256
+          gh release upload "$GITHUB_REF_NAME" binaries.sha256 binaries.sha256.pem binaries.sha256.sig
+          # NOTE: platform signing (windows-sign / macos-notarize jobs) changes binary bytes; those jobs must
+          # publish their own post-signing hashes, and the admin imports those into /v1/admin/official-builds.
+      - name: Build provenance (SLSA) for every archive
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*.tar.gz, dist/*.zip, dist/checksums.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  # Optional platform signing, enabled once the secrets exist (costs money; see ARCHITECTURE §6).
+  windows-sign:
+    needs: release
+    if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: Azure Trusted Signing
+        uses: azure/trusted-signing-action@v0.5.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
+          files-folder: dist
+          files-folder-filter: exe
+          files-folder-recurse: true
+
+  macos-notarize:
+    needs: release
+    if: ${{ vars.MACOS_SIGNING == 'true' }}
+    runs-on: ubuntu-latest   # rcodesign signs + notarizes Mach-O binaries from Linux
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: Sign and notarize darwin binaries
+        env:
+          APPLE_P12_B64: ${{ secrets.APPLE_P12_B64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_API_KEY_JSON: ${{ secrets.APPLE_API_KEY_JSON }}
+        run: |
+          cargo install --locked apple-codesign
+          echo "$APPLE_P12_B64" | base64 -d > cert.p12
+          echo "$APPLE_API_KEY_JSON" > api-key.json
+          for b in dist/inferometer_darwin_*/inferometer; do
+            rcodesign sign --p12-file cert.p12 --p12-password "$APPLE_P12_PASSWORD" --code-signature-flags runtime "$b"
+            rcodesign notary-submit --api-key-file api-key.json --wait "$b"
+          done

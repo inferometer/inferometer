@@ -1,0 +1,586 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/buildinfo"
+	"github.com/inferometer/inferometer/client/internal/execx"
+	"github.com/inferometer/inferometer/client/internal/install"
+	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/client/internal/phases"
+	"github.com/inferometer/inferometer/client/internal/procinfo"
+	"github.com/inferometer/inferometer/client/internal/provenance"
+	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/telemetry"
+	"github.com/inferometer/inferometer/client/internal/upload"
+	"github.com/inferometer/inferometer/data"
+	"github.com/inferometer/inferometer/schema"
+)
+
+// Wiring points the coordinator replaces with the real implementations.
+var (
+	// detectAdapter picks the adapter serving endpoint (default: best Detect score among registered adapters).
+	detectAdapter = defaultDetectAdapter
+	// hardwareProbe fills schema.Hardware (P0). nil = leave empty with a warning.
+	hardwareProbe func(ctx context.Context) schema.Hardware
+	// extraPhases supplies P1/P6/P7 (and optionally overrides P5) implementations.
+	extraPhases func() map[string]runner.Phase
+	// newTelemetry returns a sampler plus a stop func that yields the summary. nil = no telemetry.
+	newTelemetry func(ctx context.Context) (runner.TelemetrySampler, func() *schema.TelemetrySummary)
+	// telemetrySamples returns the raw samples collected by the sampler from newTelemetry (called
+	// after its stop func). If set and non-empty, they are saved as <out>.telemetry.jsonl.zst.
+	// TODO(coordinator): wire.go must set this when it creates the sampler in newTelemetry.
+	telemetrySamples func() []telemetry.Sample
+)
+
+func defaultDetectAdapter(ctx context.Context, endpoint, model string) (adapters.Adapter, error) {
+	hc := &http.Client{}
+	var best adapters.Adapter
+	bestScore := 0
+	for _, name := range adapters.Names() {
+		f, ok := adapters.Get(name)
+		if !ok {
+			continue
+		}
+		a := f(endpoint, model, hc)
+		score, err := a.Detect(ctx)
+		if err != nil {
+			continue
+		}
+		if score > bestScore {
+			best, bestScore = a, score
+		}
+	}
+	if best == nil {
+		return nil, fmt.Errorf("no supported engine detected at %s (registered adapters: %s)", endpoint, strings.Join(adapters.Names(), ", "))
+	}
+	return best, nil
+}
+
+type runOpts struct {
+	endpoint, profile, modelID, engineCmd    string
+	baseModel, quant, format, quantizer, out string
+	yes, noUpload, upload, open              bool
+	engineRepo, engineRef, engineBranch      string
+	engineTag                                string
+	engineName                               string
+	engineLocal, hardwareFile                string
+	// compare mode: the argv the client executed (audit trail only; scrubbed into run.provenance)
+	launchArgv     []string
+	inspectProcess bool
+	engineBackend  string
+	server         string
+}
+
+func init() {
+	var o runOpts
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Run the benchmark against a running inference endpoint",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runBenchmark(cmd.Context(), cmd.InOrStdin(), cmd.ErrOrStderr(), o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.endpoint, "endpoint", "", "base URL of the engine, e.g. http://127.0.0.1:8080 (required)")
+	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full")
+	f.StringVar(&o.modelID, "model-id", "", "served model id (default: engine's)")
+	f.StringVar(&o.engineCmd, "engine-cmd", "", "command line the engine was launched with (paths are reduced to file names)")
+	f.StringVar(&o.baseModel, "base-model", "", "canonical base model slug, e.g. qwen3.6-35b-a3b")
+	f.StringVar(&o.quant, "quant", "", "quantization, e.g. Q4_K_M, AWQ, FP8")
+	f.StringVar(&o.format, "format", "", "gguf | safetensors | exl3 | mlx")
+	f.StringVar(&o.quantizer, "quantizer", "", "who quantized it, e.g. unsloth, bartowski, official")
+	f.BoolVar(&o.yes, "yes", false, "skip the interactive confirmation")
+	f.StringVar(&o.out, "out", "run.json", "output file")
+	f.BoolVar(&o.noUpload, "no-upload", false, "do not upload (this is the default; kept for compatibility)")
+	f.BoolVar(&o.open, "open", false, "with --upload: open the report page in your browser after a successful upload")
+	f.BoolVar(&o.upload, "upload", false, "after the run, show the upload preview and upload (asks first unless --yes)")
+	f.StringVar(&phases.ReferencePack, "reference-pack", "", "reference pack (path or URL) for KLD scoring; see refpacks/")
+	f.StringVar(&phases.ReferencePackSHA256, "reference-sha256", "", "expected sha256 of --reference-pack (required for URLs)")
+	f.StringVar(&o.engineRepo, "engine-repo", "", "public https URL of the engine source you built/ran (e.g. your fork); asked after the run")
+	f.StringVar(&o.engineBranch, "engine-branch", "", "branch of --engine-repo that was built (e.g. a feature branch on your fork)")
+	f.StringVar(&o.engineTag, "engine-tag", "", "tag / version of the build (auto: git describe)")
+	f.StringVar(&o.engineRef, "engine-ref", "", "commit of --engine-repo that was built")
+	f.StringVar(&o.engineLocal, "engine-local", "auto", "is the engine running on this machine? yes | no | auto (asks; loopback defaults to yes)")
+	f.StringVar(&o.hardwareFile, "hardware", "", "hardware JSON from `inferometer detect --json` run on the engine host (for remote engines)")
+	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout (opt-in; read-only)")
+	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
+	f.StringVar(&o.engineName, "engine-name", "", "override the detected engine name (e.g. polystrata when the API reports strata)")
+	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (or INFEROMETER_SERVER)")
+	_ = cmd.MarkFlagRequired("endpoint")
+	rootCmd.AddCommand(cmd)
+}
+
+// sanitizeCmd reduces path-like tokens to their base name (never collect full file paths).
+func sanitizeCmd(s string) string {
+	fs := strings.Fields(s)
+	for i, t := range fs {
+		fs[i] = provenance.ScrubArg(t)
+	}
+	return strings.Join(fs, " ")
+}
+
+func ask(r *bufio.Reader, w io.Writer, label, def string) string {
+	if def != "" {
+		fmt.Fprintf(w, "%s [%s]: ", label, def)
+	} else {
+		fmt.Fprintf(w, "%s: ", label)
+	}
+	line, _ := r.ReadString('\n')
+	if line = strings.TrimSpace(line); line != "" {
+		return line
+	}
+	return def
+}
+
+func fmtDur(d time.Duration) string {
+	d = d.Round(time.Second)
+	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+
+	switch schema.Profile(o.profile) {
+	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull:
+	default:
+		return fmt.Errorf("unknown profile %q (quick|standard|full)", o.profile)
+	}
+	fmt.Fprintf(w, "Detecting engine at %s ...\n", o.endpoint)
+	a, err := detectAdapter(ctx, o.endpoint, o.modelID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "Detected: %s\n", a.Name())
+
+	// Fail-soft pre-probe to prefill the confirmation step.
+	eng, mod, perr := a.Probe(ctx)
+	if perr != nil {
+		fmt.Fprintf(w, "warning: engine probe failed: %v\n", perr)
+	}
+	id := schema.ModelIdentity{BaseModel: o.baseModel, Quant: o.quant, Format: o.format, Quantizer: o.quantizer}
+	if id.Format == "" && mod.Evidence.GGUF != nil {
+		id.Format = "gguf"
+	}
+	if id.Quant == "" && mod.Evidence.GGUF != nil {
+		id.Quant = mod.Evidence.GGUF.FileType
+	}
+	if id.BaseModel == "" && len(mod.Evidence.ServedIDs) > 0 {
+		id.BaseModel = mod.Evidence.ServedIDs[0]
+	}
+	engineCmd := o.engineCmd
+	engineName := o.engineName
+	in := bufio.NewReader(stdin)
+	local := decideLocal(ctx, in, w, o, a)
+	// Opt-in: identify a local engine from its serving process (some engines are indistinguishable
+	// by API) and the git checkout it runs from. Read-only, fail-soft, never on remote engines.
+	var src procinfo.Git
+	if !local {
+		fmt.Fprintln(w, "Remote engine: this machine's hardware, telemetry and microbenchmarks will not be attached.")
+	}
+	var tree procinfo.Tree
+	haveTree := false
+	enginePID, engineRoots = 0, nil // never carry a previous engine (compare mode) into this run
+	libsBackend := ""
+	if local && wantInspect(in, w, o) {
+		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); !haveTree {
+			fmt.Fprintln(w, "note: no local process found listening on that port")
+		}
+	}
+	if haveTree {
+		ep := tree.Engine()
+		enginePID = ep.PID
+		engineRoots = []int32{tree.Listener.PID, ep.PID}
+		if engineCmd == "" && len(ep.Cmdline) > 0 {
+			engineCmd = strings.Join(ep.Cmdline, " ")
+		}
+		if id := procinfo.MatchEngine(tree, processPatterns()); id != "" && engineName == "" && id != a.Name() {
+			engineName = id
+			fmt.Fprintf(w, "Local process identifies the engine as %s (its API reports %s)\n", id, a.Name())
+		}
+		if g, ok := procinfo.GitFor(ctx, execx.Real{}, ep.Exe); ok {
+			src = g
+		}
+		// Process inspection was opted into: the ggml-<backend> libraries next to the executable
+		// name the GPU backend (llama.cpp's API does not).
+		libsBackend, _ = procinfo.BackendFromLibs(ep.Exe, ep.PID)
+	}
+	if engineName == "" {
+		engineName = a.Name()
+	}
+	if !o.yes {
+		fmt.Fprintln(w, "Confirm what is being benchmarked (Enter keeps the value in brackets):")
+		engineName = ask(in, w, "  engine", engineName)
+		id.BaseModel = ask(in, w, "  base model", id.BaseModel)
+		id.Quant = ask(in, w, "  quantization", id.Quant)
+		id.Format = ask(in, w, "  format", id.Format)
+		id.Quantizer = ask(in, w, "  quantizer", id.Quantizer)
+		engineCmd = ask(in, w, "  engine launch command (optional)", engineCmd)
+	}
+	engineCmd = sanitizeCmd(engineCmd)
+	backend, backendSource := pickBackend(o.engineBackend, eng.Backend, libsBackend, procinfo.BackendFromCmd(engineCmd))
+	if !o.yes {
+		if ans := normalizeBackend(ask(in, w, "  backend", backend)); ans != "" && ans != backend {
+			backend, backendSource = ans, schema.BackendSourceUser
+		}
+	}
+
+	var pre schema.EngineInfo
+	pre.LaunchCmdRaw = engineCmd
+	if engineCmd != "" {
+		pre.Flags, pre.FlagsExtra = parseEngineFlags(a, engineName, engineCmd)
+	}
+	_ = eng
+	var hw schema.Hardware
+	switch {
+	case o.hardwareFile != "":
+		h, err := loadHardware(o.hardwareFile)
+		if err != nil {
+			return err
+		}
+		hw = h
+	case local && hardwareProbe != nil:
+		hw = hardwareProbe(ctx)
+		hw.Source = schema.HardwareLocal
+	case local:
+		hw.DetectionWarnings = []string{"hardware probe not wired"}
+	default:
+		hw = schema.Hardware{Source: schema.HardwareRemote, GPUs: []schema.GPU{},
+			DetectionWarnings: []string{"remote engine: run `inferometer detect --json > hw.json` on the engine host and pass --hardware hw.json"}}
+		fmt.Fprintln(w, "tip: run `inferometer detect --json > hw.json` on the engine host and pass --hardware hw.json; without it the run is excluded from hardware rankings")
+	}
+	var tele runner.TelemetrySampler
+	var teleStop func() *schema.TelemetrySummary
+	if local && newTelemetry != nil {
+		tele, teleStop = newTelemetry(ctx)
+	}
+	var phases map[string]runner.Phase
+	if extraPhases != nil {
+		phases = extraPhases()
+	}
+	if !local && phases != nil {
+		delete(phases, "P1") // microbenchmarks would measure this machine, not the engine host
+	}
+
+	instID, ierr := install.ID()
+	if ierr != nil {
+		fmt.Fprintf(w, "warning: install id unavailable: %v\n", ierr)
+	}
+	client := schema.ClientInfo{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH, InstallID: instID, BuildHash: buildinfo.Hash()}
+	client.Commit, client.Modified, client.GoVersion = buildinfo.VCS()
+	if pk, err := install.PublicKey(); err == nil {
+		client.Pubkey = pk
+	} else {
+		fmt.Fprintf(w, "warning: install key unavailable (uploads will be unsigned): %v\n", err)
+	}
+	var challenge *upload.Challenge
+	var runChallenge *schema.Challenge
+	if srv := serverURL(o.server); srv != "" {
+		if ch, err := upload.FetchChallenge(ctx, nil, srv); err != nil {
+			fmt.Fprintf(w, "note: no server challenge (%v); this run will be labelled unchallenged\n", err)
+		} else {
+			challenge, runChallenge = ch, &schema.Challenge{ID: ch.ID(), Seed: ch.Seed}
+		}
+	} else {
+		fmt.Fprintln(w, "note: no server configured; this run is unchallenged")
+	}
+	cfg := runner.Config{
+		Challenge: runChallenge,
+		Adapter:   a, Profile: schema.Profile(o.profile), RunID: uuid.NewString(),
+		Client:   client,
+		Hardware: hw, Engine: pre,
+		Model:  schema.ModelInfo{UserConfirmed: &id},
+		Phases: phases, Tele: tele,
+		GPUCheck: gpuCheckFor(local, hw),
+		Progress: func(e runner.Event) {
+			switch e.Kind {
+			case "start":
+				fmt.Fprintf(w, "[%s %s] start  (elapsed %s, phase budget %s)\n", e.Phase, e.Name, fmtDur(e.Elapsed), fmtDur(e.Budget))
+			case "item":
+				fmt.Fprintf(w, "[%s %s] %d/%d %s  (elapsed %s)\n", e.Phase, e.Name, e.Done, e.Total, e.Msg, fmtDur(e.Elapsed))
+			case "end":
+				s := "done"
+				if e.Msg != "" {
+					s = "failed: " + e.Msg
+				}
+				fmt.Fprintf(w, "[%s %s] %s  (elapsed %s)\n", e.Phase, e.Name, s, fmtDur(e.Elapsed))
+			}
+		},
+	}
+	run, rerr := runner.New(cfg).Run(ctx)
+	if teleStop != nil {
+		run.TelemetrySummary = teleStop()
+	}
+	if engineName != "" && engineName != run.Engine.Name {
+		// The protocol adapter stays the same; record the user-facing engine and what it wraps.
+		inner := schema.WrapperLink{Name: run.Engine.Name, Version: run.Engine.Version}
+		run.Engine.WrapperChain = append([]schema.WrapperLink{{Name: engineName}, inner}, run.Engine.WrapperChain...)
+		run.Engine.Name = engineName
+	}
+	if backend != "" {
+		run.Engine.Backend, run.Engine.BackendSource = backend, backendSource
+	} else if run.Engine.Backend != "" {
+		run.Engine.BackendSource = schema.BackendSourceProbe
+	}
+	askSource(in, w, run, o, src)
+	run.Provenance = buildProvenance(run.Engine.Name, o)
+	data, err := json.MarshalIndent(run, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode run: %w", err)
+	}
+	if err := os.WriteFile(o.out, data, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", o.out, err)
+	}
+	if challenge != nil {
+		if err := upload.SaveChallenge(o.out, challenge); err != nil {
+			fmt.Fprintf(w, "warning: challenge not saved (upload will be unchallenged): %v\n", err)
+		}
+	}
+	fmt.Fprintf(w, "Wrote %s (%d perf, %d concurrency, %d scenarios, %d skips; complete=%v, %s)\n",
+		o.out, len(run.Perf), len(run.Concurrency), len(run.Scenarios), len(run.Skips), run.Complete,
+		fmtDur(time.Duration(run.DurationS*float64(time.Second))))
+	telPath := ""
+	if telemetrySamples != nil {
+		if samples := telemetrySamples(); len(samples) > 0 {
+			var buf bytes.Buffer
+			if err := telemetry.WriteBlob(&buf, samples); err != nil {
+				fmt.Fprintf(w, "warning: telemetry blob not written: %v\n", err)
+			} else if err := os.WriteFile(telemetryPathFor(o.out), buf.Bytes(), 0o644); err != nil {
+				fmt.Fprintf(w, "warning: telemetry blob not written: %v\n", err)
+			} else {
+				telPath = telemetryPathFor(o.out)
+				fmt.Fprintf(w, "Wrote %s\n", telPath)
+			}
+		}
+	}
+	if rerr != nil && !errors.Is(rerr, runner.ErrCap) {
+		return rerr
+	}
+	if o.upload && !o.noUpload {
+		return uploadRun(ctx, in, w, o.out, uploadOpts{server: o.server, telemetry: telPath, yes: o.yes, open: o.open})
+	}
+	fmt.Fprintf(w, "Results stay local. To see exactly what would be shared: inferometer upload %s --dry-run\nTo share: inferometer upload %s --server URL\n", o.out, o.out)
+	return nil
+}
+
+// askSource records which source tree the engine was built from (forks and feature branches are common).
+// Defaults: flags; else (interactive only) the git checkout of the local engine binary; else the catalog upstream repo.
+// With --yes, git-detected values are used only with --engine-repo auto (never upload unconfirmed data).
+func askSource(in *bufio.Reader, w io.Writer, run *schema.Run, o runOpts, g procinfo.Git) {
+	repo, branch, commit, tag := o.engineRepo, o.engineBranch, o.engineRef, o.engineTag
+	dirty := false
+	useGit := !o.yes || repo == "auto"
+	if repo == "auto" {
+		repo = ""
+	}
+	if useGit {
+		if repo == "" {
+			repo = g.Remote
+		}
+		if branch == "" {
+			branch = g.Branch
+		}
+		if commit == "" {
+			commit = g.Commit
+		}
+		if tag == "" {
+			tag = g.Tag
+		}
+		dirty = g.Dirty
+	} else if g.Remote != "" {
+		fmt.Fprintf(w, "note: engine runs from a git checkout (%s); pass --engine-repo auto to record it\n", g.Remote)
+	}
+	if repo == "" {
+		repo = upstreamRepo(run.Engine.Name)
+	}
+	if commit == "" {
+		commit = run.Engine.Commit
+	}
+	if !o.yes {
+		fmt.Fprintln(w, "Engine source (helps tell forks and branches apart; Enter keeps the value, '-' clears it):")
+		for {
+			repo = ask(in, w, "  repository URL (your fork, if any)", repo)
+			if repo == "-" {
+				repo = ""
+			}
+			if repo == "" || checkRepo(repo) == "" {
+				break
+			}
+			fmt.Fprintf(w, "  %s\n", checkRepo(repo))
+		}
+		branch = clearable(ask(in, w, "  branch", branch))
+		tag = clearable(ask(in, w, "  tag / version", tag))
+		commit = clearable(ask(in, w, "  commit", commit))
+		if dirty {
+			fmt.Fprintln(w, "  note: the engine's checkout has uncommitted changes; recorded as source_dirty")
+		}
+	} else if repo != "" && checkRepo(repo) != "" {
+		fmt.Fprintf(w, "warning: ignoring --engine-repo: %s\n", checkRepo(repo))
+		repo = ""
+	}
+	run.Engine.SourceURL, run.Engine.SourceBranch, run.Engine.SourceTag, run.Engine.SourceRef = repo, branch, tag, commit
+	run.Engine.SourceDirty = dirty && repo != ""
+}
+
+func clearable(s string) string {
+	if s == "-" {
+		return ""
+	}
+	return s
+}
+
+// checkRepo validates via the schema rules by round-tripping a minimal check.
+func checkRepo(u string) string {
+	r := schema.Run{Engine: schema.EngineInfo{SourceURL: u}}
+	if err := r.Validate(); err != nil {
+		var ve schema.ValidationErrors
+		if errors.As(err, &ve) {
+			for _, fe := range ve {
+				if fe.Field == "engine.source_url" {
+					return "repository URL " + fe.Msg
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// decideLocal answers "does the engine run on this machine?" automatically:
+//   - a host that isn't loopback or one of this machine's own addresses is remote;
+//   - otherwise (loopback is not proof: SSH tunnels, forwarded ports) a short generation is run and
+//     local GPU/CPU load is checked; no load while tokens stream => run remotely.
+//
+// Only an inconclusive probe asks the user (or, with --yes, assumes remote: never attach possibly-wrong hardware).
+func decideLocal(ctx context.Context, in *bufio.Reader, w io.Writer, o runOpts, a adapters.Adapter) bool {
+	switch strings.ToLower(o.engineLocal) {
+	case "yes", "y", "true":
+		return true
+	case "no", "n", "false":
+		return false
+	}
+	if !locality.HostIsThisMachine(o.endpoint) {
+		fmt.Fprintln(w, "Engine host is another machine: RUN REMOTELY (this machine's hardware is not recorded).")
+		return false
+	}
+	fmt.Fprintln(w, "Checking whether the engine runs on this machine (short generation, watching local GPU/CPU load) ...")
+	res := locality.Probe(ctx, a, locality.SystemSampler{R: execx.Real{}})
+	switch res.Verdict {
+	case locality.Local:
+		fmt.Fprintf(w, "Engine is local (%s).\n", res.Detail)
+		return true
+	case locality.Remote:
+		fmt.Fprintf(w, "RUN REMOTELY: %s, so the engine is likely behind a tunnel or on another host. This machine's hardware is not recorded (override: --engine-local yes).\n", res.Detail)
+		return false
+	}
+	if o.yes {
+		fmt.Fprintf(w, "Could not tell whether the engine is local (%s); treating as remote. Override: --engine-local yes.\n", res.Detail)
+		return false
+	}
+	ans := strings.ToLower(ask(in, w, "Could not tell automatically. Is the engine running on THIS machine? y/n", "n"))
+	return strings.HasPrefix(ans, "y")
+}
+
+// wantInspect asks before reading the process list / git checkout (opt-in, never with --yes alone).
+func wantInspect(in *bufio.Reader, w io.Writer, o runOpts) bool {
+	if o.inspectProcess {
+		return true
+	}
+	if o.yes {
+		return false
+	}
+	ans := strings.ToLower(ask(in, w,
+		"Identify the engine from the local process serving this port and its git checkout? Reads the process list and runs `git` in the engine's folder; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n", "n"))
+	return strings.HasPrefix(ans, "y")
+}
+
+// loadHardware reads `inferometer detect --json` output (plain Hardware or {hardware, microbench}).
+func loadHardware(path string) (schema.Hardware, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return schema.Hardware{}, fmt.Errorf("--hardware: %w", err)
+	}
+	var wrapped struct {
+		Hardware *schema.Hardware `json:"hardware"`
+	}
+	var hw schema.Hardware
+	if json.Unmarshal(b, &wrapped) == nil && wrapped.Hardware != nil {
+		hw = *wrapped.Hardware
+	} else if err := json.Unmarshal(b, &hw); err != nil {
+		return schema.Hardware{}, fmt.Errorf("--hardware: not detect output: %w", err)
+	}
+	if hw.CPU.Model == "" {
+		return schema.Hardware{}, fmt.Errorf("--hardware: missing cpu model; generate it with `inferometer detect --json`")
+	}
+	hw.Source = schema.HardwareImported
+	return hw, nil
+}
+
+// pickBackend chooses the engine backend and records where it came from. Precedence: an explicit
+// --engine-backend, then what the engine API reported, then the ggml libraries of the serving
+// process (opt-in), then the launch command.
+func pickBackend(flag, probe, libs, cmd string) (name, source string) {
+	switch {
+	case normalizeBackend(flag) != "":
+		return normalizeBackend(flag), schema.BackendSourceFlag
+	case normalizeBackend(probe) != "":
+		return normalizeBackend(probe), schema.BackendSourceProbe
+	case libs != "":
+		return libs, schema.BackendSourceLibs
+	case cmd != "":
+		return cmd, schema.BackendSourceFlag
+	}
+	return "", ""
+}
+
+func normalizeBackend(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch s {
+	case "hip", "hipblas", "amd":
+		return "rocm"
+	case "vk":
+		return "vulkan"
+	}
+	return s
+}
+
+// gpuCheckFor returns the other-GPU-work check for a local engine on locally detected hardware, else nil
+// (imported or remote hardware describes another machine's GPUs).
+func gpuCheckFor(local bool, hw schema.Hardware) func(context.Context, *schema.Hardware, string) {
+	if !local || hw.Source != schema.HardwareLocal {
+		return nil
+	}
+	return gpuWorkCheck
+}
+
+// buildProvenance assembles run.provenance (audit trail, never aggregated): the embedded engine profile
+// that matched, and in compare mode the verified manifest entry and the scrubbed argv that was executed.
+func buildProvenance(engineName string, o runOpts) *schema.Provenance {
+	p := &schema.Provenance{LaunchArgv: provenance.ScrubArgv(o.launchArgv)}
+	if cat, err := data.Load(); err == nil {
+		p.EngineProfile = provenance.Profile(cat, engineName)
+	}
+	if p.EngineProfile == nil && p.LaunchArgv == nil {
+		return nil
+	}
+	return p
+}

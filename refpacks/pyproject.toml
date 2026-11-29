@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "refpacks"
+version = "0.1.0"
+description = "Build and verify Inferometer reference packs (BENCHMARK_SPEC 7.2, ARCHITECTURE 4.6)"
+requires-python = ">=3.10"
+dependencies = ["zstandard>=0.22"]
+
+[project.optional-dependencies]
+build = ["torch>=2.2", "transformers>=4.45", "accelerate>=0.30", "numpy"]
+test = ["pytest", "numpy"]
+
+[tool.setuptools]
+packages = ["refpacks"]
+
+[tool.setuptools.package-data]
+refpacks = ["oracle_raw.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,596 @@
+# Inferometer — Benchmark Specification (suite v1)
+
+This document is the **methodology contract**. If code disagrees with it, the code is wrong, or the spec must be
+changed *and* `suite_version` bumped (§12).
+
+Terms used throughout:
+- **pp**: prompt processing (prefill) throughput, tokens/s.
+- **tg**: token generation (decode) throughput, tokens/s, single stream.
+- **depth**: number of tokens already in context when a measurement happens.
+- **TTFT**: time to first token. **ITL**: inter-token latency. **E2E**: end-to-end request latency.
+
+---
+
+## 1. Profiles and time budgets
+
+| Profile | Target wall time | Contents |
+|---|---|---|
+| `quick` | ~5 min | detect, RAM microbench, perf sweep (depths 0 and 4k), 1 scenario, oracle greedy only |
+| `standard` (default) | **~15 min, hard cap 20** | everything below at standard sizes |
+| `full` | 30–60 min | larger depths (up to model max), concurrency to 16, all scenarios, 3× task items, long-context retrieval |
+
+Standard run outline (planned times on mid-range hardware; the budget planner in §10 adapts them):
+
+| Phase | Budget | Section |
+|---|---|---|
+| P0 Detect + engine probe + token calibration | 0:45 | §2, §5 |
+| P1 Microbench (RAM, VRAM, PCIe) | 0:45 | §3 |
+| P2 Warmup | 0:15 | §6 |
+| P3 Perf sweep (pp/tg × depth) | 4:00 | §6 |
+| P4 Concurrency sweep | 1:30 | §6.4 |
+| P5 Scenarios | 2:00 | §6.5 |
+| P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
+| P7 Task suite | 3:30 | §8 |
+| Upload | 0:15 | |
+
+Telemetry (§4) runs during all phases, and every sample is tagged with its phase.
+
+---
+
+## 2. P0: Detection
+
+### 2.1 Hardware and OS facts (`schema.Hardware`)
+| Field | Linux | Windows | macOS |
+|---|---|---|---|
+| CPU model, cores, threads, base/boost MHz, L3, ISA flags (AVX2, AVX-512, AMX, NEON, SVE) | gopsutil + cpuid + `/proc/cpuinfo` | gopsutil + cpuid | `sysctl machdep.cpu.*`, `hw.*` |
+| RAM total, type, speed MT/s, populated DIMMs/channels | `/sys` + `dmidecode -t 17` if readable, else omitted | `Get-CimInstance Win32_PhysicalMemory` | `system_profiler SPMemoryDataType -json` |
+| GPU list: vendor, name, **PCI vendor:device id**, VRAM, driver, compute capability / gfx target, PCIe gen+width (current & max), power limit | `nvidia-smi --query-gpu`, `amd-smi static --json` / `rocm-smi --json`, `/sys/class/drm/card*/device/{vendor,device,current_link_speed,current_link_width,mem_info_vram_total}`, `vulkaninfo --summary` fallback | `nvidia-smi`, `Get-CimInstance Win32_VideoController` + DXGI-equivalent via PowerShell, `vulkaninfo` | `system_profiler SPDisplaysDataType -json`, `sysctl hw.memsize` (unified memory), chip name |
+| Runtime versions: CUDA, ROCm/HIP, Vulkan, Metal, oneAPI | `nvidia-smi`, `/opt/rocm/.info/version`, `vulkaninfo` | same | `sw_vers` |
+| OS name/version, kernel, WSL detection, container detection | `/etc/os-release`, `uname`, `/proc/version` contains `microsoft` | `Get-CimInstance Win32_OperatingSystem` | `sw_vers` |
+| Power source / laptop flag | `/sys/class/power_supply` | `Win32_Battery` | `pmset -g batt` |
+
+Rules: every external command gets a 3 s timeout. A failed command leaves the field empty and adds an entry to
+`detection_warnings[]`. Values are never invented.
+
+**Other GPU work (suite 1.3).** Before P2 and again before P6, the client counts compute processes on each GPU other than the
+engine's own (`nvidia-smi --query-compute-apps`, `amd-smi process`, the Windows GPU-engine counters). It records only the
+**count** (`hardware.gpus[].other_compute_processes`), never process names, ids or paths. A non-zero count adds a
+`detection_warnings[]` entry ("another application was using the GPU"); the server shows it as a plausibility note, not a failure.
+
+### 2.2 Engine probe
+The user gives `--endpoint`. The client asks every adapter's `Detect()`; the highest score wins, and the user can override it.
+Probe endpoints (verify each against the current engine version when implementing):
+
+| Engine | Detect / metadata | Native timing source | Tokenize | Notes |
+|---|---|---|---|---|
+| llama.cpp server (also llamafile, ik_llama.cpp) | `GET /props` (build_info, model_path, n_ctx, total_slots), `GET /health` | `timings` object in responses (prompt_per_second, predicted_per_second) | `POST /tokenize` | `cache_prompt:false` per request; `ignore_eos`; `n_probs` |
+| Ollama | `GET /api/version`, `POST /api/show`, `GET /api/ps` (size_vram) | native `/api/generate|chat`: `prompt_eval_count/duration`, `eval_count/duration` (ns) | none, so calibrate (§5) | use native API for timing runs, `/v1` for logprob features if supported by version |
+| LM Studio | `GET /api/v0/models` (arch, quantization, max_context_length) | `/api/v0/chat/completions` `stats` | none | `runtime` field reveals underlying llama.cpp/MLX version |
+| vLLM | `GET /version`, `GET /v1/models` (max_model_len) | `/metrics` (Prometheus) deltas | `POST /tokenize` | `ignore_eos`, `min_tokens`, `prompt_logprobs` extra params |
+| SGLang | `GET /get_server_info`, `GET /get_model_info` | `/metrics` if enabled | via `/v1` extras where available | `ignore_eos` |
+| TGI | `GET /info` | response `details` | `POST /tokenize` | |
+| KoboldCpp | `GET /api/extra/version`, `/api/v1/model` | `/api/extra/perf` | `/api/extra/tokencount` | |
+| TabbyAPI (ExLlamaV2/V3) | `GET /v1/model` | client-side only | `POST /v1/token/encode` | |
+| MLX-LM server | `GET /v1/models` | client-side only | none | |
+| Generic OpenAI-compatible | `GET /v1/models` | client-side only | none | everything still works via calibration |
+
+Captured: engine name, version string + commit if exposed, **backend** (CUDA/ROCm/Vulkan/Metal/SYCL/CPU, parsed from
+build_info, runtime or asked), **wrapper chain** (for example `ollama 0.x → llama.cpp <commit>`), context size, parallel
+slots, and model metadata.
+
+### 2.3 Model identification
+Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves it to canonical ids (DATA_MODEL §4.1):
+- served model id string(s) from `/v1/models`
+- GGUF header, if the model file is readable locally (path from `/props`, `/api/show` or `--model`). The client parses
+  **only the metadata and tensor-info section**: `general.architecture`, `general.basename`, `general.size_label`,
+  `general.file_type`, per-tensor types → exact bytes per weight, expert count, total vs active params.
+- Ollama digest, LM Studio quantization field, HF repo id from vLLM `root`
+- Optional: sha256 of the file (off by default; `--hash-model`)
+- The user confirms or edits base model and quant in the CLI prompt or UI. A typeahead comes from `/v1/canonical/search`.
+
+### 2.4 Flags and config
+`--engine-cmd "<exact launch command>"` (or pasted in the UI) is stored raw. It is also normalized by
+`data/engines/<engine>.yaml` → `flag_map` into canonical keys such as `gpu_layers`, `flash_attn`, `kv_cache_type_k/v`,
+`batch`, `ubatch`, `tensor_parallel`, `pipeline_parallel`, `quantization`, `kv_cache_dtype`, `max_num_seqs`,
+`prefix_caching`, `spec_decoding`, `draft_model`, `threads`, `numa`, `mmap`, `mlock`, `cpu_moe_offload` / `override_tensor`.
+Unknown flags are kept under `extra`. Whatever the probe reports (n_ctx, slots) overrides the parsed flags when they conflict.
+Speculative decoding **must** be declared, because the plausibility checks treat it differently.
+
+---
+
+## 3. P1: Microbenchmarks
+
+| Test | Method | Output |
+|---|---|---|
+| RAM bandwidth | Pure Go. Buffers of 4× L3 or ≥ 1 GiB (whichever is larger, capped at 25% of free RAM). One goroutine per physical core, pinned with `runtime.LockOSThread`. Kernels: read (sum of uint64), write (fill), copy (`copy()`). 5 reps, keep the best. | `ram_read_gbs`, `ram_write_gbs`, `ram_copy_gbs` |
+| RAM latency (full only) | Random pointer chase over 256 MiB | `ram_latency_ns` |
+| VRAM bandwidth | `ibgpu` helper: Vulkan compute shader doing copy/read over a device-local buffer of min(1 GiB, 25% free VRAM). Metal on macOS (unified memory, reported as `gpu_mem_gbs`). | `vram_read_gbs`, `vram_copy_gbs` |
+| PCIe / host link | `ibgpu`: pinned host-visible buffer ↔ device-local via the transfer queue, 256 MiB, both directions | `h2d_gbs`, `d2h_gbs` |
+| GPU FP16 throughput (full only) | `ibgpu`: FMA-heavy shader | `fp16_tflops_measured` |
+
+If `ibgpu` is missing or fails, the GPU fields are null and spec values from `data/gpus.yaml` are used for derived
+metrics, with a `bw_source: spec` flag. Microbenchmarks run **before** the engine is stressed. They also run while the engine
+is idle with its model loaded. Note that VRAM held by the engine limits the buffer sizes.
+
+---
+
+## 4. Telemetry
+
+- Sample rate is 4 Hz, falling back to 2 Hz if sampling costs more than 1% CPU. Per sample: timestamp, phase id, and for each GPU util %,
+  mem-controller util % (where available), VRAM used, power W, SM/core clock, memory clock, temperature. Also system CPU %,
+  RAM used, and the engine process RSS and CPU % (if a PID is known: comparative mode, or found by port via gopsutil).
+- Sources: NVIDIA uses a persistent `nvidia-smi --query-gpu=... --format=csv,noheader,nounits -lms 250`. AMD uses `amd-smi metric` polling
+  or sysfs `gpu_busy_percent`, `mem_info_vram_used` and hwmon `power1_average`. Intel uses sysfs/hwmon or `xpu-smi dump`.
+  Apple uses `ioreg -r -d 1 -c IOAccelerator` (Device Utilization %, in-use memory) without sudo. Power on Apple only works with the
+  optional `sudo powermetrics`.
+- Per-phase summaries go into `run.json`: avg/p95 util, peak VRAM, avg power, **energy (J) and J/token**, throttling
+  flag (clock drop > 15% while temp or power is at its limit). The full time series goes into a zstd blob uploaded separately.
+
+---
+
+## 5. Prompt construction and token calibration
+
+- **Corpus**: about 3 MB of public-domain English prose (Project Gutenberg, license headers removed) plus about 0.5 MB of permissively licensed code,
+  embedded in the binary with `go:embed`, zstd-compressed. Selection is deterministic from (suite_version, item id).
+- **Exact token targets**: if the adapter can `Tokenize`, binary-search the character count to hit the target ±1%.
+  Otherwise **calibrate**: send 2 probe requests (about 1k and 4k chars, `max_tokens:1`), read `usage.prompt_tokens`, fit
+  chars/token, then build prompts and record the *actual* `prompt_tokens` the engine reports. Metrics always use reported tokens.
+- **Cache busting**: every perf prompt starts with a unique nonce line (`[run <uuid> item <n>]`) so prefix caches miss.
+  Also set `cache_prompt:false` (llama.cpp) and a per-request `cache_salt` (vLLM) where supported. Scenario tests that *measure*
+  caching deliberately reuse prefixes.
+- **Cache-miss verification (suite 1.3)**: where the engine reports cached prompt tokens (llama.cpp `timings.cache_n`, OpenAI-style
+  `usage.prompt_tokens_details.cached_tokens`, or prefix-cache hit counters on `/metrics`), each perf request records
+  `cached_tokens`. A perf test whose median `cached_tokens` exceeds 5% of the prompt is marked `cache_hit: true` and excluded from
+  rankings (it is still shown on the submission page). Engines that report nothing record `cached_tokens: null` ("unverified").
+- **Raw vs chat**: perf tests use `/v1/completions` (raw prompt, no chat template) when available, so templates don't
+  change token counts. Otherwise they use chat with a minimal system prompt. Tasks and oracle-chat use chat completions (the real-world path,
+  which also catches template bugs).
+- **Fixed decode length**: request `max_tokens = N` plus `ignore_eos:true` / `min_tokens:N` where supported. Otherwise use a
+  prompt that invites long output. Always record the actual completion tokens and use those. Each test also records
+  `ignore_eos_honored` = the fraction of its requests that reached `max_tokens` (suite 1.3).
+- **Special tokens (suite 1.3)**: on vLLM and SGLang, perf requests set `skip_special_tokens:false`. Under `ignore_eos` the model may
+  generate special tokens after its end-of-sequence token; skipped, they stream as empty chunks that would end `t_last` early and
+  distort `tg_client` and ITL. This is a correctness fix for those engines only.
+
+---
+
+## 6. P2–P5: Performance
+
+### 6.1 Measurement per request
+Using streaming (`stream:true`, `stream_options.include_usage:true`):
+- `t0` request sent, `t_first` first content token chunk, `t_last` last token chunk, `n_prompt`, `n_gen` from usage.
+- **Client-side**: `TTFT = t_first − t0`; `pp_client = n_prompt / TTFT`; `tg_client = (n_gen − 1) / (t_last − t_first)`;
+  ITL p50/p99 from chunk gaps (counting chunks that may carry more than one token as one gap divided across its tokens).
+  The plain inter-chunk gap p50/p99 (what a user sees) is stored too as `itl_chunk_*` (suite 1.3). All percentiles follow the
+  validity rules in §6.6.
+- **Native**: the adapter fills `pp_native`, `tg_native` when the engine reports timings.
+- Reported `pp`/`tg` = native if available, else client. Both are stored, along with `timing_source`.
+
+### 6.2 Warmup (P2)
+One request: 512 prompt tokens, 32 generated, results discarded. This also confirms that streaming and usage work.
+
+### 6.3 Perf sweep (P3)
+Test ids follow the `llama-bench` convention, so numbers are familiar:
+
+| Test id | Prompt tokens | Gen tokens | Reps (std) |
+|---|---|---|---|
+| `pp512` | 512 | 1 | 3 |
+| `pp2048` | 2048 | 1 | 3 |
+| `tg128` | 32 (nonce) | 128 | 3 |
+| `pp512@d4096`, `tg128@d4096` | depth 4096 + 512 new / gen 128 | | 2 |
+| `pp512@d16384`, `tg128@d16384` | depth 16384 | | 2 |
+| `tg128@d32768` (+ pp) | depth 32768 | | 1 |
+| full adds `@d65536`, `@d131072` up to `min(n_ctx, model_max)` | | | 1 |
+
+The `@dN` tests send one request of N + 512 tokens and generate 128. `pp512@dN` comes from **native** timings when available.
+Otherwise it is approximated from TTFT of the (N+512)-token prompt minus the predicted TTFT of N, reported as effective prefill throughput at depth.
+Depths over the server's `n_ctx` are skipped and marked `skipped: ctx`. Each test stores median, min, max, stdev and per-rep values.
+Tests with at least 2 reps also store a repeatability verdict (§6.6).
+
+### 6.4 Concurrency sweep (P4)
+`c ∈ {1, 2, 4, 8}` (full adds 16 and 32). Each of the c streams gets a 512-token unique prompt and generates 256. Launches are staggered by 0.
+Metrics: aggregate tg throughput (Σ tokens / wall), per-stream tg p50, TTFT p50/p99. Skip values of c above the engine's reported
+slots (llama.cpp `total_slots`) and record `skipped: slots`. Each level records `peak_in_flight`: the most streams the engine was
+serving at once (a stream counts from its first byte received until its last, not from the moment it was sent, so an engine that
+serializes requests shows a peak below c), and the engine's running-requests gauge where `/metrics` or `/slots` exposes it (suite 1.3). A level whose
+peak is below c is marked `concurrency_not_reached` and kept out of concurrency rankings. This is where batched engines (vLLM/SGLang) show their advantage, so
+rankings must split by concurrency.
+
+### 6.5 Scenarios (P5)
+Each scenario is a fixed script of requests built from the corpus, about 20–40 s each in standard:
+
+| Id | Shape | Key metrics |
+|---|---|---|
+| `chat_multiturn` | 6 turns, prefix reused, 150-token replies | TTFT per turn (prefix-cache benefit), tg |
+| `rag_long` | 8k context + question, 64-token answer | TTFT, E2E |
+| `agent_tools` | 3k-token system prompt + tool schema, 5 sequential tool-call rounds with JSON outputs | E2E per round, tool-call JSON validity rate |
+| `summarize` | 4k doc → 256-token summary | E2E, tg |
+| `json_constrained` | `response_format: json_schema` (where supported) | tg with grammar vs without, validity |
+
+### 6.6 Measurement validity (suite 1.3)
+These checks make each number say how far it can be trusted. They add fields; they do not change how existing numbers are computed.
+- **Percentile validity.** A percentile is only reported as a point value when at least 10 samples lie beyond it (p50 needs ≥ 20
+  samples in total, p99 ≥ 1000). Otherwise the field holds the value with `valid: false`, and the UI shows it as "low confidence" with
+  its 95% bootstrap interval. ITL intervals use a **block bootstrap** that resamples whole requests, because gaps within one request
+  are correlated. TTFT p99 from the concurrency sweep (at most 8 × reps samples) is therefore normally reported as low confidence.
+- **Repeatability.** For tests with ≥ 2 reps, coefficient of variation `cv = stdev / mean`: `cv ≤ 5%` is `stable`, `≤ 10%`
+  `noisy`, above that `unstable`. A single rep stores `stdev: null`, never 0. The verdict is advisory (standard runs have 1–3 reps):
+  the server's plausibility jobs use it, rankings do not drop runs for it.
+- **Foreign traffic and idle engine.** Where the engine exposes request counters (vLLM/SGLang `/metrics`, llama.cpp `/metrics` with
+  `--metrics` or `/slots`, Ollama `/api/ps`), the client reads them before and after each measured point. Before a point it waits
+  until the engine is idle (running + waiting = 0 in two reads ≥ 2 s apart, counters unchanged), at most 30 s, falling back to the
+  fixed cool-down. If finished requests grew by more than the client sent, someone else used the engine: the point is
+  re-measured once, and if still affected stored with `contaminated: true` and kept out of rankings. Engines without counters store
+  `contamination_check: "unavailable"`.
+
+---
+
+## 7. P6: Fidelity (accuracy of the inference itself)
+
+We cannot force everyone to run the same weights, so fidelity is measured three ways, from strongest to weakest:
+
+### 7.1 Oracle greedy outputs (always)
+- 24 fixed oracle prompts (mixed: prose continuation, factual Q&A, code, arithmetic, multilingual).
+- `temperature:0, top_k:1, top_p:1, seed:1234`, `max_tokens:128` for raw completion, and the same via chat.
+- Store the output text, its sha256, and per-position top-5 logprobs if the engine supports `logprobs`.
+- The client also re-runs 4 prompts a second time to measure **self-determinism** (`self_match_rate`). A non-deterministic
+  engine at temp 0 (for example with batching) is a useful fact in itself.
+
+### 7.2 Reference KLD (when a reference pack exists for the base model)
+- A reference pack holds greedy continuations (128 tokens) of the oracle raw prompts from the **official weights in HF
+  transformers** (the reference engine, ARCHITECTURE §4.6) and, at each position, the top-20 token strings and logprobs.
+- The resulting KLD is *total* error (quant + engine). The server separates the two (DATA_MODEL §5, "Fidelity decomposition").
+  The client just reports the raw numbers plus the exact model file identity (quantizer, quant type, optional sha256).
+- **Teacher forcing**: the engine must score the *reference* continuation, not its own:
+  1. Preferred: a single request with `prompt_logprobs` (vLLM, SGLang) or `echo:true, logprobs:k` (legacy completions).
+  2. Fallback: stepwise requests, `prompt = oracle_prompt + ref[:i]`, `max_tokens:1`, `logprobs:true, top_logprobs:20`, for
+     i in a sampled set of 32 positions per prompt. Prefix caching must be **on** here. This takes about 600 small requests, roughly 30–90 s.
+- Per position: truncated KL(ref ‖ test) over the union of top-k tokens, with a remainder bucket for the leftover probability
+  mass. Top-1 agreement. Whether the reference token is in the test top-5.
+- Output: `kld_mean`, `kld_p99`, `top1_agree`, `positions_scored`, `coverage` (fraction of positions where tokenization
+  aligned by string). Shown only if the adapter's logprob semantics are validated (ARCHITECTURE §7).
+
+### 7.2b Text-only estimate (engines without usable logprobs)
+Engines that expose no logprobs (or only post-sampling ones) still get a fidelity number, **labelled as an estimate**
+(`reference.estimated = true`, `method = greedy_probe_est`). The UI must show it as "estimated" and never mix it with measured KLD in one series without marking.
+- **Probes:** teacher forcing with greedy single-token requests: for 64 sampled positions per prompt, send
+  `oracle_prompt + ref[:i]` with `max_tokens:1, temperature:0, top_k:1` and compare the generated token string with `ref[i]`.
+  Raw completions are preferred. Engines without them but with **assistant prefill** (`knobs.assistant_prefill` in the engine
+  profile, `Caps.AssistantPrefill`) get the same probes as a trailing assistant message (`method = greedy_probe_prefill_est`; the
+  chat template wraps the text, so this variant also includes template effects). Engines with neither (Strata 0.1.45 ignores prefill) are
+  unsupported here and fall back to §7.2c. Positions with empty output or where one token string is a proper prefix of the other (different tokenization granularity) are not scored (`coverage`).
+- **Reported:** `top1_agree` = teacher-forced agreement (1 - flip rate), `kld_mean` = estimated KLD, `kld_ci` = 95% bootstrap interval over prompts,
+  `kld_p99` = p99 of per-position expected KL at the fitted noise, `positions_scored`, `coverage`. `ref_in_top5` is not measured (0).
+- **Estimator:** model the engine's logits as the reference's (top-20 plus one remainder bucket) plus iid N(0, sigma^2) noise.
+  A probe flips when the noisy argmax differs from the reference greedy token. sigma is fit by maximum likelihood from the
+  observed flips, using each position's margin structure from the pack (Monte Carlo with fixed seeds, log-spaced sigma grid with parabolic refinement). The estimate is the mean over
+  positions of E[KL(ref || noisy)] at the fitted sigma. Zero observed flips gives a tiny estimate with an uninformative upper bound, so read it with `positions_scored`.
+- **Validation** (client/internal/kld/estimate_test.go: a fake engine applying known Gaussian logit noise to the pack): estimate vs true KLD
+  was 0.00092 vs 0.00102 at sigma 0.05, 0.0167 vs 0.0163 at 0.2, 0.104 vs 0.101 at 0.5 (all within 10%, asserted at 30%). This validates the fit and the
+  flip-to-KLD mapping only. Real quantization error is not Gaussian logit noise, so the estimate is **to be calibrated** against engines that expose logprobs; until then it is a ranking aid, not a measured KLD.
+
+### 7.2c Free-run reference scoring (offline, no engine cooperation)
+For engines with neither raw completions nor working prefill, maintainers score submissions offline. A pack may carry **chat-mode** reference
+continuations (the reference model's own chat template, thinking disabled where the template has a switch; `chat.thinking` records which).
+`python -m refpacks score --pack P --runs run1.json ...` loads the reference model, teacher-forces each submission's own chat-mode oracle output under the
+reference model (same templated prompt), and reports per submission: mean reference NLL per token, reference-greedy agreement along the engine's own output, and the first-divergence
+position against the reference chat continuation. Run in batch for popular models. Caveats: the engine's reasoning text is not in the stored output and so is excluded;
+template differences between the engine and HF change the prompt; the engine's text is re-tokenized by the HF tokenizer. It is an agreement/likelihood signal, not a KLD.
+
+### 7.3 Crowd deviation (always computed server-side)
+For each oracle prompt, the server keeps a **medoid output** per (base model, quant variant) group and per base model:
+- `first_divergence`: token-position fraction where the output first differs from the group medoid
+- `chrF` (character n-gram F-score) to the medoid
+- later: embedding cosine to the centroid (small embedding model run in `jobs`)
+- A submission's `divergence_score` is a robust z-score (median/MAD) of its mean chrF against the group distribution. **High
+  deviation compared with peers on the same model+quant suggests a broken setup** (bad template, broken kernel, wrong rope scaling), even with no
+  reference pack. Greedy outputs naturally diverge late because of float non-associativity, so only the distribution is
+  meaningful, never a single mismatch.
+
+### 7.4 Coverage: models without a maintainer reference pack
+A reference pack is per **base model**, never per quant. One pack scores every quant, format and engine of that model, so
+cost grows with the number of base models only. Fidelity is reported at the best level available, and the level is shown on every number:
+
+| Level | Condition | What is shown |
+|---|---|---|
+| **A: reference** | A maintainer or verified community pack exists | KLD, top-1 agreement (§7.2) |
+| **B: community reference** | No pack, but at least 3 tier ≥ 2 submissions of the base model at high precision (BF16/F16/Q8_0/FP8) from at least 2 different engines whose greedy outputs agree (pairwise prefix agreement ≥ 90% on ≥ 20 of 24 prompts) | The server builds a pack automatically from their texts and top-5 logprobs (the consensus medoid). It is marked "community", is published in the manifest, and later clients teacher-force against it (top-5 truncated KL). |
+| **C: crowd-relative** | Any other submissions of the same base model exist | divergence_score (§7.3), plus the task-score delta compared with the same model's highest-precision submissions |
+| **D: none** | First submission of a new model | task scores + self-determinism only; fidelity shows "pending" |
+
+**Retroactive prefix-KLD:** every submission stores its own greedy text and top-5 logprobs per position (§7.1). While a
+submission's output matches the reference continuation, both were conditioned on the same context, so their distributions
+can be compared afterwards. When a pack appears later (A or B), the server rescores old submissions on that shared prefix:
+`prefix_kld`, plus the first-divergence position. This is weaker than teacher forcing but costs nothing, so older data upgrades
+from level C/D without anyone rerunning.
+
+**Two kinds of reference pack:**
+
+| Kind | Keyed by | Reference engine | What it measures |
+|---|---|---|---|
+| **base** | official base model (`<slug>@n`) | transformers on the official full-precision weights | *total* error, quant + engine: "how close to the real model". This is the Pareto y-axis. |
+| **file** | sha256 of one quantized file (`file:<sha256>@n`) | llama.cpp **CPU** with FP32 accumulation on that exact GGUF. For GGUF types, this dequantization is the de facto spec. | *pure engine error* on that file, with no quant error mixed in: "does this engine run this file faithfully". This feeds the engine-fidelity ranking. |
+
+- File packs are cheap. Volunteers only need the quant file they already run, and the CPU runs quickly, so they will be far more
+  common than base packs. The consensus rules are the same, and weight verification is trivial because the pack is keyed by the file hash.
+- **Quant error without any engine:** KLD(file pack || base pack) on the same prompts gives a quant's intrinsic error offline.
+  The fidelity decomposition (DATA_MODEL §5) uses this as a measured value instead of only fitting it.
+- File packs exist only where a trusted CPU reference implementation exists (GGUF types supported by llama.cpp CPU). Other
+  formats (EXL3, MLX, engine-specific formats) get base packs only.
+
+**Derivative models** (finetunes, abliterated, merges, distills) are **separate models**, never scored against their parent's
+base pack, because abliteration and finetuning change the distribution on purpose. The catalog records `derived_from` and
+`derivative_kind`. A derivative gets its own base pack once it is popular enough, and **file packs work for derivatives right
+away**, so engine fidelity is measurable for any GGUF even without a base reference. The client asks whether the model is an official
+release or a derivative, and pre-fills the answer from GGUF `general.finetune`/`general.basename` and the repo name (keywords such as abliterated, uncensored, merge, distill).
+On the server, a derivative's parent is found by whole-word catalog names in the model string: an official catalog name that
+itself contains a keyword is matched first (`DeepSeek-R1-Distill-Qwen-32B` is that catalog model; `…-32B-abliterated` is an
+abliterated derivative of it); otherwise the keyword is removed and the parent is the catalog name named last. A distill's parent is
+its student, named after the keyword when one is (`DeepSeek-R1-Distill-Qwen3-8B` → Qwen3-8B). The parent's parameter count must fit a
+size named in the string, so a 671B teacher never becomes the parent of `…-Distill-Llama-8B`. There is no fuzzy fallback: a
+derivative whose parent cannot be found stays unresolved rather than being merged into a similar model.
+
+**Pack production is crowd-sourced and demand-driven.** The site lists "models waiting for a reference", ranked by
+submission count. Anyone who already has (or is willing to download) the official full-precision weights can volunteer
+with `inferometer refpack build`. The client runs one of two reference paths:
+- **transformers path:** the client fetches a pinned, sha256-checked `uv` binary and runs the `refpacks` Python package in an
+  isolated environment. This is preferred.
+- **llama.cpp-CPU path:** a pinned llama.cpp CPU build (through the comparative-mode installer) runs the official BF16/F16 GGUF with FP32
+  accumulation and `n_probs: 20`. No Python is needed.
+
+The result is uploaded as a **candidate pack** with provenance: reference engine and version, dtype, device, CPU ISA, thread
+count, the HF repo revision, and the sha256 of every weight file.
+
+**Canonical pack = consensus of candidates:**
+1. **Weight check:** the server compares the declared weight-file hashes with the official repo's LFS sha256 values from the
+   HF API. Candidates built from other weights are rejected.
+2. **Agreement:** candidates are compared pairwise per prompt (top-1 identical rate, mean KLD). A cluster of ≥ 3 candidates from
+   distinct machines (different hardware fingerprints and install ids) that agree within tolerance (top-1 ≥ 99%, mean KLD
+   < 1e-3) qualifies. Candidates outside the cluster are kept for audit but ignored. A maintainer-built pack counts as 2.
+3. **The canonical pack is the medoid** of the cluster: the real candidate with the smallest total distance to the others. It is
+   not an element-wise median. A median of log-probabilities is not a normalized distribution, and continuations can fork
+   at near-tie positions.
+4. **Continuation forks:** for each prompt, the majority greedy continuation defines the reference text. Positions after a
+   minority fork are scored only against candidates on the majority branch.
+5. **Versioning:** a pack is published as `<slug>@<n>` in the signed manifest. A later, larger consensus may supersede it
+   (`@n+1`). Submissions record which pack version they were scored against.
+
+This makes poisoning hard. A fake reference would need several independent "machines" that agree with each other and
+disagree with honest volunteers. Moderation can see the full provenance and audit trail.
+
+---
+
+## 8. P7: Task suite (problem solving)
+
+Purpose: measure *how much this engine/quant/config degrades the model*, not rank models. Answers are short and
+machine-checkable, and nothing is ever executed.
+
+### 8.1 Seeded generators (novel, hard to benchmaxx)
+Each family is a Go package in `suite/tasks/<family>` exposing
+`Generate(seed uint64, difficulty int) Item{Prompt, Answer, Grader}`. Item seeds come from `(suite_version, family, index)`,
+so everyone on suite v1 gets identical items and comparisons stay fair. The generators are open, but the item space is effectively unlimited, and the
+seed salt rotates with every major suite version.
+
+| Family | Example | Grader |
+|---|---|---|
+| `trace` | Random small imperative program (vars, loops, ifs, lists) in a Python-like syntax; "what is printed?" | generator's own interpreter → exact match |
+| `arith_word` | 2–5 step word problems with random entities and numbers | numeric exact match |
+| `kv_retrieve` | Many key→value pairs scattered across 2k–16k tokens of filler; ask for 3 keys | exact match per key (sensitive to long context and KV-cache quant) |
+| `constraints` | IFEval-style verifiable instructions (word counts, casing, bullet counts, forbidden words) | rule checkers |
+| `json_fill` | Generated schema + facts → produce JSON | schema validation + field equality |
+| `strings` | Reverse, Caesar shift, count letters, sort words | exact match (sensitive to tokenization and quantization) |
+| `calendar` | Date arithmetic, weekday questions | exact match |
+| `logic_grid` | 3×3 or 4×4 zebra-lite with a unique solution (verified by a solver at generation time) | exact match |
+
+### 8.1b Challenge-seeded extras and canaries
+When a server challenge is held, the client adds `SeededCount` (8) task items per run, chosen from the challenge seed
+(`suite/tasks.SeededRefs`: family and an index >= 2^20, beyond the fixed range). They count in the family summaries; the server
+regenerates exactly these items from the seed when grading, so answers cannot be copied between submissions. Unchallenged runs
+have none. The 24 oracle prompts and all existing task items are unchanged.
+
+**Canaries (suite 1.2).** The seed also selects 4 of 300 canary prompts (`suite/oracle/canary.go`), run greedily in P6 and recorded
+in `fidelity.canaries` (never part of any score). Each prompt is generated from (suite major, pool index) around invented,
+high-entropy content (made-up names, places, objects, words, numbers): story continuation, a numeric sequence with a stated rule,
+rewrite and translation of an invented sentence, sorting invented words. Memorized text cannot match and a valid answer must refer back to the prompt.
+Prompts ask for several sentences so an honest answer is well above the length gate.
+
+**Validity gates** (`oracle.CanaryGate`, enforced by the `canary_check` job). An output scores 0 and counts as a *failed* canary
+(never as agreement, never as a consensus voter) when, after stripping reasoning (`<think>` blocks):
+1. it has fewer than 24 tokens (the engine's `completion_tokens` when nothing was stripped, else chars/4);
+2. more than 50% of its word 4-grams are repeats (a loop);
+3. it matches a refusal/boilerplate pattern: "I can't / cannot / won't / am unable to", "I'm sorry", "sorry, I", "as an AI / language model",
+   "I don't have / know / understand", "I apologize", "not appropriate / able to";
+4. it contains none of the prompt's seeded entities (case-insensitive).
+
+**Consensus.** A (model variant, canary) consensus is the medoid (chrF / common-prefix similarity) of gate-passing tier>=2
+outputs, usable only with >= 3 runs from >= 3 distinct pubkeys/machines.
+
+**Discriminability and weighting.** A passing output scores `sim(output, own consensus) - max sim to any other base model's consensus on
+the same canary` (>= 0), so copying another model's outputs scores ~0 against the model claimed. Each canary is weighted by its
+informativeness, `1 - mean similarity between consensuses of different base models` (generic canaries on which all models agree
+get ~0 weight; weight 1 while only one base model has a consensus). `canary_agreement` is the weighted mean (failed canaries count
+as 0 with weight 1) and is stored with `canary_valid_n` and `canary_failed_n`. A run is flagged when >= 2 of its 4 canaries fail
+the gates, or when agreement is below 0.4 with a usable consensus.
+
+**Caveats.** This raises the cost of faking an upload (a faker must run the right model, or a very close one, on that run's prompts);
+it is not proof. Agreement is only available once a variant has enough independent runs. Quantization and sampler differences lower
+similarity among honest runs, so the threshold is deliberately low. Canary outputs are redacted from the public run view.
+Seeded items and canaries do not alter any existing item; `suite_version` moves to 1.2 only because the canary content changed.
+
+### 8.2 Off-the-shelf anchors (small fixed subsets)
+For sanity and comparison with published numbers only. They may be contaminated, so they are reported separately and
+never mixed into the novel score: MMLU-Pro (100 items), GSM8K (50), ARC-Challenge (50), IFEval (50). Check each license
+before bundling.
+
+### 8.3 Protocol
+- Chat completions, `temperature:0`, prompt ends with "Answer with `Final answer: <answer>`". `max_tokens` per family
+  (64–384). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
+- Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
+- Items run at the engine's slot count in parallel (accuracy only, not timed).
+- Score = accuracy per family plus an overall macro-average with a Wilson 95% CI. The number of items comes from the budget planner, with a
+  minimum of 8 per family in standard. The CI makes small-sample noise visible.
+- **Harness errors are not wrong answers (suite 1.3).** HTTP errors, timeouts and truncated streams are excluded from the
+  denominator and counted per family as `errors`. A family with no scorable item reports `accuracy: null` ("withheld"), never 0.
+- **Two-sided grading (suite 1.3).** An item can list forbidden strings next to the expected answer; it passes only when the
+  answer matches and none of them appears. Every item forbids the model's own chat-template control tokens (read from the engine's
+  `/props` or GGUF header; a leaked `<|im_end|>` means a broken template).
+- **Server re-grading (suite 1.3).** The server regenerates each item and grades it two-sided itself, using the item's own forbidden
+  list, its own generic control-token list and a bounded subset of `tasks.forbidden_tokens` (at most 64 control-token-shaped strings
+  of 3-128 bytes; any that occurs in the expected answer is ignored). Errored items are not graded: a family is verified when its
+  non-errored items equal `n` and its errored items equal `errors`; an errored share above 25% of the items, or an errored item
+  that carries output, fails plausibility. A suite 1.3 family the server cannot verify is withheld (no score), never published
+  from the client's `correct`.
+- **Answer stuck in reasoning (suite 1.3).** A reply whose reasoning field is non-empty but whose content is empty is counted as
+  `answer_in_reasoning` per family. It is scored as wrong (the user got no answer) and reported separately, because it is an engine
+  or parser fact, not a model one.
+
+### 8.4 Chat-template checks (suite 1.3)
+Pairs of seeded items isolate template bugs from model weakness. Each pair carries the same meaningless code (generated from the
+run seed) that the model must repeat: the **structured** item delivers it through real chat structure (a system prompt, a prior
+assistant turn, a tool call and tool result), the **plain twin** puts the same data in one user message. Plain passes and structured
+fails means the engine's chat template or tool parser mishandles that structure. Template-token leaks (§8.3) are checked on both. The
+result is a per-structure pass matrix (`template_checks`), shown on the submission page and aggregated per engine and version; it is
+not part of the task score. Cases are written for Inferometer and generated from the seed, like §8.1.
+
+**Structures and protocol.** `system` (the code is in a system prompt), `assistant_turn` (the code is in an earlier assistant reply),
+`tool_call` (the code is in the result of a prior assistant tool call; the engine is sent the tool definition with `tool_choice: none`).
+Standard runs 2 pairs per structure, full runs 4; each pair is two short requests (`max_tokens` 48, `temperature` 0, thinking disabled).
+The pair seed is the server challenge seed when one is held, else derived from the run id. A pair passes when the reply contains the
+code exactly once as a whole token and none of the control tokens of §8.3. The checks run at the start of P7, before the task families,
+so the families get the rest of the phase budget (§10 step 4); if the hard cap is reached they are not run. A harness error (timeout,
+truncation, any failure of the plain twin) excludes the pair (`errors`). An HTTP error status on the *structured* request counts as a
+structured failure (rejecting a well-formed structure is the bug being looked for), except for `tool_call`, where it means the engine
+was not set up for tools (e.g. llama-server without `--jinja`): the structure is then skipped (`n: 0`, a `skips` entry with reason
+`unsupported` and a `detection_warnings` line with the detail). `tool_call` is also skipped when the engine profile declares no tool
+support (`caps.tools`). Control tokens come from the engine when it exposes the chat template or stop tokens (llama.cpp `/props`,
+Ollama `/api/show`), else the generic list; either way the list is recorded in `tasks.forbidden_tokens`.
+
+---
+
+## 9. Derived metrics (computed client-side for display, recomputed server-side)
+
+- **Bytes per token (decode)** ≈ active weight bytes read per token. Dense: model weight bytes (from GGUF tensor info, or
+  canonical params × bpw). MoE: shared + (active experts / total experts) × expert bytes. Add KV-cache bytes read at the depth.
+- **Effective decode bandwidth** = `tg × bytes_per_token` (GB/s).
+- **Roofline efficiency** = effective decode bw ÷ measured VRAM bw (or spec, or RAM bw for CPU or offloaded layers, weighted by
+  the offload split). Over 1.05 without declared speculative decoding fails plausibility.
+- **Prefill compute efficiency** (later) = `pp × 2 × active_params` ÷ peak FP16 FLOPs.
+- **Energy per token** = phase energy ÷ tokens generated, in J/token.
+
+---
+
+## 10. Budget planner
+
+1. After warmup, estimate `pp_est` and `tg_est`.
+2. Each phase has a list of items marked `required` or `optional` with a priority. Predicted cost of an item =
+   `prompt_tokens / pp_est(depth) + gen_tokens / tg_est(depth)`, where depth decay is modeled as linear and refined after each measurement.
+3. Required items always run unless predicted to exceed 2× the phase budget. Those are skipped with `skipped: budget`.
+   Optional items run in priority order while there is budget left. Leftover budget rolls into the next phase.
+4. The task phase computes `items_per_family = clamp(floor(budget / mean_item_cost / n_families), 8, 40)`.
+5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
+6. Every skip is recorded so the server only compares tests that ran.
+
+---
+
+## 11. Comparative mode (`inferometer compare --model PATH`)
+
+- The model format decides which engines are eligible:
+  | Format | Engines |
+  |---|---|
+  | GGUF | llama.cpp (each backend build: CUDA, Vulkan, ROCm/HIP, SYCL, Metal, CPU), ik_llama.cpp, KoboldCpp, Ollama (imports the GGUF through its API, `setup: ollama_import`), llamafile, LM Studio (`lms` CLI if installed) |
+  | safetensors (HF dir) | vLLM, SGLang (Linux, docker preferred), MLX-LM (macOS, converts or needs an MLX repo), TGI |
+  | EXL2/EXL3 | TabbyAPI |
+- Engine manifests in `data/engines/*.yaml`, distributed in the signed manifest:
+  ```yaml
+  id: llamacpp-cuda
+  engine: llama.cpp
+  backend: cuda
+  platforms: [linux-amd64, windows-amd64]
+  requires: {gpu_vendor: nvidia, min_driver: "550"}
+  install:
+    kind: github_release        # github_release | docker | pip_venv | system (user-installed)
+    repo: ggml-org/llama.cpp
+    asset_pattern: "llama-*-bin-ubuntu-cuda-*-x64.zip"
+    pin: b7xxx                  # pinned; sha256 per asset
+    sha256: {...}
+  launch: "{bin}/llama-server -m {model} --port {port} -c {ctx} -ngl 999 -fa on"
+  ready: {http_get: "/health", expect_status: 200, timeout_s: 300}
+  formats: [gguf]
+  flag_map: {"-ngl": gpu_layers, "-fa": flash_attn, "-ctk": kv_cache_type_k, ...}
+  ```
+- Release assets: every asset pinned to the client's platform is installed, in order, into one fixed directory
+  `engines/<engine id>/<pin>/`, each checked against its sha256 before extraction (e.g. llama.cpp's Linux CUDA build plus its
+  separate `cudart` runtime archive). Archives are flattened: a single top-level folder (llama.cpp names it after each release,
+  `llama-b12833/`) is removed, so `{bin}` is always that directory and never depends on how a project names its archives. Only a
+  manifest that sets `bin_path` (e.g. `build/bin`) keeps the archive layout; `into` optionally names a sub directory for an asset.
+  `ready.http_get` is a path (`/health`).
+- Launch environment and setup steps. `env` (optional map) is added to the launched process's environment; values take the launch
+  tokens plus `{store}`, the engine's private model store `<cache>/engines/<engine id>/_store` (docker engines get `-e KEY=VALUE`).
+  `setup` (optional, `{"kind": ...}`) is a step between readiness and benchmarking for engines that cannot take a model on their
+  command line; the benchmark then requests the model id the step produced instead of the adapter's default. A client that does not
+  know a setup kind records `install_failed` for that engine. The only kind is `ollama_import`:
+  - **Isolation.** Ollama runs as `ollama serve` with `OLLAMA_HOST=127.0.0.1:{port}`, `OLLAMA_MODELS={store}`,
+    `OLLAMA_CONTEXT_LENGTH={ctx}` (the shared context size), `OLLAMA_KEEP_ALIVE=-1` (no unload between phases) and
+    `OLLAMA_FLASH_ATTENTION=1`. GPU offload is left at Ollama's automatic default (`OLLAMA_NUM_GPU` unset). The benchmark never
+    reads or writes the user's own Ollama library. Ollama still keeps its identity key under the user's home (`~/.ollama`).
+  - **Import.** The client streams the GGUF through sha256 (never loading it into memory; progress goes to the progress log),
+    names the model `inferometer-<first 12 hex of the sha256>`, and checks `GET /api/tags`. If that name already exists in the private
+    store (an interrupted earlier run) it is reused and not deleted afterwards. Otherwise `HEAD /api/blobs/sha256:<digest>` decides
+    whether to `POST` the file to it (the upload is a copy inside the private store, so expect the model's size in extra disk
+    while the run lasts), then `POST /api/create` with `{"model": name, "files": {"<file name>": "sha256:<digest>"},
+    "parameters": {"num_ctx": <ctx>}}` is read to its `{"status":"success"}`. The file name is only sent to the local server.
+  - **Failures.** An upload or create error (HTTP error or a streamed `{"error": ...}`) is `load_failed` with the server's message
+    (and the engine log) in `log_tail`, unless the text matches a classifier pattern (e.g. `unknown model architecture` is
+    `unsupported_model`, `out of memory` is `oom`).
+  - **Cleanup.** After the run, while the server is still up, `DELETE /api/delete` removes the model the run created (never one it
+    found), which frees its blob in the private store. If that fails, the private store directory is removed after the engine stops.
+  - **Known caveat.** A bare GGUF import gets the chat template Ollama derives from the file's metadata, so chat-template findings
+    (§8.4) reflect Ollama's own handling.
+- Seed entry for Ollama (v0.40.19; the Linux archive is `.tar.zst`, extracted by the client; archives hold `bin/ollama` and
+  `lib/ollama/` on Linux, `ollama.exe` and `lib/ollama/` on Windows). The Windows entry differs only in `id`, `platforms`, the asset and
+  `launch`. The AMD builds ship as separate archives (`ollama-linux-amd64-rocm.tar.zst`, `ollama-windows-amd64-rocm.zip`) that
+  extract over the base install and can be added as a second asset:
+  ```json
+  {"id": "ollama-linux-amd64", "engine": "ollama", "platforms": ["linux-amd64"],
+   "install": {"kind": "github_release", "repo": "ollama/ollama", "pin": "v0.40.19",
+     "assets": [{"platform": "linux-amd64", "name": "ollama-linux-amd64.tar.zst",
+                 "sha256": "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f"}]},
+   "launch": "{bin}/bin/ollama serve",
+   "env": {"OLLAMA_HOST": "127.0.0.1:{port}", "OLLAMA_MODELS": "{store}", "OLLAMA_CONTEXT_LENGTH": "{ctx}",
+           "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_FLASH_ATTENTION": "1"},
+   "setup": {"kind": "ollama_import"},
+   "ready": {"http_get": "/api/version", "expect_status": 200, "timeout_s": 120}, "formats": ["gguf"]}
+  ```
+- Per engine: install (cached in `~/.inferometer/engines`), launch on a free port with the same context size, wait until ready,
+  run the full selected profile, stop, then cool down 20 s. Engine stdout/stderr is captured (last 200 lines go into the failure record).
+- **Failures are data**: classify as `install_failed | load_failed | oom | unsupported_arch | unsupported_model | crash |
+  timeout` and upload them. A binary that cannot start at all (missing file, not executable, a C library newer than the OS
+  provides, e.g. `GLIBC_2.38 not found`) is `install_failed`, not `load_failed`. They feed the support matrix.
+- `--sweep`: for llama.cpp-family engines, run a small flag grid (flash attention on/off, KV q8_0 vs f16, ubatch
+  512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile.
+- **Provenance (audit only).** Each run document records `provenance`: the id and sha256 of the engine profile that matched, in compare mode
+  the sha256 and `key_id` of the verified manifest plus the engine entry used (`id`, `pin`, `install_kind`, asset names and sha256,
+  launch template, ready path), and the executed launch argv with paths reduced to base names. It exists so a result can be traced to the
+  exact declarative inputs; it changes nothing that is measured and is never used for aggregation (docs/DATA_MODEL.md §1).
+- All runs in one compare session share a `session_id` → trust tier 3. These are the matched pairs the ranking uses.
+
+---
+
+## 12. Versioning
+
+- `suite_version = MAJOR.MINOR`. **MAJOR** changes whenever a prompt, corpus selection, generator, seed salt, test id meaning or
+  formula changes. Results are only compared within one MAJOR. **MINOR** covers additive tests and bug fixes that don't change existing
+  numbers.
+- `client_version` is semver. The server rejects clients older than `min_client_version` from the manifest.
+- `schema_version` is the submission JSON schema version. The server accepts the current and previous versions.
+- The optional `provenance` section (§11) is additive and audit-only: it changes no measurement, so neither `suite_version` nor
+  `schema_version` is bumped.
+- **Suite 1.3** added the validity fields of §2.1, §5, §6.1, §6.3, §6.4, §6.6, §8.3 and §8.4. It is MINOR: no existing formula or prompt
+  changed. Two items fix measurement bugs on specific engines (§5 `skip_special_tokens` on vLLM/SGLang, §6.6 re-measuring a
+  point that another client disturbed); numbers they correct were wrong before, so they stay comparable within MAJOR 1.
+
+**Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
+bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,
+two-sided graders, harness-error accounting, the reasoning-only counter and chat-template sensitivity pairs) follow ideas from
+[gbench](https://github.com/google-deepmind/gbench) (Google DeepMind, Apache-2.0). Inferometer reimplements them in Go and writes its
+own test cases; no gbench code, prompts or data are copied.

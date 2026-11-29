@@ -1,0 +1,48 @@
+# Basalt (github.com/jesdga95/basalt): Blackwell-optimized engine, experts in RAM, NVFP4; started with `bin/basalt serve`; OpenAI + Anthropic.
+id: "basalt"
+engine: "basalt"
+name: "Basalt"
+repo_url: "https://github.com/jesdga95/basalt"
+core_engine: ""
+backends: ["cuda"]   # verify
+formats: ["safetensors"]   # verify
+probe: {detect: ["GET /v1/models owned_by"], native_timing: "none until verified", tokenize: "", notes: "no real responses captured; launch: bin/basalt serve"}
+install: null
+binaries: []
+positional_model: false
+bool_style: ""
+flag_map: {}
+negations: {}
+fixed: {}
+value_types: {}
+repeatable: []
+ignore: []
+env_map: {}
+implies: {}
+
+# UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
+# Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
+api:
+  detected_by: "GET /v1/models owned_by"
+  logprob_semantics: unknown   # verify
+  anthropic_messages_path: /v1/messages   # verify
+  detect:
+    rules:
+      - {get: /v1/models, when: [{path: "data[*].owned_by", regex: '(?i)basalt'}], score: 80}   # verify
+      - {get: /health, when: [{path: service, regex: '(?i)basalt'}], score: 80}   # verify
+  probe:
+    set_model: true
+    sources:
+      - {name: models, get: /v1/models, required: true}
+      - {name: health, get: /health}   # verify
+    fields:
+      served_ids: [{from: models, path: "data[*].id"}]
+      n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: false   # verify
+  knobs:
+    disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
+    thinking_always_on: possible
+  timings: {format: none}   # verify
+  caps: {max_slots: 0}

@@ -1,0 +1,29 @@
+# mlx_lm.server flags; verify names against the installed mlx-lm (decode/prompt concurrency are recent additions).
+id: "mlx-lm"
+engine: "mlx-lm"
+name: "MLX-LM"
+repo_url: "https://github.com/ml-explore/mlx-lm"
+core_engine: ""
+backends: ["metal", "cpu"]
+formats: ["mlx", "safetensors"]
+probe: {detect: ["GET /v1/models"], native_timing: "", tokenize: "", notes: "client-side timing only; calibrate tokens"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["mlx_lm.server", "mlx_lm", "server", "python", "python3"]
+positional_model: false
+bool_style: "bare switches"
+flag_map:
+  "--model": "model_file"
+  "--draft-model": "draft_model"
+  "--num-draft-tokens": "draft_max"
+  "--prompt-cache-size": "prompt_cache_size"
+  "--prompt-cache-bytes": "prompt_cache_bytes"
+  "--max-tokens": "max_tokens"
+  "--decode-concurrency": "parallel"
+  "--prompt-concurrency": "prompt_concurrency"
+negations: {}
+fixed: {}
+value_types: {model_file: "path", draft_model: "path", draft_max: "int", prompt_cache_size: "int", prompt_cache_bytes: "int", max_tokens: "int", parallel: "int", prompt_concurrency: "int"}
+repeatable: []
+ignore: ["--host", "--port", "--adapter-path", "--chat-template"]
+env_map: {}
+implies: {draft_model: "spec_decoding"}
