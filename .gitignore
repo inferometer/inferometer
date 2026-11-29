@@ -11,6 +11,7 @@ coverage.out
 *.test
 client/ui/dist/*
 !client/ui/dist/.keep
+/inferometer
 /client/inferometer
 client/cmd/inferometer/inferometer
 go.work.sum
