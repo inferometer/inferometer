@@ -240,6 +240,9 @@
         "slots": {
           "type": "integer"
         },
+        "gpu_layers_frac": {
+          "type": "number"
+        },
         "launch_cmd_raw": {
           "type": "string"
         },
@@ -363,6 +366,9 @@
           "type": "integer"
         },
         "context_length": {
+          "type": "integer"
+        },
+        "block_count": {
           "type": "integer"
         },
         "tensor_types": {

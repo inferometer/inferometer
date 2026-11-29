@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -119,6 +120,9 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	g := &schema.GGUFInfo{Architecture: arch, Name: str(show.ModelInfo, "general.name"), FileType: str(show.Details, "quantization_level"), SizeLabel: str(show.Details, "parameter_size")}
 	if arch != "" {
 		g.ContextLength = int(num(show.ModelInfo, arch+".context_length"))
+		if n := int(num(show.ModelInfo, arch+".block_count")); n > 0 {
+			g.BlockCount = n
+		}
 	}
 	g.ParamsTotal = int64(num(show.ModelInfo, "general.parameter_count"))
 	if qv := int(num(show.ModelInfo, "general.quantization_version")); qv > 0 {
@@ -136,8 +140,15 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 			if firstStr(m, "name", "model") != model {
 				continue
 			}
-			raw["size"] = num(m, "size")
-			raw["size_vram"] = num(m, "size_vram")
+			size, sizeVRAM := num(m, "size"), num(m, "size_vram")
+			raw["size"] = size
+			raw["size_vram"] = sizeVRAM
+			// Measured residency: the share of the loaded model that Ollama put in VRAM. This is the best
+			// available fraction (the engine reports no layer count), and 0 is a real CPU-only measurement.
+			if size > 0 && sizeVRAM >= 0 {
+				frac := math.Min(1, math.Max(0, sizeVRAM/size))
+				ei.GPULayersFrac = &frac
+			}
 			if d := str(m, "digest"); d != "" && mi.Evidence.OllamaDigest == "" {
 				mi.Evidence.OllamaDigest = d
 			}

@@ -64,7 +64,7 @@ func goldenRun() *Run {
 		Microbench: &Microbench{RAMReadGBs: fp(44.8), RAMWriteGBs: fp(31.2), RAMCopyGBs: fp(38.5), RAMLatencyNs: fp(68.3), VRAMReadGBs: fp(412.0),
 			VRAMCopyGBs: fp(398.5), H2DGBs: fp(12.1), D2HGBs: fp(12.6), FP16TFLOPS: fp(34.9), Tool: "ibgpu 0.1 vulkan", GPUMicroSource: "ibgpu"},
 		Engine: EngineInfo{Name: "llama.cpp", Version: "b7012", Commit: "abc1234", Backend: "cuda", WrapperChain: []WrapperLink{},
-			DetectedBy: "process", NCtx: 32768, Slots: 4,
+			DetectedBy: "process", NCtx: 32768, Slots: 4, GPULayersFrac: fp(1),
 			LaunchCmdRaw: "llama-server -m Qwen3.6-35B-A3B-Q4_K_M.gguf -ngl 99 -ncmoe 30 -fa on -c 32768 -np 4",
 			Flags:        map[string]any{"gpu_layers": 99, "n_cpu_moe": 30, "flash_attn": true, "ctx": 32768, "parallel": 4},
 			FlagsExtra:   map[string]any{}, SpecDecoding: false, LogprobSemantics: "raw"},
@@ -73,7 +73,7 @@ func goldenRun() *Run {
 				FileSHA256: "9b1d5f0e7c3a2d4b6e8f0a1c3d5e7f9b0a2c4e6f8b0d2f4a6c8e0b2d4f6a8c0e",
 				GGUF: &GGUFInfo{Architecture: "qwen3moe", Basename: "Qwen3.6", SizeLabel: "35B-A3B", FileType: "Q4_K_M",
 					WeightBytes: 21400000000, ParamsTotal: 35000000000, ParamsActive: 3300000000, ExpertsTotal: ip(128), ExpertsActive: ip(8),
-					ContextLength: 262144, TensorTypes: map[string]int64{"q4_K": 17200000000, "q6_K": 3900000000, "f32": 300000000}}},
+					ContextLength: 262144, BlockCount: 48, TensorTypes: map[string]int64{"q4_K": 17200000000, "q6_K": 3900000000, "f32": 300000000}}},
 			UserConfirmed: &ModelIdentity{BaseModel: "qwen3.6-35b-a3b", Quant: "Q4_K_M", Format: "gguf", Quantizer: "unsloth"},
 		},
 		Perf: []PerfResult{

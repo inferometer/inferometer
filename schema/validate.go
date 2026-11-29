@@ -269,6 +269,9 @@ func (r *Run) Validate() error {
 	}
 	v.nonNeg("engine.n_ctx", r.Engine.NCtx, maxDepth*4)
 	v.nonNeg("engine.slots", r.Engine.Slots, 100000)
+	if f := r.Engine.GPULayersFrac; f != nil && (*f < 0 || *f > 1) {
+		v.add("engine.gpu_layers_frac", "must be within 0..1")
+	}
 
 	// Model
 	if strings.ContainsAny(r.Model.Evidence.FileName, `/\`) {
@@ -283,6 +286,9 @@ func (r *Run) Validate() error {
 		}
 		if g.ParamsActive < 0 || g.ParamsActive > g.ParamsTotal {
 			v.add("model.evidence.gguf.params_active", "must be within 0..params_total")
+		}
+		if g.BlockCount < 0 {
+			v.add("model.evidence.gguf.block_count", "must not be negative")
 		}
 	}
 

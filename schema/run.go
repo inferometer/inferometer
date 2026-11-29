@@ -289,11 +289,15 @@ type EngineInfo struct {
 	// BackendSource records how Backend was determined: probe (engine API), libs (ggml-<backend>
 	// libraries next to the serving executable, opt-in process inspection), flag (--engine-backend or
 	// the launch command) or user (typed in the confirm step). Empty when Backend is empty or the run predates this field.
-	BackendSource    string         `json:"backend_source,omitempty"`
-	WrapperChain     []WrapperLink  `json:"wrapper_chain"` // outermost first, e.g. ollama -> llama.cpp
-	DetectedBy       string         `json:"detected_by,omitempty"`
-	NCtx             int            `json:"n_ctx,omitempty"`
-	Slots            int            `json:"slots,omitempty"`
+	BackendSource string        `json:"backend_source,omitempty"`
+	WrapperChain  []WrapperLink `json:"wrapper_chain"` // outermost first, e.g. ollama -> llama.cpp
+	DetectedBy    string        `json:"detected_by,omitempty"`
+	NCtx          int           `json:"n_ctx,omitempty"`
+	Slots         int           `json:"slots,omitempty"`
+	// GPULayersFrac is the fraction of the model's weights resident in GPU memory, in 0..1. It is nil when the
+	// engine cannot report it without guessing, and 0 means nothing is on the GPU (CPU-only decode) — not
+	// "fully offloaded". Additive metadata: it does not change schema_version or suite_version.
+	GPULayersFrac    *float64       `json:"gpu_layers_frac,omitempty"`
 	LaunchCmdRaw     string         `json:"launch_cmd_raw,omitempty"`
 	Flags            map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
 	FlagsExtra       map[string]any `json:"flags_extra,omitempty"` // unknown flags
@@ -347,19 +351,22 @@ type ModelEvidence struct {
 }
 
 type GGUFInfo struct {
-	Architecture  string           `json:"architecture"`
-	Name          string           `json:"name,omitempty"`          // general.name, e.g. "Ornith-1.5-9B"
-	Basename      string           `json:"basename,omitempty"`      // general.basename, e.g. "ornith-1.5"
-	SizeLabel     string           `json:"size_label,omitempty"`    // general.size_label, e.g. "9B"
-	QuantVersion  int              `json:"quant_version,omitempty"` // general.quantization_version
-	FileType      string           `json:"file_type,omitempty"`     // e.g. Q4_K_M
-	WeightBytes   int64            `json:"weight_bytes"`
-	ParamsTotal   int64            `json:"params_total"`
-	ParamsActive  int64            `json:"params_active"`
-	ExpertsTotal  *int             `json:"experts_total,omitempty"`
-	ExpertsActive *int             `json:"experts_active,omitempty"`
-	ContextLength int              `json:"context_length,omitempty"`
-	TensorTypes   map[string]int64 `json:"tensor_types,omitempty"` // ggml type name -> total bytes
+	Architecture  string `json:"architecture"`
+	Name          string `json:"name,omitempty"`          // general.name, e.g. "Ornith-1.5-9B"
+	Basename      string `json:"basename,omitempty"`      // general.basename, e.g. "ornith-1.5"
+	SizeLabel     string `json:"size_label,omitempty"`    // general.size_label, e.g. "9B"
+	QuantVersion  int    `json:"quant_version,omitempty"` // general.quantization_version
+	FileType      string `json:"file_type,omitempty"`     // e.g. Q4_K_M
+	WeightBytes   int64  `json:"weight_bytes"`
+	ParamsTotal   int64  `json:"params_total"`
+	ParamsActive  int64  `json:"params_active"`
+	ExpertsTotal  *int   `json:"experts_total,omitempty"`
+	ExpertsActive *int   `json:"experts_active,omitempty"`
+	ContextLength int    `json:"context_length,omitempty"`
+	// BlockCount is <arch>.block_count from the GGUF header (the number of transformer layers), 0 when absent.
+	// The client divides a llama.cpp-style -ngl value by it to report EngineInfo.GPULayersFrac.
+	BlockCount  int              `json:"block_count,omitempty"`
+	TensorTypes map[string]int64 `json:"tensor_types,omitempty"` // ggml type name -> total bytes
 }
 
 type ModelIdentity struct {

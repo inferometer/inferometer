@@ -78,6 +78,12 @@ Captured: engine name, version string + commit if exposed, **backend** (CUDA/ROC
 build_info, runtime or asked), **wrapper chain** (for example `ollama 0.x → llama.cpp <commit>`), context size, parallel
 slots, and model metadata.
 
+When the engine can report it without guessing, the probe also records **GPU layer fraction** (`gpu_layers_frac`, 0..1):
+Ollama's measured `size_vram / size`; a llama.cpp-family `-ngl` / `--n-gpu-layers` / `--gpulayers` value divided by the
+GGUF `block_count` (`-1`, `999` or `all` means every layer); 1.0 for vLLM/SGLang/TGI unless `--cpu-offload-gb` is set
+(`1 - offload_gb / weight_gb`); LM Studio's `--gpu off|max|ratio`. It is left empty when the value is unknown (including
+TabbyAPI/ExLlamaV2, Strata/PolyStrata, MLX and CPU-only runs); 0 means nothing is on the GPU, never "fully offloaded".
+
 ### 2.3 Model identification
 Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves it to canonical ids (DATA_MODEL §4.1):
 - served model id string(s) from `/v1/models`
