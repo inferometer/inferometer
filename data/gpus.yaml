@@ -1,4 +1,7 @@
 # GPU catalog (seed for gpu_models + gpu_pci_ids). Generated once, now hand-maintained.
+# This list is curated, not a whitelist: an adapter that matches no entry still gets a provisional, unverified
+# gpu_models row on the server (keyed by PCI id or normalized name) and keeps its runs off rankings until an admin
+# or three independent machines confirm it. Add a card here to give it specs and verified status.
 # spec_fp16_tflops convention: consumer GPUs = vendor/TechPowerUp shader FP16 (half) peak; datacenter (T4/A100/H100/L4/MI*)
 # = dense tensor/matrix FP16 peak without sparsity. Numbers are approximate; '# verify' marks values to double check.
 # vram_gb is null for unified-memory parts (Apple, APU/iGPU). pci_ids are lowercase vendor:device; an id shared by several
