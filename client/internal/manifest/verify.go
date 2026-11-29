@@ -18,21 +18,25 @@ import (
 	"time"
 )
 
+// PlaceholderKeyB64 is the all-zero key compiled into development builds. It verifies nothing; release
+// builds must override PublicKeyB64 (the release workflow fails if they do not).
+const PlaceholderKeyB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
 // PublicKeyB64 is the base64 ed25519 public key the client trusts. It is a PLACEHOLDER (all zero bytes,
 // which verifies nothing). Release builds override it:
 //
 //	go build -ldflags "-X github.com/inferometer/inferometer/client/internal/manifest.PublicKeyB64=<base64>" ./cmd/inferometer
 //
 // Generate a pair with `go run ./cmd/signmanifest keygen`.
-var PublicKeyB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+var PublicKeyB64 = PlaceholderKeyB64
 
 // ErrBadSignature is returned when the detached signature does not verify.
 var ErrBadSignature = errors.New("manifest signature verification failed")
 
 const maxManifestBytes = 8 << 20
 
-// DefaultKey decodes the compiled-in public key.
-func DefaultKey() (ed25519.PublicKey, error) { return ParsePublicKey(PublicKeyB64) }
+// DefaultKey decodes the compiled-in public key, refusing the development placeholder.
+func DefaultKey() (ed25519.PublicKey, error) { return ValidatePublicKeyB64(PublicKeyB64) }
 
 // ParsePublicKey decodes a base64 ed25519 public key.
 func ParsePublicKey(b64 string) (ed25519.PublicKey, error) {
@@ -41,6 +45,29 @@ func ParsePublicKey(b64 string) (ed25519.PublicKey, error) {
 		return nil, fmt.Errorf("invalid ed25519 public key")
 	}
 	return ed25519.PublicKey(raw), nil
+}
+
+// ValidatePublicKeyB64 decodes b64 and rejects the all-zero placeholder. Release verification uses it to
+// prove the binary was built with the production key, not the source-tree default.
+func ValidatePublicKeyB64(b64 string) (ed25519.PublicKey, error) {
+	key, err := ParsePublicKey(b64)
+	if err != nil {
+		return nil, err
+	}
+	if IsPlaceholder(key) {
+		return nil, fmt.Errorf("manifest public key is the placeholder (all zero bytes); build with -X .../manifest.PublicKeyB64=<production key>")
+	}
+	return key, nil
+}
+
+// IsPlaceholder reports whether key is the all-zero development placeholder (or empty).
+func IsPlaceholder(key ed25519.PublicKey) bool {
+	for _, b := range key {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Verify checks sig (base64 text or raw 64 bytes) over data and decodes + validates the manifest.
