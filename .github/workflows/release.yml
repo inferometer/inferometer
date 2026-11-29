@@ -37,6 +37,9 @@ jobs:
           # NOTE: platform signing (windows-sign / macos-notarize jobs) changes binary bytes; those jobs must
           # publish their own post-signing hashes, and the admin imports those into /v1/admin/official-builds.
       - name: Build provenance (SLSA) for every archive
+        # GitHub only offers artifact attestations to public repos (or paid plans); a private repo must not fail the
+        # release because of it. Once the repo is public this step starts producing attestations.
+        continue-on-error: true
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: "dist/*.tar.gz, dist/*.zip, dist/checksums.txt"
