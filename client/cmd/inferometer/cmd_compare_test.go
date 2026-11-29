@@ -108,7 +108,7 @@ func TestCompareEndToEnd(t *testing.T) {
 	oldD, oldH, oldT, oldP := detectAdapter, hardwareProbe, newTelemetry, extraPhases
 	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
 	hardwareProbe, newTelemetry, extraPhases = nil, nil, nil
-	detectAdapter = func(ctx context.Context, endpoint, m string) (adapters.Adapter, error) {
+	detectAdapter = func(ctx context.Context, endpoint, m, want string) (adapters.Adapter, error) {
 		return &quickAdapter{pp: 3000, tg: 80}, nil
 	}
 	_ = runner.P0
@@ -219,7 +219,7 @@ func TestCompareWithPrebuiltReference(t *testing.T) {
 	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
 	hardwareProbe, newTelemetry, extraPhases = nil, nil, nil
 	var seenPack, seenSHA string
-	detectAdapter = func(ctx context.Context, endpoint, m string) (adapters.Adapter, error) {
+	detectAdapter = func(ctx context.Context, endpoint, m, want string) (adapters.Adapter, error) {
 		seenPack = phases.ReferenceFilePack
 		return &quickAdapter{pp: 3000, tg: 80}, nil
 	}
@@ -353,7 +353,7 @@ func TestCompareKeepsGoingAfterSweepCrash(t *testing.T) {
 		return map[string]runner.Phase{runner.P6: cmdMarkerPhase{runner.P6}, runner.P7: cmdMarkerPhase{runner.P7}}
 	}
 	calls := 0
-	detectAdapter = func(ctx context.Context, endpoint, m string) (adapters.Adapter, error) {
+	detectAdapter = func(ctx context.Context, endpoint, m, want string) (adapters.Adapter, error) {
 		calls++
 		q := &quickAdapter{pp: 3000, tg: 80, slots: 8}
 		if calls == 1 {

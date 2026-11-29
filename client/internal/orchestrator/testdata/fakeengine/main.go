@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,6 +34,8 @@ func main() {
 	createErr := flag.String("create-error", "", "ollama mode: /api/create streams this error")
 	haveBlob := flag.Bool("have-blob", false, "ollama mode: every blob already exists")
 	haveModel := flag.String("have-model", "", "ollama mode: this model name already exists")
+	chatOnly := flag.Bool("chatonly", false, "emulate a llama.cpp-lookalike that only serves /v1/chat/completions (RustingStrata)")
+	reqlog := flag.String("reqlog", "", "chatonly mode: append 'METHOD path body' lines to this file")
 	_ = flag.Int("ctx", 0, "")
 	flag.Parse()
 	if *child {
@@ -62,8 +65,17 @@ func main() {
 	if *ollama {
 		(&fakeOllama{oplog: *oplog, createErr: *createErr, haveBlob: *haveBlob, models: map[string]bool{}, blobs: map[string]bool{}}).register(mux, *haveModel)
 	}
+	var chat *fakeChat
+	if *chatOnly {
+		chat = &fakeChat{reqlog: *reqlog}
+		chat.register(mux)
+	}
 	fmt.Println("listening")
-	http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", *port), mux)
+	var handler http.Handler = mux
+	if chat != nil {
+		handler = chat.wrap(mux)
+	}
+	http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", *port), handler)
 }
 
 type fakeOllama struct {
@@ -158,5 +170,83 @@ func (o *fakeOllama) register(mux *http.ServeMux, haveModel string) {
 		var req struct{ Model string }
 		json.NewDecoder(r.Body).Decode(&req)
 		delete(o.models, req.Model+":latest")
+	})
+}
+
+// fakeChat emulates a RustingStrata-like server: it mimics llama.cpp's /props (so naive detection says
+// llama.cpp), serves only /v1/chat/completions, and records every request so a test can prove which
+// routes the benchmark used.
+type fakeChat struct {
+	reqlog string
+}
+
+func (f *fakeChat) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body []byte
+		if r.Body != nil {
+			body, _ = io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		if f.reqlog != "" {
+			line := r.Method + " " + r.URL.Path
+			if len(body) > 0 {
+				line += " " + string(bytes.ReplaceAll(body, []byte("\n"), []byte(" ")))
+			}
+			if fh, err := os.OpenFile(f.reqlog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+				fmt.Fprintln(fh, line)
+				fh.Close()
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (f *fakeChat) register(mux *http.ServeMux) {
+	// A llama.cpp-shaped /props: enough for the llama.cpp adapter to score high and win detection.
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"default_generation_settings":{"n_ctx":8192,"n_parallel":4},`+
+			`"total_slots":4,"build_info":"b1234-abcdef0","model_path":"/tmp/fake.gguf"}`)
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Messages  []struct{ Content string } `json:"messages"`
+			MaxTokens int                        `json:"max_tokens"`
+		}
+		json.NewDecoder(r.Body).Decode(&b)
+		chars := 0
+		for _, m := range b.Messages {
+			chars += len(m.Content)
+		}
+		promptTokens := chars / 4
+		if promptTokens < 1 {
+			promptTokens = 1
+		}
+		n := b.MaxTokens
+		if n < 1 {
+			n = 1
+		}
+		const perToken = 5 * time.Millisecond
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl, _ := w.(http.Flusher)
+		io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`+"\n\n")
+		if fl != nil {
+			fl.Flush()
+		}
+		for i := 0; i < n; i++ {
+			time.Sleep(perToken)
+			io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":null}]}`+"\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+		genMs := float64(n) * perToken.Seconds() * 1000
+		promptMs := 50.0
+		fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],`+
+			`"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d},`+
+			`"timings":{"prompt_n":%d,"prompt_ms":%g,"prompt_per_second":%g,"predicted_n":%d,`+
+			`"predicted_ms":%g,"predicted_per_second":%g,"cache_n":0}}`+"\n\n",
+			promptTokens, n, promptTokens+n, promptTokens, promptMs, float64(promptTokens)/promptMs*1000,
+			n, genMs, float64(n)/genMs*1000)
+		io.WriteString(w, "data: [DONE]\n\n")
 	})
 }
