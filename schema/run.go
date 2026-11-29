@@ -327,8 +327,9 @@ type EngineInfo struct {
 	Backend     string `json:"backend,omitempty"` // cuda, rocm, vulkan, metal, sycl, cpu
 	// BackendSource records how Backend was determined: probe (engine API), libs (ggml-<backend>
 	// libraries next to the serving executable; the default path reads their names, identity and git
-	// stay behind --inspect-process), flag (--engine-backend or the launch command) or user (typed in
-	// the confirm step). Empty when Backend is empty or the run predates this field.
+	// stay behind --inspect-process), flag (--engine-backend or the launch command), user (typed in
+	// the confirm step) or manifest (compare: the launched entry's declared backend). Empty when Backend
+	// is empty or the run predates this field.
 	BackendSource string        `json:"backend_source,omitempty"`
 	WrapperChain  []WrapperLink `json:"wrapper_chain"` // outermost first, e.g. ollama -> llama.cpp
 	DetectedBy    string        `json:"detected_by,omitempty"`
@@ -361,10 +362,11 @@ type EngineInfo struct {
 
 // Values of EngineInfo.BackendSource.
 const (
-	BackendSourceProbe = "probe"
-	BackendSourceLibs  = "libs"
-	BackendSourceFlag  = "flag"
-	BackendSourceUser  = "user"
+	BackendSourceProbe    = "probe"
+	BackendSourceLibs     = "libs"
+	BackendSourceFlag     = "flag"
+	BackendSourceUser     = "user"
+	BackendSourceManifest = "manifest" // compare: the manifest entry declares the build's backend
 )
 
 type WrapperLink struct {

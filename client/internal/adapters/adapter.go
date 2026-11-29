@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/inferometer/inferometer/data"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -241,4 +243,38 @@ func Get(name string) (Factory, bool) {
 	defer regMu.RUnlock()
 	f, ok := registry[name]
 	return f, ok
+}
+
+// ForEngine resolves an engine selected by the manifest (catalog id, engine or display name) to its
+// registered adapter without probing the endpoint. A fork or wrapper with no `api:` profile of its own
+// inherits its core engine's adapter (llamafile -> llama.cpp).
+func ForEngine(name string) (Factory, bool) {
+	if name == "" {
+		return nil, false
+	}
+	if f, ok := Get(name); ok {
+		return f, true
+	}
+	cat, err := data.Load()
+	if err != nil {
+		return nil, false
+	}
+	id := strings.ReplaceAll(strings.ToLower(name), ".", "")
+	for _, e := range cat.Engines {
+		if e.ID != id && !strings.EqualFold(e.Engine, name) && !strings.EqualFold(e.Name, name) {
+			continue
+		}
+		if f, ok := Get(e.Engine); ok {
+			return f, true
+		}
+		if e.CoreEngine != "" {
+			for _, c := range cat.Engines {
+				if c.ID == e.CoreEngine || strings.EqualFold(c.Engine, e.CoreEngine) {
+					return Get(c.Engine)
+				}
+			}
+		}
+		return nil, false
+	}
+	return nil, false
 }

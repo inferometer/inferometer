@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/client/internal/runner"
 	"github.com/inferometer/inferometer/schema"
@@ -115,7 +117,11 @@ func TestCompareUsesCatalogAdapterNotLlamaDetection(t *testing.T) {
 
 	oldD, oldH, oldT, oldP := detectAdapter, hardwareProbe, newTelemetry, extraPhases
 	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
-	detectAdapter = defaultDetectAdapter // the real selection path, no per-test stub
+	// Compare launched the engine from the manifest, so it must never detect it.
+	detectAdapter = func(context.Context, string, string, string) (adapters.Adapter, error) {
+		t.Error("compare called detection; it must use the manifest's catalog adapter")
+		return nil, fmt.Errorf("detection must not run in compare")
+	}
 	hardwareProbe, newTelemetry = nil, nil
 	// Keep P0 (probe + calibration) and P2 (warmup) real; the rest is not what this test measures.
 	extraPhases = func() map[string]runner.Phase {
@@ -153,6 +159,9 @@ func TestCompareUsesCatalogAdapterNotLlamaDetection(t *testing.T) {
 	if run.Engine.Name != "rustingstrata" {
 		t.Errorf("engine.name = %q, want rustingstrata", run.Engine.Name)
 	}
+	if run.Engine.Backend != "cpu" || run.Engine.BackendSource != schema.BackendSourceManifest {
+		t.Errorf("engine backend = %q (%s), want cpu from the manifest", run.Engine.Backend, run.Engine.BackendSource)
+	}
 	if run.Provenance == nil || run.Provenance.EngineProfile == nil || run.Provenance.EngineProfile.ID != "rustingstrata" {
 		t.Errorf("engine profile provenance = %+v, want rustingstrata", run.Provenance)
 	}
@@ -168,6 +177,9 @@ func TestCompareUsesCatalogAdapterNotLlamaDetection(t *testing.T) {
 		}
 		parts := strings.SplitN(line, " ", 3)
 		path := parts[1]
+		if path == "/props" {
+			t.Errorf("compare probed /props; it must not detect the engine: %s", line)
+		}
 		if path == "/v1/completions" {
 			t.Errorf("request reached /v1/completions: %s", line)
 		}

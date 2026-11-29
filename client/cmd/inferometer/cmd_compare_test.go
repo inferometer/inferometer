@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,11 +106,13 @@ func TestCompareEndToEnd(t *testing.T) {
 	os.WriteFile(mp, data, 0o644)
 	os.WriteFile(mp+".sig", []byte(manifest.Sign(data, priv)), 0o644)
 
-	oldD, oldH, oldT, oldP := detectAdapter, hardwareProbe, newTelemetry, extraPhases
-	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
+	oldA, oldH, oldT, oldP := manifestAdapter, hardwareProbe, newTelemetry, extraPhases
+	defer func() { manifestAdapter, hardwareProbe, newTelemetry, extraPhases = oldA, oldH, oldT, oldP }()
 	hardwareProbe, newTelemetry, extraPhases = nil, nil, nil
-	detectAdapter = func(ctx context.Context, endpoint, m, want string) (adapters.Adapter, error) {
-		return &quickAdapter{pp: 3000, tg: 80}, nil
+	manifestAdapter = func(string) (adapters.Factory, bool) {
+		return func(_, _ string, _ *http.Client) adapters.Adapter {
+			return &quickAdapter{pp: 3000, tg: 80}
+		}, true
 	}
 	_ = runner.P0
 
@@ -215,17 +218,16 @@ func TestCompareWithPrebuiltReference(t *testing.T) {
 	os.WriteFile(mp, data, 0o644)
 	os.WriteFile(mp+".sig", []byte(manifest.Sign(data, priv)), 0o644)
 
-	oldD, oldH, oldT, oldP := detectAdapter, hardwareProbe, newTelemetry, extraPhases
-	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
+	oldA, oldH, oldT, oldP := manifestAdapter, hardwareProbe, newTelemetry, extraPhases
+	defer func() { manifestAdapter, hardwareProbe, newTelemetry, extraPhases = oldA, oldH, oldT, oldP }()
 	hardwareProbe, newTelemetry, extraPhases = nil, nil, nil
-	var seenPack, seenSHA string
-	detectAdapter = func(ctx context.Context, endpoint, m, want string) (adapters.Adapter, error) {
-		seenPack = phases.ReferenceFilePack
-		return &quickAdapter{pp: 3000, tg: 80}, nil
+	var seenPack string
+	manifestAdapter = func(string) (adapters.Factory, bool) {
+		return func(_, _ string, _ *http.Client) adapters.Adapter {
+			seenPack = phases.ReferenceFilePack
+			return &quickAdapter{pp: 3000, tg: 80}
+		}, true
 	}
-	// the wrapper installed by runCompare must add the hash on Probe
-	probeHook := detectAdapter
-	_ = probeHook
 
 	var buf bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -235,12 +237,20 @@ func TestCompareWithPrebuiltReference(t *testing.T) {
 		engineBin: map[string]string{"good": bin, "other": bin}, key: pub, readyInterval: 20 * time.Millisecond,
 		refPack: "/packs/x.json.zst", refKind: "file", refPackID: "local:abc", refFileSHA: "abc",
 	})
-	_ = seenSHA
 	if err != nil {
 		t.Fatalf("%v\n%s", err, buf.String())
 	}
 	if seenPack != "/packs/x.json.zst" {
 		t.Errorf("pack not passed to the scorer: %q", seenPack)
+	}
+	// hashedAdapter now wraps the manifest adapter, so the file pack's sha reaches model evidence.
+	if b, err := os.ReadFile(filepath.Join(dir, "out", "good.run.json")); err == nil {
+		var r schema.Run
+		if json.Unmarshal(b, &r) == nil && r.Model.Evidence.FileSHA256 != "abc" {
+			t.Errorf("model evidence file sha = %q, want abc", r.Model.Evidence.FileSHA256)
+		}
+	} else {
+		t.Error(err)
 	}
 	if phases.ReferenceFilePack != "" {
 		t.Error("phases.ReferenceFilePack not restored")
@@ -346,20 +356,22 @@ func TestCompareKeepsGoingAfterSweepCrash(t *testing.T) {
 	os.WriteFile(mp, data, 0o644)
 	os.WriteFile(mp+".sig", []byte(manifest.Sign(data, priv)), 0o644)
 
-	oldD, oldH, oldT, oldP := detectAdapter, hardwareProbe, newTelemetry, extraPhases
-	defer func() { detectAdapter, hardwareProbe, newTelemetry, extraPhases = oldD, oldH, oldT, oldP }()
+	oldA, oldH, oldT, oldP := manifestAdapter, hardwareProbe, newTelemetry, extraPhases
+	defer func() { manifestAdapter, hardwareProbe, newTelemetry, extraPhases = oldA, oldH, oldT, oldP }()
 	hardwareProbe, newTelemetry = nil, nil
 	extraPhases = func() map[string]runner.Phase {
 		return map[string]runner.Phase{runner.P6: cmdMarkerPhase{runner.P6}, runner.P7: cmdMarkerPhase{runner.P7}}
 	}
 	calls := 0
-	detectAdapter = func(ctx context.Context, endpoint, m, want string) (adapters.Adapter, error) {
-		calls++
-		q := &quickAdapter{pp: 3000, tg: 80, slots: 8}
-		if calls == 1 {
-			q.failConcOver = 2 // engine A dies at c=4
-		}
-		return q, nil
+	manifestAdapter = func(string) (adapters.Factory, bool) {
+		return func(_, _ string, _ *http.Client) adapters.Adapter {
+			calls++
+			q := &quickAdapter{pp: 3000, tg: 80, slots: 8}
+			if calls == 1 {
+				q.failConcOver = 2 // engine A dies at c=4
+			}
+			return q
+		}, true
 	}
 
 	out := filepath.Join(dir, "out")
