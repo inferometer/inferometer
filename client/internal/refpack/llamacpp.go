@@ -42,8 +42,8 @@ type CompletionRequest struct {
 	Prompt            string  `json:"prompt"`
 	NPredict          int     `json:"n_predict"`
 	Temperature       float64 `json:"temperature"`
-	TopK              int     `json:"top_k"`
-	TopP              float64 `json:"top_p"`
+	TopK              int     `json:"top_k,omitempty"` // <= 0 = server default, never send 0
+	TopP              float64 `json:"top_p,omitempty"` // <= 0 = server default, never send 0
 	Seed              int     `json:"seed"`
 	NProbs            int     `json:"n_probs"`
 	PostSamplingProbs bool    `json:"post_sampling_probs"`
@@ -84,6 +84,14 @@ func HTTPCompleter(base string, hc *http.Client) Completer {
 		hc = &http.Client{Timeout: 2 * time.Hour}
 	}
 	return func(ctx context.Context, req CompletionRequest) (*CompletionResponse, error) {
+		// Normalise sampling: 0/negative means "use the server default", so the omitempty tags drop it.
+		// A strict server (TGI-style validation) rejects top_p <= 0 instead of treating it as unset.
+		if req.TopK < 0 {
+			req.TopK = 0
+		}
+		if req.TopP < 0 {
+			req.TopP = 0
+		}
 		b, _ := json.Marshal(req)
 		r, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/completion", bytes.NewReader(b))
 		if err != nil {

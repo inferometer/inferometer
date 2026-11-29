@@ -57,6 +57,34 @@ func TestSHA256FileStreaming(t *testing.T) {
 	}
 }
 
+// The llama-server /completion body must never carry top_p/top_k of 0: 0 means "unset" and strict
+// servers reject it. Positive values are preserved.
+func TestHTTPCompleterOmitsNonPositiveSampling(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := HTTPCompleter(srv.URL, nil)
+
+	if _, err := c(context.Background(), CompletionRequest{Prompt: "p", NPredict: 1, TopK: 0, TopP: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["top_p"]; ok {
+		t.Fatalf("body carried top_p: %v", body["top_p"])
+	}
+	if _, ok := body["top_k"]; ok {
+		t.Fatalf("body carried top_k: %v", body["top_k"])
+	}
+	if _, err := c(context.Background(), CompletionRequest{Prompt: "p", NPredict: 1, TopK: 1, TopP: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if body["top_p"] != float64(1) || body["top_k"] != float64(1) {
+		t.Fatalf("positive sampling fields were lost: %v", body)
+	}
+}
+
 func TestConvertPositions(t *testing.T) {
 	pos, err := ConvertPositions(loadFixture(t), 20)
 	if err != nil {

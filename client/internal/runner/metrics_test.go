@@ -238,7 +238,7 @@ func TestRecordPerfMarksUnusableMeasurement(t *testing.T) {
 	// No prompt tokens, no generated tokens, no native timing: neither pp nor tg is measurable.
 	rep, smp := MeasureSamples(measuredGen(0, 0, 0, 0, nil), MeasureOpts{})
 	it := Item{ID: "tg128", Tests: []string{"tg128"}, Kind: "tg", GenTokens: 128}
-	env.recordPerf(it, []schema.Rep{rep}, []Samples{smp}, schema.ContamUnavailable, false)
+	env.recordPerf(it, []schema.Rep{rep}, []Samples{smp}, nil, schema.ContamUnavailable, false)
 
 	if len(env.Run.Perf) != 1 {
 		t.Fatalf("perf results = %d, want 1", len(env.Run.Perf))
@@ -272,7 +272,7 @@ func TestRecordPerfKeepsClientFallback(t *testing.T) {
 	res := measuredGen(512, 8, 1000, 50, nativeTiming(118500, 1e6, 512, 8))
 	rep, smp := MeasureSamples(res, MeasureOpts{})
 	it := Item{ID: "tg128", Tests: []string{"tg128"}, Kind: "tg", GenTokens: 128}
-	env.recordPerf(it, []schema.Rep{rep}, []Samples{smp}, schema.ContamUnavailable, false)
+	env.recordPerf(it, []schema.Rep{rep}, []Samples{smp}, nil, schema.ContamUnavailable, false)
 
 	pr := env.Run.Perf[0]
 	if pr.Skipped != nil {
@@ -287,6 +287,42 @@ func TestRecordPerfKeepsClientFallback(t *testing.T) {
 	}
 	if noUsablePerf(env.Run.Perf) {
 		t.Error("client fallback is a usable measurement")
+	}
+}
+
+// A spread that survives the retry budget must be an explicit unstable skip, not a wild median. When the
+// hard cap is the reason, the skip reason is "budget" so the run says why the extra reps did not happen.
+func TestRecordPerfSkipsUnstableSpread(t *testing.T) {
+	env := &Env{Run: &schema.Run{
+		Perf: []schema.PerfResult{}, Skips: []schema.Skip{},
+		Hardware: schema.Hardware{DetectionWarnings: []string{}},
+	}}
+	rep := schema.Rep{PromptTokens: 32, GenTokens: 128, TGClient: 40}
+	it := Item{ID: "tg128", Tests: []string{"tg128"}, Kind: "tg", GenTokens: 128}
+	why := "spread 100% over 2 reps (median 40.0 tok/s); time cap reached before an extra rep"
+	env.recordPerf(it, []schema.Rep{rep, rep}, []Samples{{}, {}}, map[string]string{"tg": why}, schema.ContamUnavailable, false)
+
+	if len(env.Run.Perf) != 1 {
+		t.Fatalf("perf results = %d, want 1", len(env.Run.Perf))
+	}
+	pr := env.Run.Perf[0]
+	if pr.Skipped == nil || *pr.Skipped != schema.SkipBudget {
+		t.Fatalf("skipped = %v, want %q", pr.Skipped, schema.SkipBudget)
+	}
+	if pr.TG != nil {
+		t.Errorf("unstable test published tg %+v", pr.TG)
+	}
+	if pr.Repeatability != schema.RepUnstable {
+		t.Errorf("repeatability = %q, want %q", pr.Repeatability, schema.RepUnstable)
+	}
+	if len(pr.Reps) != 2 {
+		t.Errorf("partial reps must be kept for audit, got %d", len(pr.Reps))
+	}
+	if len(env.Run.Skips) != 1 || env.Run.Skips[0].Reason != schema.SkipBudget {
+		t.Errorf("skips = %+v", env.Run.Skips)
+	}
+	if text := strings.Join(env.Run.Hardware.DetectionWarnings, "\n"); !strings.Contains(text, "unstable measurement") || !strings.Contains(text, "time cap") {
+		t.Errorf("warning does not explain the unstable skip: %v", env.Run.Hardware.DetectionWarnings)
 	}
 }
 

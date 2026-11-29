@@ -343,6 +343,67 @@ func TestGenericDetect(t *testing.T) {
 	}
 }
 
+// A zero sampling value is "unset", not a request for nucleus 0. TGI answers 400 for top_p <= 0, so
+// every serialisation path must omit it (the final body is sanitised after profile knobs and Extra).
+func TestSamplingNeverSerialisesZero(t *testing.T) {
+	routes := map[string]http.HandlerFunc{
+		"/v1/chat/completions": fx(t, "llamacpp/chat_stream.sse", "text/event-stream"),
+		"/v1/completions":      fx(t, "llamacpp/chat_stream.sse", "text/event-stream"),
+	}
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	cases := []struct {
+		name string
+		req  GenRequest
+	}{
+		{"zero", GenRequest{Messages: msgs, MaxTokens: 1}},
+		{"negative", GenRequest{Messages: msgs, MaxTokens: 1, TopP: -1, TopK: -2}},
+		{"extra zero", GenRequest{Messages: msgs, MaxTokens: 1, Extra: map[string]any{"top_p": 0, "top_k": 0}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t, routes)
+			a := mkAd(t, "generic", f.URL, "m")
+			if _, err := a.Complete(context.Background(), tc.req); err != nil {
+				t.Fatal(err)
+			}
+			b := f.last("/v1/chat/completions")
+			if _, ok := b["top_p"]; ok {
+				t.Fatalf("body carried top_p: %v", b["top_p"])
+			}
+			if _, ok := b["top_k"]; ok {
+				t.Fatalf("body carried top_k: %v", b["top_k"])
+			}
+		})
+	}
+	t.Run("positive survives", func(t *testing.T) {
+		f := fake(t, routes)
+		a := mkAd(t, "generic", f.URL, "m")
+		if _, err := a.Complete(context.Background(), GenRequest{Messages: msgs, MaxTokens: 1, TopP: 0.9, TopK: 40}); err != nil {
+			t.Fatal(err)
+		}
+		b := f.last("/v1/chat/completions")
+		if b["top_p"] != 0.9 || b["top_k"] != float64(40) {
+			t.Fatalf("positive sampling fields were lost: %v", b)
+		}
+	})
+}
+
+func TestOllamaSamplingNeverSerialisesZero(t *testing.T) {
+	_, body := buildOllamaBody("m", GenRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}}, MaxTokens: 1, TopP: 0, TopK: 0,
+		Extra: map[string]any{"top_p": 0, "top_k": 0},
+	}, false)
+	opts, _ := body["options"].(map[string]any)
+	for _, m := range []map[string]any{opts, body} {
+		if _, ok := m["top_p"]; ok {
+			t.Fatalf("ollama body carried top_p: %v", m)
+		}
+		if _, ok := m["top_k"]; ok {
+			t.Fatalf("ollama body carried top_k: %v", m)
+		}
+	}
+}
+
 func TestDetectBest(t *testing.T) {
 	cases := []struct {
 		name   string
