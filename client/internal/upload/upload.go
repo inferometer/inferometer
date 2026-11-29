@@ -149,6 +149,26 @@ func (c *Client) Prepare(run *schema.Run) (*schema.Run, error) {
 	return out, err
 }
 
+// Check returns the exact document Upload would send and the first problem that would make the
+// server reject it: an output over its per-field cap (with the exact field and byte count) or a
+// document over schema.MaxDocBytes. It does not scrub; call it on the scrubbed run.
+func Check(run *schema.Run) ([]byte, error) {
+	doc, err := json.Marshal(run)
+	if err != nil {
+		return nil, fmt.Errorf("encoding run: %w", err)
+	}
+	if err := run.CheckSizes(); err != nil {
+		return nil, fmt.Errorf("run has output over the upload limit: %w", err)
+	}
+	if err := run.Validate(); err != nil {
+		return nil, fmt.Errorf("run does not validate: %w", err)
+	}
+	if err := schema.CheckDocSize(len(doc)); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
 // Upload scrubs and uploads run (gzip JSON), then PUTs telemetry (an already-zstd-compressed
 // blob from telemetry.WriteBlob; nil to skip) to the presigned URL, and records the claim token.
 // A telemetry failure does not fail the upload: Result.TelemetryUploaded stays false and the
@@ -162,12 +182,9 @@ func (c *Client) Upload(ctx context.Context, run *schema.Run, telemetry io.Reade
 	if err != nil {
 		return nil, err
 	}
-	doc, err := json.Marshal(clean)
+	doc, err := Check(clean)
 	if err != nil {
 		return nil, err
-	}
-	if err := clean.Validate(); err != nil {
-		return nil, fmt.Errorf("run does not validate: %w", err)
 	}
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)

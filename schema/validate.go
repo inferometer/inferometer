@@ -142,6 +142,14 @@ func (v *validator) skip(field string, s *string) {
 	}
 }
 
+// capText reports an output text over MaxOutputBytes with the exact byte count, so a rejected
+// run names both the field and how far over the cap it is.
+func (v *validator) capText(field, s string) {
+	if len(s) > MaxOutputBytes {
+		v.add(field, "is %d bytes, over the %d-byte limit", len(s), MaxOutputBytes)
+	}
+}
+
 func inStrings(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
@@ -380,9 +388,7 @@ func (r *Run) Validate() error {
 	if fd := r.Fidelity; fd != nil {
 		for i, o := range fd.Oracle {
 			f := fmt.Sprintf("fidelity.oracle[%d]", i)
-			if len(o.Text) > MaxOutputBytes {
-				v.add(f+".text", "exceeds %d bytes", MaxOutputBytes)
-			}
+			v.capText(f+".text", o.Text)
 			if o.Mode != "raw" && o.Mode != "chat" {
 				v.add(f+".mode", "must be raw or chat")
 			}
@@ -400,9 +406,7 @@ func (r *Run) Validate() error {
 			if c.Index < 0 || c.Index >= 300 {
 				v.add(f+".index", "must be within 0..299")
 			}
-			if len(c.Text) > MaxOutputBytes {
-				v.add(f+".text", "exceeds %d bytes", MaxOutputBytes)
-			}
+			v.capText(f+".text", c.Text)
 		}
 		if fd.SelfMatchRate != nil && (math.IsNaN(*fd.SelfMatchRate) || *fd.SelfMatchRate < 0 || *fd.SelfMatchRate > 1) {
 			v.add("fidelity.self_match_rate", "must be within 0..1")
@@ -423,9 +427,7 @@ func (r *Run) Validate() error {
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
 			f := fmt.Sprintf("tasks.items[%d]", i)
-			if len(it.Output) > MaxOutputBytes {
-				v.add(f+".output", "exceeds %d bytes", MaxOutputBytes)
-			}
+			v.capText(f+".output", it.Output)
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
 			if len(it.Forbidden) > maxForbidden || len(it.ForbiddenHit) > maxForbidden {
@@ -514,6 +516,39 @@ func (r *Run) Validate() error {
 	return v.errs
 }
 
+// CheckSizes reports every output text over MaxOutputBytes, with the exact field path and byte
+// count. It is the pre-upload check the client runs when it builds a run: an oversized output is
+// caught at creation instead of being discovered when the run is uploaded.
+func (r *Run) CheckSizes() error {
+	v := &validator{}
+	if fd := r.Fidelity; fd != nil {
+		for i, o := range fd.Oracle {
+			v.capText(fmt.Sprintf("fidelity.oracle[%d].text", i), o.Text)
+		}
+		for i, c := range fd.Canaries {
+			v.capText(fmt.Sprintf("fidelity.canaries[%d].text", i), c.Text)
+		}
+	}
+	if t := r.Tasks; t != nil {
+		for i, it := range t.Items {
+			v.capText(fmt.Sprintf("tasks.items[%d].output", i), it.Output)
+		}
+	}
+	if len(v.errs) == 0 {
+		return nil
+	}
+	return v.errs
+}
+
+// CheckDocSize reports an encoded run document over MaxDocBytes. n is the size of the JSON that
+// will be sent (compact, after scrubbing), not the indented file on disk.
+func CheckDocSize(n int) error {
+	if n > MaxDocBytes {
+		return fmt.Errorf("run document is %d bytes, over the %d-byte (%d MiB) limit", n, MaxDocBytes, MaxDocBytes>>20)
+	}
+	return nil
+}
+
 func containsMode(m Mode) bool {
 	for _, x := range ValidModes {
 		if x == m {
@@ -540,7 +575,7 @@ func DecodeAndValidate(rd io.Reader) (*Run, error) {
 		return nil, fmt.Errorf("reading run document: %w", err)
 	}
 	if len(data) > MaxDocBytes {
-		return nil, fmt.Errorf("run document exceeds %d bytes", MaxDocBytes)
+		return nil, fmt.Errorf("run document exceeds %d bytes (%d MiB)", MaxDocBytes, MaxDocBytes>>20)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

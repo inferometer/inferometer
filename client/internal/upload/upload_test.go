@@ -244,3 +244,33 @@ func TestDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Pre-upload check: an uncapped oracle output is refused with the exact field and byte count.
+func TestCheckRejectsOversizedOracleText(t *testing.T) {
+	run := goldenRun(t)
+	run.Fidelity.Oracle[0].Text = strings.Repeat("x", 3000)
+	if _, err := Check(run); err == nil {
+		t.Fatal("3000-byte oracle text passed the pre-upload check")
+	} else if !strings.Contains(err.Error(), "fidelity.oracle[0].text") || !strings.Contains(err.Error(), "3000 bytes") {
+		t.Fatalf("error does not name field and bytes: %v", err)
+	}
+	// Upload refuses before it contacts a server.
+	f := &fake{}
+	srv := f.server(t)
+	if _, err := newClient(srv.URL).Upload(context.Background(), run, nil); err == nil {
+		t.Fatal("Upload accepted an oversized run")
+	}
+	if f.posts.Load() != 0 {
+		t.Fatalf("oversized run reached the server (%d posts)", f.posts.Load())
+	}
+}
+
+func TestCheckAcceptsValidRun(t *testing.T) {
+	doc, err := Check(goldenRun(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc) == 0 {
+		t.Fatal("no document")
+	}
+}

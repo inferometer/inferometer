@@ -21,7 +21,7 @@ const (
 	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
 	SuiteVersion = "1.4"
 	// MaxDocBytes is the decompressed size cap for a submission.
-	MaxDocBytes = 4 << 20
+	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.
 	MaxOutputBytes = 2048
 )

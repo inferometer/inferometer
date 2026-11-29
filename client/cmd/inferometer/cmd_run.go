@@ -344,6 +344,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	askSource(in, w, run, o, src)
 	run.Provenance = buildProvenance(run.Engine.Name, o)
+	preUploadCheck(run, w)
 	data, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode run: %w", err)
@@ -381,6 +382,27 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	fmt.Fprintf(w, "Results stay local. To see exactly what would be shared: inferometer upload %s --dry-run\nTo share: inferometer upload %s --server URL\n", o.out, o.out)
 	return nil
+}
+
+// preUploadCheck catches a document the upload path would refuse, before the run is labelled
+// complete. It reports the exact field and byte count in the log and in detection_warnings; the
+// run is still written, so the data is never lost, but it is marked incomplete and the upload
+// command will refuse it loudly.
+func preUploadCheck(run *schema.Run, w io.Writer) {
+	if err := run.CheckSizes(); err != nil {
+		run.Complete = false
+		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, "not uploadable: "+err.Error())
+		fmt.Fprintf(w, "warning: run would be rejected on upload: %v\n", err)
+	}
+	doc, err := json.Marshal(run)
+	if err != nil {
+		return
+	}
+	if err := schema.CheckDocSize(len(doc)); err != nil {
+		run.Complete = false
+		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, "not uploadable: "+err.Error())
+		fmt.Fprintf(w, "warning: run would be rejected on upload: %v\n", err)
+	}
 }
 
 // askSource records which source tree the engine was built from (forks and feature branches are common).

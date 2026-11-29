@@ -61,6 +61,11 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 	if err != nil {
 		return err
 	}
+	// Pre-upload check: name the exact field and byte count before showing the preview, so an
+	// oversized run is refused here and never silently lost to a server-side 413/422.
+	if _, err := upload.Check(clean); err != nil {
+		return fmt.Errorf("%s: %w", runPath, err)
+	}
 	var tel io.Reader
 	telBytes := int64(-1)
 	if o.telemetry != "" {
