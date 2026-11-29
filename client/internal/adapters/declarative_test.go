@@ -12,13 +12,19 @@ import (
 	"github.com/inferometer/inferometer/data"
 )
 
-// chatPathServer records the path and decoded body of each POST and answers with a minimal chat SSE stream.
-func chatPathServer(t *testing.T) (*httptest.Server, func() (string, map[string]any)) {
+// chatOnlyServer records the path and decoded body of each POST and answers with a minimal chat SSE
+// stream. Every other POST route (notably /v1/completions) is a 404, like RustingStrata.
+func chatOnlyServer(t *testing.T) (*httptest.Server, func() (string, map[string]any)) {
 	t.Helper()
 	var mu sync.Mutex
 	var lastPath string
 	var lastBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":{"message":"no route"}}`)
+			return
+		}
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		mu.Lock()
@@ -36,39 +42,31 @@ func chatPathServer(t *testing.T) (*httptest.Server, func() (string, map[string]
 	}
 }
 
-// A chat request goes to {chat_prefix}{chat_path}; an unset chat_path keeps /chat/completions.
+// A chat request goes to {chat_prefix}/chat/completions; the default prefix is /v1.
 func TestDeclarativeChatPath(t *testing.T) {
-	cases := []struct{ name, prefix, chatPath, want string }{
-		{"default", "/v1", "", "/v1/chat/completions"},
-		{"default prefix", "", "", "/v1/chat/completions"},
-		{"override", "/v1", "/completions", "/v1/completions"},
-		{"override custom prefix", "/api/v0", "/completions", "/api/v0/completions"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			srv, last := chatPathServer(t)
-			eng := &data.Engine{ID: "t", Engine: "test", Name: "test", API: &data.API{
-				Endpoints: data.APIEndpoints{ChatPrefix: c.prefix, ChatPath: c.chatPath},
-			}}
-			a := newDeclarative(eng, srv.URL, "m", nil)
-			if _, err := a.Complete(context.Background(), GenRequest{
-				Messages: []Message{{Role: "user", Content: "hi"}}, MaxTokens: 1,
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if got, _ := last(); got != c.want {
-				t.Fatalf("chat request path = %q, want %q", got, c.want)
-			}
-		})
+	for _, prefix := range []string{"", "/v1"} {
+		srv, last := chatOnlyServer(t)
+		eng := &data.Engine{ID: "t", Engine: "test", Name: "test", API: &data.API{
+			Endpoints: data.APIEndpoints{ChatPrefix: prefix},
+		}}
+		a := newDeclarative(eng, srv.URL, "m", nil)
+		if _, err := a.Complete(context.Background(), GenRequest{
+			Messages: []Message{{Role: "user", Content: "hi"}}, MaxTokens: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := last(); got != "/v1/chat/completions" {
+			t.Fatalf("chat request path = %q, want /v1/chat/completions", got)
+		}
 	}
 }
 
-// raw_completions: false still turns a raw prompt into a single user turn, and that chat body now
-// goes to the declared chat_path (RustingStrata: POST /v1/completions).
-func TestDeclarativeRawPromptUsesChatPath(t *testing.T) {
-	srv, last := chatPathServer(t)
+// raw_completions: false turns a raw prompt into a single user turn and sends it to the chat route,
+// never to /v1/completions (RustingStrata serves only /v1/chat/completions).
+func TestDeclarativeRawPromptUsesChat(t *testing.T) {
+	srv, last := chatOnlyServer(t)
 	eng := &data.Engine{ID: "t", Engine: "test", Name: "test", API: &data.API{
-		Endpoints: data.APIEndpoints{ChatPrefix: "/v1", ChatPath: "/completions", RawCompletions: false},
+		Endpoints: data.APIEndpoints{ChatPrefix: "/v1", RawCompletions: false},
 	}}
 	a := newDeclarative(eng, srv.URL, "m", nil)
 	res, err := a.Complete(context.Background(), GenRequest{Raw: true, Prompt: "hello", MaxTokens: 1})
@@ -76,8 +74,8 @@ func TestDeclarativeRawPromptUsesChatPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, body := last()
-	if p != "/v1/completions" {
-		t.Fatalf("raw prompt path = %q, want /v1/completions", p)
+	if p != "/v1/chat/completions" {
+		t.Fatalf("raw prompt path = %q, want /v1/chat/completions", p)
 	}
 	if _, ok := body["prompt"]; ok {
 		t.Fatalf("raw prompt must not use the completions body: %v", body)

@@ -125,22 +125,9 @@ func TestAPIProfiles(t *testing.T) {
 	if e, _ := c.Engine("strata"); e.API.Timings.Format != "llama_cpp_timings" || e.API.Endpoints.RawCompletions {
 		t.Errorf("strata api: %+v", e.API)
 	}
-	// RustingStrata serves chat-shaped bodies on POST /v1/completions, not /v1/chat/completions.
-	if e, ok := c.Engine("rustingstrata"); !ok || e.API == nil || e.API.Endpoints.ChatPrefix != "/v1" ||
-		e.API.Endpoints.ChatPath != "/completions" || e.API.Endpoints.RawCompletions {
-		t.Errorf("rustingstrata endpoints: %+v", e.API)
-	}
-	// Engines without chat_path keep the built-in /chat/completions default (empty here).
-	if e, _ := c.Engine("llamacpp"); e.API.Endpoints.ChatPath != "" {
-		t.Errorf("llamacpp chat_path = %q, want default", e.API.Endpoints.ChatPath)
-	}
 	// validateAPI must reject bad profiles.
-	bad := &API{
-		Timings:   APITimings{Format: "bogus"},
-		Detect:    APIDetect{Rules: []APIDetectRule{{Get: "x", Score: 5, When: []APICond{{Regex: "("}}}}},
-		Endpoints: APIEndpoints{ChatPath: "completions"},
-	}
-	if len(validateAPI(bad)) < 4 {
+	bad := &API{Timings: APITimings{Format: "bogus"}, Detect: APIDetect{Rules: []APIDetectRule{{Get: "x", Score: 5, When: []APICond{{Regex: "("}}}}}}
+	if len(validateAPI(bad)) < 3 {
 		t.Errorf("bad profile accepted: %v", validateAPI(bad))
 	}
 }

@@ -49,8 +49,7 @@ Fields: `engine_name, version, commit, backend, n_ctx, slots, spec_decoding, mod
 
 ```yaml
   endpoints:
-    chat_prefix: /v1          # {prefix}{chat_path}, {prefix}/completions
-    chat_path: /chat/completions   # optional; default /chat/completions (RustingStrata: /completions)
+    chat_prefix: /v1          # {prefix}/chat/completions, {prefix}/completions
     raw_completions: true     # false: raw prompts are sent as one user chat turn
     tokenize: {path: /tokenize, body: {content: "$text", add_special: false}, count_paths: [tokens]}
 ```

@@ -434,9 +434,8 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 		chunkField = "stats"
 	}
 	res, err := a.oaiComplete(ctx, req, oaiConfig{
-		Prefix:   api.Endpoints.ChatPrefix,
-		ChatPath: api.Endpoints.ChatPath,
-		Mutate:   func(b map[string]any, r GenRequest, chat bool) { a.applyKnobs(b, r) },
+		Prefix: api.Endpoints.ChatPrefix,
+		Mutate: func(b map[string]any, r GenRequest, chat bool) { a.applyKnobs(b, r) },
 		OnChunk: func(obj map[string]json.RawMessage, res *GenResult) {
 			if rt := api.Runtime; rt != nil {
 				if raw, ok := obj[rt.ChunkField]; ok {
