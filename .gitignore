@@ -7,6 +7,8 @@ dist/
 .env.*
 *.local
 coverage.out
+__pycache__/
+*.pyc
 /tmp/
 *.test
 client/ui/dist/*
