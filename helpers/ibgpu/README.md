@@ -63,14 +63,28 @@ next to `inferometer`. The helper takes a few seconds; the runner must allow it 
 * Run it while the GPU is otherwise idle; other GPU work (including a loaded engine) lowers the numbers, and a loaded engine
   shrinks the free-VRAM based buffer size.
 * The Metal path is unverified on hardware. Unified-memory bandwidth there is the GPU-visible figure, not a CPU STREAM figure.
-* CI: `.github/workflows/ibgpu.yml` builds all three and uploads artifacts.
+* CI: `.github/workflows/ibgpu.yml` builds the release binaries. `release.yml` calls that workflow (`workflow_call`), downloads
+  its artifacts, and goreleaser puts the helper in every platform archive.
 
-## Windows distribution
+## Release packaging
 
-The Windows build is distributed as the CI artifact `ibgpu-windows-latest` (`.github/workflows/ibgpu.yml`, job `vulkan`,
-containing `ibgpu.exe`). Ship it in the same archive as `inferometer.exe`, so both files sit in one folder: the client finds
-`ibgpu.exe` next to its own executable (see above) and nobody has to edit `PATH`. (`release.yml` does not bundle it yet; until it
-does, add the artifact to the release archive by hand.) Vulkan is loaded dynamically, so the target machine only needs a GPU
-driver that provides `vulkan-1.dll`. If `ibgpu.exe` is missing the run still works and the GPU microbenchmark fields stay null.
+Every release archive contains the helper next to `inferometer`:
+
+| Archive target | Helper | Backend | Runtime dependency |
+|---|---|---|---|
+| `linux_amd64` | `ibgpu` | Vulkan | `libvulkan.so.1` and a GPU driver ICD |
+| `linux_arm64` | `ibgpu` | Vulkan | `libvulkan.so.1` and a GPU driver ICD |
+| `windows_amd64` | `ibgpu.exe` | Vulkan | `vulkan-1.dll` from the GPU driver |
+| `darwin_amd64` | `ibgpu` (universal) | Metal | Metal, built into macOS |
+| `darwin_arm64` | `ibgpu` (universal) | Metal | Metal, built into macOS |
+
+The Vulkan builds load the loader dynamically through volk, so neither build nor run time needs the Vulkan SDK. A machine with
+no Vulkan loader/driver (headless server, container, VM without GPU passthrough) still runs `inferometer`; `ibgpu` exits 1 and
+the client leaves the GPU microbenchmark fields null. The Metal helper is a universal arm64+x86_64 binary; it needs no
+MoltenVK and no Swift toolchain at run time. Windows arm64 is not a client release target, so no `ibgpu.exe` is built for it.
+
+`release.yml` verifies that all five platform archives contain the helper before publishing. The helper is not a spec-sheet
+fallback: if it is absent or fails, `vram_read_gbs` (and therefore the published `measured_bw_gbs`) stays null.
+
 ibgpu reports bandwidth and TFLOPS only; GPU utilisation and VRAM use during a run come from the client's own Windows
 performance-counter sampler (`client/internal/wingpu`), which has no power reading for AMD or Intel.

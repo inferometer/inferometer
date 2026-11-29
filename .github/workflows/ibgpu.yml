@@ -1,48 +1,82 @@
 name: ibgpu
+
+# Builds the native GPU microbenchmark helper. `release.yml` calls this workflow and stages the artifacts
+# next to `inferometer` inside each archive, which is where client/internal/microbench/gpu.go looks for it.
 on:
   push:
     paths: ['helpers/ibgpu/**', '.github/workflows/ibgpu.yml']
   pull_request:
     paths: ['helpers/ibgpu/**', '.github/workflows/ibgpu.yml']
   workflow_dispatch:
+  workflow_call:
 
 jobs:
-  vulkan:
+  linux:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          # GitHub-hosted arm64 runner (public repositories). Native build: no cross toolchain to maintain.
+          - os: ubuntu-24.04-arm
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install glslang (linux)
-        if: runner.os == 'Linux'
+      - name: Install glslang and ninja
         run: sudo apt-get update && sudo apt-get install -y glslang-tools ninja-build
+      - name: Configure
+        run: cmake -S helpers/ibgpu -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
+      - name: Build
+        run: cmake --build build -j
+      - name: Stage
+        run: |
+          mkdir -p out
+          cp build/ibgpu out/ibgpu
+          file out/ibgpu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibgpu-linux-${{ matrix.arch }}
+          path: out/ibgpu
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Configure
         run: cmake -S helpers/ibgpu -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --config Release -j
-      - name: Locate binary
+      - name: Stage
         shell: bash
         run: |
-          mkdir out
-          cp build/ibgpu out/ 2>/dev/null || cp build/Release/ibgpu.exe out/
+          mkdir -p out
+          cp build/Release/ibgpu.exe out/ibgpu.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: ibgpu-${{ matrix.os }}
-          path: out/*
+          name: ibgpu-windows-amd64
+          path: out/ibgpu.exe
 
   metal:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build (swiftc)
+      # One universal binary so the same file is correct in both darwin/amd64 and darwin/arm64 archives.
+      - name: Build (swiftc, universal)
         run: |
-          mkdir out
-          swiftc -O helpers/ibgpu/metal/ibgpu.swift -o out/ibgpu
+          mkdir -p out
+          swiftc -O -target arm64-apple-macos11 helpers/ibgpu/metal/ibgpu.swift -o out/ibgpu-arm64
+          swiftc -O -target x86_64-apple-macos11 helpers/ibgpu/metal/ibgpu.swift -o out/ibgpu-amd64
+          lipo -create -output out/ibgpu out/ibgpu-arm64 out/ibgpu-amd64
+          lipo -info out/ibgpu
       - name: Smoke test
         run: ./out/ibgpu --list
       - uses: actions/upload-artifact@v4
         with:
-          name: ibgpu-macos
+          name: ibgpu-darwin-arm64
+          path: out/ibgpu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibgpu-darwin-amd64
           path: out/ibgpu

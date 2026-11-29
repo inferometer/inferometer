@@ -28,18 +28,29 @@ func GPU(ctx context.Context, r execx.Runner) (*schema.Microbench, error) {
 }
 
 func findIBGPU(r execx.Runner) string {
+	return findIBGPUWith(r, os.Executable)
+}
+
+// findIBGPUWith is findIBGPU with the executable lookup injected for tests.
+func findIBGPUWith(r execx.Runner, executable func() (string, error)) string {
 	if p, err := r.LookPath("ibgpu"); err == nil {
 		return p
 	}
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return ""
 	}
+	return findSibling(filepath.Dir(exe))
+}
+
+// findSibling returns dir/ibgpu (ibgpu.exe on Windows) when it is a regular file. Release archives put the
+// helper there, next to inferometer; a missing or non-file entry means the GPU fields stay unmeasured.
+func findSibling(dir string) string {
 	name := "ibgpu"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	p := filepath.Join(filepath.Dir(exe), name)
+	p := filepath.Join(dir, name)
 	if st, err := os.Stat(p); err == nil && !st.IsDir() {
 		return p
 	}

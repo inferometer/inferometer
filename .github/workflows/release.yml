@@ -10,7 +10,13 @@ permissions:
   attestations: write  # GitHub artifact attestations (SLSA provenance)
 
 jobs:
+  # Builds ibgpu on its native platforms (Linux amd64/arm64, Windows amd64, macOS universal). The release job
+  # downloads these artifacts and stages them for the archives; a helper build failure blocks the release.
+  ibgpu:
+    uses: ./.github/workflows/ibgpu.yml
+
   release:
+    needs: ibgpu
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +26,16 @@ jobs:
         with:
           go-version-file: client/go.mod
       - uses: sigstore/cosign-installer@v3
+      - name: Stage ibgpu helper binaries for the archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ibgpu-*
+          path: helpers-dist
+      - name: Stage helper permissions
+        run: |
+          # Artifact upload/download does not preserve modes; goreleaser also forces 0755 in the archive.
+          find helpers-dist -type f -name ibgpu -exec chmod +x {} +
+          find helpers-dist -type f | sort
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
@@ -27,6 +43,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MANIFEST_PUBKEY_B64: ${{ secrets.MANIFEST_PUBKEY_B64 }}
+      - name: Verify every platform archive contains the helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          n=0
+          for a in dist/inferometer_*.tar.gz; do
+            if tar tzf "$a" | grep -qx 'inferometer'; then
+              n=$((n+1))
+              tar tzf "$a" | grep -qx 'ibgpu' || { echo "$a: missing ibgpu"; exit 1; }
+            fi
+          done
+          test "$n" -eq 4 || { echo "expected 4 platform tar archives, got $n"; exit 1; }
+          for a in dist/inferometer_*.zip; do
+            unzip -Z1 "$a" | grep -qx 'ibgpu.exe' || { echo "$a: missing ibgpu.exe"; exit 1; }
+          done
       - name: Binary checksums (the server matches clients' self-reported build_hash against these)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

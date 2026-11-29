@@ -32,7 +32,17 @@ archives:
       - goos: windows
         formats: [zip]
     name_template: "inferometer_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, README.md]
+    files:
+      - LICENSE
+      - README.md
+      # The GPU helper built by .github/workflows/ibgpu.yml and downloaded by release.yml. Keep the basename
+      # (`ibgpu`, `ibgpu.exe`): client/internal/microbench/gpu.go looks next to inferometer. Unmatched globs are
+      # ignored by goreleaser, but release.yml verifies that every platform archive actually contains it.
+      - src: "helpers-dist/ibgpu-{{ .Os }}-{{ .Arch }}/ibgpu*"
+        strip_parent: true
+        info:
+          # GitHub artifact upload drops the executable bit; force it so the client can exec the helper.
+          mode: 0755
 
 checksum:
   name_template: checksums.txt
