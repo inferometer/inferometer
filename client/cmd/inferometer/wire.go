@@ -28,8 +28,11 @@ import (
 var lastHardware schema.Hardware
 
 func init() {
-	detectAdapter = func(ctx context.Context, endpoint, model string) (adapters.Adapter, error) {
+	detectAdapter = func(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
 		hc := engineHTTPClient()
+		if f, ok := adapterFactory(want); ok {
+			return f(strings.TrimRight(endpoint, "/"), model, hc), nil
+		}
 		a, scores := adapters.DetectBest(ctx, strings.TrimRight(endpoint, "/"), hc)
 		if a == nil {
 			return nil, fmt.Errorf("no engine detected at %s (scores: %s)", endpoint, fmtScores(scores))

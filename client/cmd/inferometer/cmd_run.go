@@ -37,7 +37,8 @@ import (
 
 // Wiring points the coordinator replaces with the real implementations.
 var (
-	// detectAdapter picks the adapter serving endpoint (default: best Detect score among registered adapters).
+	// detectAdapter picks the adapter serving endpoint. want, when it names a registered adapter, is used
+	// as-is; otherwise the best Detect score among registered adapters wins.
 	detectAdapter = defaultDetectAdapter
 	// hardwareProbe fills schema.Hardware (P0). nil = leave empty with a warning.
 	hardwareProbe func(ctx context.Context) schema.Hardware
@@ -51,8 +52,32 @@ var (
 	telemetrySamples func() []telemetry.Sample
 )
 
-func defaultDetectAdapter(ctx context.Context, endpoint, model string) (adapters.Adapter, error) {
+// adapterFactory resolves an explicit engine id or name to a registered adapter. Compare passes the
+// manifest entry's engine (e.g. "rustingstrata"); `run --engine-name` uses the same path when it names a
+// registered adapter. A generic name (or an engine without an API profile) falls back to detection.
+func adapterFactory(want string) (adapters.Factory, bool) {
+	if want == "" {
+		return nil, false
+	}
+	if f, ok := adapters.Get(want); ok {
+		return f, true
+	}
+	for _, n := range adapters.Names() {
+		if strings.EqualFold(n, want) {
+			return adapters.Get(n)
+		}
+	}
+	return nil, false
+}
+
+// defaultDetectAdapter uses want's adapter when the engine was selected explicitly (manifest/catalog or
+// --engine-name); otherwise it scores every registered adapter. An explicit selection must not be
+// re-detected: engines such as RustingStrata mimic llama.cpp's /props and would otherwise lose.
+func defaultDetectAdapter(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
 	hc := &http.Client{}
+	if f, ok := adapterFactory(want); ok {
+		return f(endpoint, model, hc), nil
+	}
 	var best adapters.Adapter
 	bestScore := 0
 	for _, name := range adapters.Names() {
@@ -258,7 +283,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		return fmt.Errorf("unknown profile %q (quick|standard|full)", o.profile)
 	}
 	fmt.Fprintf(w, "Detecting engine at %s ...\n", o.endpoint)
-	a, err := detectAdapter(ctx, o.endpoint, o.modelID)
+	a, err := detectAdapter(ctx, o.endpoint, o.modelID, o.engineName)
 	if err != nil {
 		return err
 	}

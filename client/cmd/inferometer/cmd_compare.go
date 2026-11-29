@@ -230,8 +230,8 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			// the run's model evidence must carry the file hash so kld.SelectPack picks the file pack
 			oldD := detectAdapter
 			defer func() { detectAdapter = oldD }()
-			detectAdapter = func(ctx context.Context, endpoint, model string) (adapters.Adapter, error) {
-				a, err := oldD(ctx, endpoint, model)
+			detectAdapter = func(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
+				a, err := oldD(ctx, endpoint, model, want)
 				if err != nil {
 					return nil, err
 				}
@@ -310,6 +310,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		var ran bool
 		fail, err := sess.Run(ctx, j.e, j.v, func(ctx context.Context, l orchestrator.Launched) error {
 			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
+				engineName: j.e.Engine,
 				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
 				baseModel: id.BaseModel, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
