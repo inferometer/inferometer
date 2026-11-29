@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -149,6 +150,54 @@ func TestDecodeRejects(t *testing.T) {
 	huge := append(append([]byte{}, g...), bytes.Repeat([]byte(" "), MaxDocBytes)...)
 	if _, err := DecodeAndValidate(bytes.NewReader(huge)); err == nil {
 		t.Error("oversize accepted")
+	}
+}
+
+// The document cap is MaxDocBytes decompressed: exactly at the cap is accepted, one byte over is not.
+func TestDocSizeLimit(t *testing.T) {
+	r := loadGolden(t)
+	base, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(base) >= MaxDocBytes {
+		t.Fatalf("golden document already %d bytes", len(base))
+	}
+	atCap := append(append([]byte{}, base...), bytes.Repeat([]byte(" "), MaxDocBytes-len(base))...)
+	if len(atCap) != MaxDocBytes {
+		t.Fatalf("padded document is %d bytes, want %d", len(atCap), MaxDocBytes)
+	}
+	if _, err := DecodeAndValidate(bytes.NewReader(atCap)); err != nil {
+		t.Fatalf("document at the cap rejected: %v", err)
+	}
+	over := append(atCap, ' ')
+	if _, err := DecodeAndValidate(bytes.NewReader(over)); err == nil {
+		t.Fatal("document one byte over the cap accepted")
+	} else if !strings.Contains(err.Error(), fmt.Sprintf("%d bytes", MaxDocBytes)) {
+		t.Fatalf("oversize error does not name the cap: %v", err)
+	}
+}
+
+// CheckSizes is the creation-time check: it names the exact field and byte count.
+func TestCheckSizesNamesFieldAndBytes(t *testing.T) {
+	r := loadGolden(t)
+	r.Fidelity.Oracle[0].Text = strings.Repeat("x", 3000)
+	err := r.CheckSizes()
+	if err == nil {
+		t.Fatal("3000-byte oracle text passed CheckSizes")
+	}
+	var ve ValidationErrors
+	if !errors.As(err, &ve) || !ve.Has("fidelity.oracle[0].text") {
+		t.Fatalf("want fidelity.oracle[0].text, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "3000 bytes") || !strings.Contains(err.Error(), fmt.Sprintf("%d-byte limit", MaxOutputBytes)) {
+		t.Fatalf("error lacks exact byte counts: %v", err)
+	}
+	if err := CheckDocSize(MaxDocBytes); err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	if err := CheckDocSize(MaxDocBytes + 1); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d bytes", MaxDocBytes+1)) {
+		t.Fatalf("over the cap: %v", err)
 	}
 }
 
