@@ -16,10 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Oldest GitHub-hosted Ubuntu still available: the binary inherits its glibc baseline. Building on
+          # ubuntu-latest (24.04) requires GLIBC 2.38 and fails on 22.04-era distros.
+          - os: ubuntu-22.04
             arch: amd64
           # GitHub-hosted arm64 runner (public repositories). Native build: no cross toolchain to maintain.
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
