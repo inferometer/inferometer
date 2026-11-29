@@ -205,12 +205,16 @@ func readTensor(rd *reader) (TensorInfo, error) {
 func (m *Metadata) build() (*schema.GGUFInfo, error) {
 	info := &schema.GGUFInfo{
 		Architecture: m.Arch,
+		Name:         m.String("general.name"),
 		Basename:     m.String("general.basename"),
 		SizeLabel:    m.String("general.size_label"),
 		TensorTypes:  map[string]int64{},
 	}
 	if ft, ok := m.Int("general.file_type"); ok {
 		info.FileType = FileTypeName(ft)
+	}
+	if qv, ok := m.Int("general.quantization_version"); ok {
+		info.QuantVersion = int(qv)
 	}
 	var expertParams, otherParams, otherBytes int64
 	seenUnknown := map[GGMLType]bool{}

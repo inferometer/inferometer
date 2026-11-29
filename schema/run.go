@@ -342,8 +342,10 @@ type ModelEvidence struct {
 
 type GGUFInfo struct {
 	Architecture  string           `json:"architecture"`
-	Basename      string           `json:"basename,omitempty"`
-	SizeLabel     string           `json:"size_label,omitempty"`
+	Name          string           `json:"name,omitempty"`      // general.name, e.g. "Ornith-1.5-9B"
+	Basename      string           `json:"basename,omitempty"`  // general.basename, e.g. "ornith-1.5"
+	SizeLabel     string           `json:"size_label,omitempty"` // general.size_label, e.g. "9B"
+	QuantVersion  int              `json:"quant_version,omitempty"` // general.quantization_version
 	FileType      string           `json:"file_type,omitempty"` // e.g. Q4_K_M
 	WeightBytes   int64            `json:"weight_bytes"`
 	ParamsTotal   int64            `json:"params_total"`

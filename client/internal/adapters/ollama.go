@@ -116,11 +116,14 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 		mi.Evidence.OllamaDigest = d
 	}
 	arch := str(show.ModelInfo, "general.architecture")
-	g := &schema.GGUFInfo{Architecture: arch, FileType: str(show.Details, "quantization_level"), SizeLabel: str(show.Details, "parameter_size")}
+	g := &schema.GGUFInfo{Architecture: arch, Name: str(show.ModelInfo, "general.name"), FileType: str(show.Details, "quantization_level"), SizeLabel: str(show.Details, "parameter_size")}
 	if arch != "" {
 		g.ContextLength = int(num(show.ModelInfo, arch+".context_length"))
 	}
 	g.ParamsTotal = int64(num(show.ModelInfo, "general.parameter_count"))
+	if qv := int(num(show.ModelInfo, "general.quantization_version")); qv > 0 {
+		g.QuantVersion = qv
+	}
 	if arch != "" || g.FileType != "" {
 		mi.Evidence.GGUF = g
 	}
