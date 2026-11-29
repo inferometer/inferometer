@@ -51,6 +51,11 @@ type CPU struct {
 	ISA            []string `yaml:"isa"`
 	SpecMemChannel int      `yaml:"spec_mem_channels"` // 0 = unknown / n/a
 	ReleaseYear    int      `yaml:"release_year"`
+	// CPUID is the stable silicon identity (CPUID leaf-1 family/model/stepping, decimal). 0 = unknown;
+	// the server matches a submission by (vendor, family, model, stepping) before falling back to the name.
+	Family   int `yaml:"family"`
+	Model    int `yaml:"model"`
+	Stepping int `yaml:"stepping"`
 }
 
 // Probe describes how the client detects the engine (BENCHMARK_SPEC §2.2).

@@ -115,6 +115,9 @@ func TestDetect(t *testing.T) {
 		}},
 		{"amd_9070xt", "linux", func(t *testing.T, hw schema.Hardware) {
 			eq(t, len(hw.GPUs), 1) // connector dirs ignored
+			eq(t, hw.CPU.Model, "AMD Ryzen 5 3600XT 6-Core Processor")
+			eq(t, hw.CPU.CPUID != nil, true)
+			eq(t, *hw.CPU.CPUID, schema.CPUID{Family: 23, Model: 113, Stepping: 0})
 			g := hw.GPUs[0]
 			eq(t, g.Vendor, "amd")
 			eq(t, g.PCIID, "1002:7550")
