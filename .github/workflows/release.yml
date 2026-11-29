@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write      # create the release
+  actions: read        # download the ibgpu artifacts built earlier in this run
   id-token: write      # Sigstore keyless signing + build provenance
   attestations: write  # GitHub artifact attestations (SLSA provenance)
 
