@@ -74,6 +74,13 @@ class ProposeAdditionsTest(unittest.TestCase):
         rep = report(missing=[{"key": "gemma-4-31b", "downloads": 10, "repos": ["google/gemma-4-31b"]}])
         self.assertEqual(catalog_pr.propose_additions(rep, CATALOG)[0].family, "Gemma")
 
+    def test_a_quantizer_only_model_keeps_hf_repo_empty_for_the_reviewer(self):
+        rep = report(missing=[{"key": "minimax-h3", "downloads": 5_000_000, "repos": ["unsloth/MiniMax-H3-GGUF"]}])
+        a = catalog_pr.propose_additions(rep, CATALOG)[0]
+        self.assertEqual(a.hf_repo, "")
+        self.assertEqual(a.name, "MiniMax-H3")
+        self.assertIn('hf_repo: ""', a.yaml_line())
+
 
 class InsertAdditionsTest(unittest.TestCase):
     def test_appends_after_the_last_model_and_is_idempotent(self):

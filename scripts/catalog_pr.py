@@ -138,16 +138,16 @@ def _clean_display_name(repo: str, key: str) -> str:
     return name or key
 
 
-def _canonical_repo(repos: Iterable[str], fallback: str = "") -> str:
-    repos = [r for r in repos if r]
-    for repo in repos:
+def _canonical_repo(repos: Iterable[str]) -> str:
+    """The first repo that is not a quantizer/derivative, or "" when every repo is one."""
+    for repo in (r for r in repos if r):
         org, _, name = repo.partition("/")
         if org.lower() in QUANT_ORGS:
             continue
         if any(name.lower().endswith(s) for s in QUANT_SUFFIXES):
             continue
         return repo
-    return repos[0] if repos else fallback
+    return ""
 
 
 def _family_for(name: str, repo: str, key: str) -> str:
@@ -183,13 +183,13 @@ def propose_additions(report: dict[str, Any], catalog_text: str, limit: int = 25
             continue
         repos = tuple(str(r) for r in (row.get("repos") or []) if r)
         repo = _canonical_repo(repos)
-        name = _clean_display_name(repo, key)
+        name = _clean_display_name(repo or (repos[0] if repos else ""), key)
         downloads = row.get("downloads")
         out.append(
             Addition(
                 slug=slug,
                 name=name,
-                family=_family_for(name, repo, key),
+                family=_family_for(name, repo or (repos[0] if repos else ""), key),
                 hf_repo=repo,
                 hf_downloads=int(downloads) if isinstance(downloads, (int, float)) else None,
                 repos=repos,
