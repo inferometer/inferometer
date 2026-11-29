@@ -53,6 +53,18 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 	if err != nil {
 		return fmt.Errorf("%s: %w", runPath, err)
 	}
+	// A remote engine's GPU is not on this machine. Anything the local sampler recorded (or an old
+	// blob next to run.json) describes the submitting machine, so it must not travel as engine telemetry.
+	if run.Hardware.Source == schema.HardwareRemote {
+		if run.TelemetrySummary != nil {
+			run.TelemetrySummary = nil
+			fmt.Fprintln(w, "Remote engine: dropping telemetry_summary (collected on this machine, not the engine host).")
+		}
+		if o.telemetry != "" {
+			fmt.Fprintf(w, "Remote engine: not uploading %s (collected on this machine, not the engine host).\n", o.telemetry)
+			o.telemetry = ""
+		}
+	}
 	c := &upload.Client{Server: server, Scrub: upload.DefaultScrubOptions(), Challenge: upload.LoadChallenge(runPath, time.Now())}
 	if run.Challenge != nil && c.Challenge == nil {
 		fmt.Fprintln(w, "note: the run's server challenge is missing or expired; it will be uploaded as unchallenged")

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,5 +50,59 @@ func TestUploadDryRun(t *testing.T) {
 				t.Errorf("unexpected output:\n%s", got)
 			}
 		})
+	}
+}
+
+// A remote run's telemetry was collected on the submitting machine. It must not be uploaded as if
+// it described the engine host, even when a blob from an earlier run sits next to run.json.
+func TestUploadDropsRemoteTelemetry(t *testing.T) {
+	src, err := os.ReadFile("../../../schema/testdata/run_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(src, &doc); err != nil {
+		t.Fatal(err)
+	}
+	hw := doc["hardware"].(map[string]any)
+	hw["source"] = "remote"
+	hw["gpus"] = []any{}
+	doc["telemetry_summary"] = map[string]any{
+		"sample_hz": 4,
+		"phases":    map[string]any{"P3": map[string]any{"gpu_util_avg": []any{90.0}, "power_avg_w": []any{250.0}, "vram_peak_gb": []any{8.0}}},
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	t.Setenv("INFEROMETER_SERVER", "")
+	runPath := filepath.Join(dir, "run.json")
+	if err := os.WriteFile(runPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	telPath := filepath.Join(dir, "run.telemetry.jsonl.zst")
+	if err := os.WriteFile(telPath, []byte("stale samples"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "preview.json")
+	var w strings.Builder
+	if err := uploadRun(context.Background(), bufio.NewReader(strings.NewReader("")), &w, runPath,
+		uploadOpts{dryRun: true, dryRunOut: out, telemetry: telPath}); err != nil {
+		t.Fatalf("dry run: %v\n%s", err, w.String())
+	}
+	if !strings.Contains(w.String(), "not uploading") || !strings.Contains(w.String(), "dropping telemetry_summary") {
+		t.Errorf("expected warnings about dropped telemetry, got:\n%s", w.String())
+	}
+	if strings.Contains(w.String(), "telemetry file would be sent") {
+		t.Errorf("telemetry blob was still announced:\n%s", w.String())
+	}
+	sent, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sent), "telemetry_summary") {
+		t.Errorf("uploaded document still carries telemetry_summary")
 	}
 }
