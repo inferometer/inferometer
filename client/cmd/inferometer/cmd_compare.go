@@ -453,6 +453,9 @@ func applyRelease(r *schema.Run, m *manifest.Manifest, e *manifest.Engine, res *
 	if res.OverridesVersion() && res.Version != "" {
 		r.Engine.Version = res.Version
 	}
+	if res.ReleaseDate != "" && r.Engine.ReleaseDate == "" {
+		r.Engine.ReleaseDate = res.ReleaseDate
+	}
 	if res.Tag != "" {
 		r.Engine.SourceTag = res.Tag
 	}

@@ -86,6 +86,7 @@
     "name": "llama.cpp",
     "version": "b7012",
     "commit": "abc1234",
+    "release_date": "2026-11-20",
     "backend": "cuda",
     "wrapper_chain": [],
     "detected_by": "process",

@@ -219,6 +219,9 @@
         "commit": {
           "type": "string"
         },
+        "release_date": {
+          "type": "string"
+        },
         "backend": {
           "type": "string"
         },

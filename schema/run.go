@@ -295,7 +295,12 @@ type EngineInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
 	Commit  string `json:"commit,omitempty"`
-	Backend string `json:"backend,omitempty"` // cuda, rocm, vulkan, metal, sycl, cpu
+	// ReleaseDate is the upstream release's publication date (RFC3339 date, YYYY-MM-DD) when the engine was
+	// installed from a resolved GitHub release (latest channel, --engine-ref, or a fallback). It is empty for
+	// pure manifest-pinned installs and local builds, where no release was resolved. Additive metadata: it
+	// does not change schema_version or suite_version.
+	ReleaseDate string `json:"release_date,omitempty"`
+	Backend     string `json:"backend,omitempty"` // cuda, rocm, vulkan, metal, sycl, cpu
 	// BackendSource records how Backend was determined: probe (engine API), libs (ggml-<backend>
 	// libraries next to the serving executable, opt-in process inspection), flag (--engine-backend or
 	// the launch command) or user (typed in the confirm step). Empty when Backend is empty or the run predates this field.

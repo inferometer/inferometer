@@ -63,7 +63,7 @@ func goldenRun() *Run {
 		},
 		Microbench: &Microbench{RAMReadGBs: fp(44.8), RAMWriteGBs: fp(31.2), RAMCopyGBs: fp(38.5), RAMLatencyNs: fp(68.3), VRAMReadGBs: fp(412.0),
 			VRAMCopyGBs: fp(398.5), H2DGBs: fp(12.1), D2HGBs: fp(12.6), FP16TFLOPS: fp(34.9), Tool: "ibgpu 0.1 vulkan", GPUMicroSource: "ibgpu"},
-		Engine: EngineInfo{Name: "llama.cpp", Version: "b7012", Commit: "abc1234", Backend: "cuda", WrapperChain: []WrapperLink{},
+		Engine: EngineInfo{Name: "llama.cpp", Version: "b7012", Commit: "abc1234", ReleaseDate: "2026-11-20", Backend: "cuda", WrapperChain: []WrapperLink{},
 			DetectedBy: "process", NCtx: 32768, Slots: 4, GPULayersFrac: fp(1),
 			LaunchCmdRaw: "llama-server -m Qwen3.6-35B-A3B-Q4_K_M.gguf -ngl 99 -ncmoe 30 -fa on -c 32768 -np 4",
 			Flags:        map[string]any{"gpu_layers": 99, "n_cpu_moe": 30, "flash_attn": true, "ctx": 32768, "parallel": 4},

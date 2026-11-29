@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -266,6 +267,11 @@ func (r *Run) Validate() error {
 	}
 	if ref := r.Engine.SourceRef; ref != "" && !sourceRefRe.MatchString(ref) {
 		v.add("engine.source_ref", "must be <= 100 chars of [A-Za-z0-9._/-]")
+	}
+	if d := r.Engine.ReleaseDate; d != "" {
+		if _, err := time.Parse("2006-01-02", d); err != nil {
+			v.add("engine.release_date", "must be an RFC3339 date (YYYY-MM-DD)")
+		}
 	}
 	v.nonNeg("engine.n_ctx", r.Engine.NCtx, maxDepth*4)
 	v.nonNeg("engine.slots", r.Engine.Slots, 100000)

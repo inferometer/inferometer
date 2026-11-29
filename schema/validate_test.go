@@ -86,6 +86,7 @@ func TestInvalid(t *testing.T) {
 		{"file path windows", func(r *Run) { r.Model.Evidence.FileName = `C:\m\m.gguf` }, "model.evidence.file_name"},
 		{"gpu layers frac above 1", func(r *Run) { r.Engine.GPULayersFrac = fp(1.5) }, "engine.gpu_layers_frac"},
 		{"gpu layers frac below 0", func(r *Run) { r.Engine.GPULayersFrac = fp(-0.1) }, "engine.gpu_layers_frac"},
+		{"bad release date", func(r *Run) { r.Engine.ReleaseDate = "02/02/2026" }, "engine.release_date"},
 		{"negative block count", func(r *Run) { r.Model.Evidence.GGUF.BlockCount = -1 }, "model.evidence.gguf.block_count"},
 		{"empty perf no failure", func(r *Run) { r.Perf = nil }, "perf"},
 		{"pctl ci order", func(r *Run) { r.Perf[2].ITLp50 = &Pctl{Value: 5, N: 30, CILo: fp(9), CIHi: fp(4)} }, "perf[2].itl_p50"},
