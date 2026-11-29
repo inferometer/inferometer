@@ -72,9 +72,9 @@ Every release archive contains the helper next to `inferometer`:
 
 | Archive target | Helper | Backend | Runtime dependency |
 |---|---|---|---|
-| `linux_amd64` | `ibgpu` | Vulkan | `libvulkan.so.1` and a GPU driver ICD |
-| `linux_arm64` | `ibgpu` | Vulkan | `libvulkan.so.1` and a GPU driver ICD |
-| `windows_amd64` | `ibgpu.exe` | Vulkan | `vulkan-1.dll` from the GPU driver |
+| `linux_amd64` | `ibgpu` | Vulkan | `libvulkan.so.1`, a GPU driver ICD, glibc 2.35+ |
+| `linux_arm64` | `ibgpu` | Vulkan | `libvulkan.so.1`, a GPU driver ICD, glibc 2.35+ |
+| `windows_amd64` | `ibgpu.exe` | Vulkan | `vulkan-1.dll` from the GPU driver (static MSVC runtime) |
 | `darwin_amd64` | `ibgpu` (universal) | Metal | Metal, built into macOS |
 | `darwin_arm64` | `ibgpu` (universal) | Metal | Metal, built into macOS |
 

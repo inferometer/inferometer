@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(ibgpu LANGUAGES CXX)
+if(MSVC)
+  # Static MSVC runtime so the shipped ibgpu.exe needs only the GPU driver's Vulkan loader, not the VC++
+  # redistributable. Applies to volk too (it is fetched as a subproject below).
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
