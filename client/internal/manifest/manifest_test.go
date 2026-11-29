@@ -90,6 +90,7 @@ func TestValidate(t *testing.T) {
 		`{"version":1,"engines":[{"id":"a","install":{"kind":"github_release","pin":"b1","assets":[{"name":"a.zip","sha256":"abc"}]},"launch":"x"}]}`,
 		`{"version":1,"engines":[{"id":"a","install":{"kind":"docker","image":"x"},"launch":"x"}]}`,
 		`{"version":1,"engines":[{"id":"a","install":{"kind":"docker","image":"x","pin":"1"},"launch":"x","ready":{"http_get":"http://127.0.0.1:{port}/health"}}]}`,
+		`{"version":1,"engines":[{"id":"a","install":{"kind":"github_release","pin":"b1","channel":"nightly","assets":[{"name":"a.zip","sha256":"` + strings.Repeat("a", 64) + `"}]},"launch":"x"}]}`,
 	}
 	for _, b := range bad {
 		var m Manifest
@@ -99,6 +100,27 @@ func TestValidate(t *testing.T) {
 		if m.Validate() == nil {
 			t.Errorf("accepted %s", b)
 		}
+	}
+	// A latest channel keeps the pinned assets as the fallback and accepts per-asset patterns.
+	good := `{"version":1,"engines":[{"id":"a","install":{"kind":"github_release","pin":"b1","channel":"latest","asset_pattern":"a-{tag}-{os}-{arch}.zip","assets":[{"name":"a-b1-linux-amd64.zip","sha256":"` + strings.Repeat("a", 64) + `","pattern":"a-{tag}-*.zip"}]},"launch":"x"}]}`
+	var m Manifest
+	if err := jsonUnmarshal(good, &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("latest entry rejected: %v", err)
+	}
+	if got := m.Engines[0].ChannelOrDefault(); got != ChannelLatest {
+		t.Fatalf("default channel = %q", got)
+	}
+	m.Engines[0].Install.Channel = ChannelPinned
+	if got := m.Engines[0].ChannelOrDefault(); got != ChannelPinned {
+		t.Fatalf("pinned channel = %q", got)
+	}
+	m.Engines[0].Install.Kind = KindDocker
+	m.Engines[0].Install.Channel = ChannelLatest
+	if got := m.Engines[0].ChannelOrDefault(); got != ChannelPinned {
+		t.Fatalf("docker channel = %q, want pinned", got)
 	}
 	if CompareVersions("v1.2.3-rc1", "1.2.4") >= 0 || CompareVersions("0.0.0-dev", "0.0.0") != 0 {
 		t.Error("version compare")

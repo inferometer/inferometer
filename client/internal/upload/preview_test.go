@@ -84,7 +84,8 @@ func TestPreviewProvenanceBlock(t *testing.T) {
 	full := &schema.Provenance{
 		EngineProfile: &schema.ProfileProvenance{ID: "llamacpp", SHA256: h},
 		Manifest: &schema.ManifestProvenance{SHA256: strings.Repeat("cd", 32), KeyID: "0123456789abcdef", SuiteVersion: "1.3",
-			Engine: &schema.ManifestEngineProvenance{ID: "llamacpp-cuda", Pin: "b7012",
+			Engine: &schema.ManifestEngineProvenance{ID: "llamacpp-cuda", Pin: "b7012", Channel: "latest",
+				ResolvedTag: "b7013", Fallback: true,
 				Assets: []schema.ManifestAssetProvenance{{Name: "a.zip", SHA256: h}, {Name: "b.zip", SHA256: h}}}},
 		LaunchArgv: []string{"llama-server", "-m", "q.gguf"},
 	}
@@ -95,7 +96,7 @@ func TestPreviewProvenanceBlock(t *testing.T) {
 		none []string
 	}{
 		{"full", full, []string{"Provenance", "llamacpp  sha256 " + h[:12], "manifest        sha256 " + strings.Repeat("cd", 6),
-			"engine llamacpp-cuda@b7012, 2 assets", "3 arguments"}, []string{h}},
+			"engine llamacpp-cuda@b7012, 2 assets", "channel latest -> b7013 (fallback to pin)", "3 arguments"}, []string{h}},
 		{"profile only", &schema.Provenance{EngineProfile: full.EngineProfile}, []string{"engine profile  llamacpp"}, []string{"manifest ", "launch argv"}},
 		{"none", nil, nil, []string{"Provenance"}},
 		{"empty section", &schema.Provenance{}, nil, []string{"Provenance"}},

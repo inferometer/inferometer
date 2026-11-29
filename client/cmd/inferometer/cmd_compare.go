@@ -35,6 +35,13 @@ type compareOpts struct {
 	cooldown                                     time.Duration
 	cacheDir                                     string
 	ctxSize                                      int
+	// engineChannel selects the engine version channel for every GitHub-release engine ("latest" or
+	// "pinned"); engineRef resolves every engine to one exact tag (implies pinned). engineChannelSet
+	// records whether the user passed the flag explicitly, so the manifest's per-engine channel wins
+	// by default while an explicit flag overrides it.
+	engineChannel    string
+	engineChannelSet bool
+	engineRef        string
 	// Pre-built reference pack (set by `refpack build --compare`). refPack is a local pack file; refKind is
 	// "file" (scored only when refFileSHA matches the model file) or "base"; refPackID, when set, replaces
 	// fidelity.reference.pack in the written runs (e.g. "local:<sha>"; the server relabels after consensus).
@@ -55,6 +62,7 @@ func init() {
 			"writes one run.json per engine/config (failures included, as data) and prints a comparison table.\n" +
 			"All runs share a session_id.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			o.engineChannelSet = cmd.Flags().Changed("engine-channel") || o.engineRef != ""
 			return runCompare(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), o)
 		},
 	}
@@ -70,6 +78,8 @@ func init() {
 	f.DurationVar(&o.cooldown, "cooldown", 20*time.Second, "pause between engines")
 	f.StringVar(&o.cacheDir, "cache-dir", "", "engine cache directory (default: user cache dir)")
 	f.IntVar(&o.ctxSize, "ctx", 0, "context size for every engine (default: derived from the profile)")
+	f.StringVar(&o.engineChannel, "engine-channel", "latest", "engine version channel: latest (newest stable release; default for manifest entries without a channel) | pinned (manifest pin)")
+	f.StringVar(&o.engineRef, "engine-ref", "", "resolve every GitHub-release engine to this exact release tag (implies --engine-channel pinned)")
 	_ = cmd.MarkFlagRequired("model")
 	rootCmd.AddCommand(cmd)
 }
@@ -121,6 +131,16 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 	}
 	if format == orchestrator.FormatUnknown {
 		return fmt.Errorf("cannot determine the model format of %s (expected a GGUF file or a safetensors directory)", filepath.Base(o.model))
+	}
+	channel := o.engineChannel
+	if channel == "" {
+		channel = manifest.ChannelLatest
+	}
+	if o.engineRef != "" {
+		channel = manifest.ChannelPinned
+	}
+	if channel != manifest.ChannelLatest && channel != manifest.ChannelPinned {
+		return fmt.Errorf("unknown engine channel %q (latest|pinned)", channel)
 	}
 	src := o.manifestSrc
 	if src == "" {
@@ -231,12 +251,17 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		}
 	}
 	fmt.Fprintf(w, "Model: %s (%s), context %d, profile %s\n", filepath.Base(o.model), format, ctxSize, o.profile)
+	if o.engineChannelSet || o.engineRef != "" {
+		fmt.Fprintf(w, "Engine channel: %s%s\n", channel, refNote(o.engineRef))
+	} else {
+		fmt.Fprintf(w, "Engine channel: manifest (default %s)\n", manifest.ChannelLatest)
+	}
 	fmt.Fprintf(w, "Plan: %d runs\n", len(jobs))
 	for _, j := range jobs {
 		fmt.Fprintf(w, "  %s  [%s]  %s\n", jobLabel(j.e, j.v), j.e.Install.Kind, j.p)
 	}
 	if !o.yes {
-		fmt.Fprint(w, "This downloads pinned engine builds (sha256 verified) and launches them locally. Continue? [y/N]: ")
+		fmt.Fprint(w, "This downloads engine builds and verifies them against the release's checksums (latest stable release by default). Continue? [y/N]: ")
 		line, _ := br.ReadString('\n')
 		if l := strings.ToLower(strings.TrimSpace(line)); l != "y" && l != "yes" {
 			return errors.New("aborted")
@@ -246,8 +271,13 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		return err
 	}
 	session := uuid.NewString()
+	installer := &orchestrator.Installer{CacheDir: o.cacheDir, SystemBin: o.engineBin, Ref: o.engineRef,
+		DefaultChannel: manifest.ChannelLatest}
+	if o.engineChannelSet {
+		installer.Channel = channel
+	}
 	sess := &orchestrator.Session{
-		Installer: &orchestrator.Installer{CacheDir: o.cacheDir, SystemBin: o.engineBin},
+		Installer: installer,
 		Model:     o.model, Ctx: ctxSize, GPUVendor: gpuVendor, Cooldown: o.cooldown, Log: w,
 		ReadyInterval: o.readyInterval,
 	}
@@ -277,9 +307,15 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			fmt.Fprintf(w, "interrupted: %v\n", err)
 			break
 		}
+		res := installer.Resolution(j.e.ID)
+		if res != nil && res.Fallback {
+			fmt.Fprintf(w, "warning: %s\n", res.FallbackReason)
+		} else if res != nil && res.Error != "" {
+			fmt.Fprintf(w, "warning: %s: %s\n", j.e.ID, res.Error)
+		}
 		var run *schema.Run
 		if ran && fail == nil {
-			run, err = finishRun(out, session, m, j.e, label)
+			run, err = finishRun(out, session, m, j.e, label, res)
 			if err != nil {
 				fmt.Fprintf(w, "warning: %v\n", err)
 				fail = &schema.Failure{Class: schema.FailCrash, LogTail: err.Error()}
@@ -293,6 +329,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		}
 		if fail != nil {
 			run = failureRun(session, m, j.p, started, hw, j.e, j.v, id, fail)
+			applyRelease(run, m, j.e, res)
 			if werr := writeJSON(out, run); werr != nil {
 				fmt.Fprintf(w, "warning: %v\n", werr)
 			}
@@ -361,7 +398,7 @@ func fileOrDirSizeGB(p string) float64 {
 }
 
 // finishRun marks a completed run as part of the compare session.
-func finishRun(path, session string, m *manifest.Manifest, e *manifest.Engine, label string) (*schema.Run, error) {
+func finishRun(path, session string, m *manifest.Manifest, e *manifest.Engine, label string, res *orchestrator.ReleaseResolution) (*schema.Run, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("run output missing: %w", err)
@@ -383,7 +420,62 @@ func finishRun(path, session string, m *manifest.Manifest, e *manifest.Engine, l
 	if r.Engine.Name == "" {
 		r.Engine.Name = e.Engine
 	}
+	applyRelease(&r, m, e, res)
 	return &r, writeJSON(path, &r)
+}
+
+// applyRelease records how the engine version was chosen: the resolved release in engine.version and
+// the existing source tag/ref fields, the channel and resolution in audit-only provenance, and any
+// fallback in the run's detection warnings.
+func applyRelease(r *schema.Run, m *manifest.Manifest, e *manifest.Engine, res *orchestrator.ReleaseResolution) {
+	if r == nil || res == nil {
+		return
+	}
+	if r.Provenance == nil {
+		r.Provenance = &schema.Provenance{}
+	}
+	if r.Provenance.Manifest == nil {
+		r.Provenance.Manifest = provenance.Manifest(m, e)
+	}
+	if mp := r.Provenance.Manifest; mp != nil {
+		if mp.Engine == nil {
+			mp.Engine = &schema.ManifestEngineProvenance{ID: e.ID, Pin: e.Install.Pin, InstallKind: e.Install.Kind,
+				LaunchTemplate: e.Launch, ReadyPath: e.Ready.HTTPGet}
+		}
+		mp.Engine.Channel = res.Channel
+		mp.Engine.ResolvedTag = res.Tag
+		mp.Engine.ResolvedVersion = res.Version
+		mp.Engine.ResolvedCommit = res.Commit
+		mp.Engine.ChecksumSource = res.ChecksumSource
+		mp.Engine.Fallback = res.Fallback
+		mp.Engine.FallbackReason = res.FallbackReason
+	}
+	if res.OverridesVersion() && res.Version != "" {
+		r.Engine.Version = res.Version
+	}
+	if res.Tag != "" {
+		r.Engine.SourceTag = res.Tag
+	}
+	if res.Commit != "" {
+		if r.Engine.Commit == "" {
+			r.Engine.Commit = res.Commit
+		}
+		if r.Engine.SourceRef == "" {
+			r.Engine.SourceRef = res.Commit
+		}
+	}
+	if res.Fallback {
+		r.Hardware.DetectionWarnings = append(r.Hardware.DetectionWarnings, "engine "+e.ID+": "+res.FallbackReason)
+	} else if res.Error != "" {
+		r.Hardware.DetectionWarnings = append(r.Hardware.DetectionWarnings, "engine "+e.ID+": "+res.Error)
+	}
+}
+
+func refNote(ref string) string {
+	if ref == "" {
+		return ""
+	}
+	return " (ref " + ref + ")"
 }
 
 func failureRun(session string, m *manifest.Manifest, p schema.Profile, started time.Time, hw schema.Hardware, e *manifest.Engine, v orchestrator.Variant, id schema.ModelIdentity, f *schema.Failure) *schema.Run {

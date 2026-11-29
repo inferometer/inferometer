@@ -93,7 +93,7 @@ func TestManifestProvenance(t *testing.T) {
 		t.Errorf("key id %q", got.KeyID)
 	}
 	want := &schema.ManifestEngineProvenance{ID: "llamacpp-cuda", Pin: "b7012", InstallKind: "github_release",
-		LaunchTemplate: "{bin}/llama-server -m {model} --port {port}", ReadyPath: "/health",
+		LaunchTemplate: "{bin}/llama-server -m {model} --port {port}", ReadyPath: "/health", Channel: manifest.ChannelLatest,
 		Assets: []schema.ManifestAssetProvenance{{Name: "llama-b7012-bin-cuda.zip", SHA256: strings.Repeat("ab", 32)}, {Name: "cudart.zip", SHA256: strings.Repeat("ab", 32)}}}
 	if g, w := mustJSON(got.Engine), mustJSON(want); g != w {
 		t.Errorf("engine entry:\n got %s\nwant %s", g, w)

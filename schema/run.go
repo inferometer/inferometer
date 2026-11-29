@@ -137,6 +137,16 @@ type ManifestEngineProvenance struct {
 	Assets         []ManifestAssetProvenance `json:"assets,omitempty"`
 	LaunchTemplate string                    `json:"launch_template,omitempty"` // with {bin}/{model} placeholders, not resolved
 	ReadyPath      string                    `json:"ready_path,omitempty"`
+	// Version resolution (compare mode, github_release). Channel is "latest" or "pinned"; ResolvedTag
+	// is the release actually installed (the manifest pin when Fallback is true). These are audit-only
+	// and additive: they never change what is measured.
+	Channel         string `json:"channel,omitempty"`
+	ResolvedTag     string `json:"resolved_tag,omitempty"`
+	ResolvedVersion string `json:"resolved_version,omitempty"`
+	ResolvedCommit  string `json:"resolved_commit,omitempty"`
+	ChecksumSource  string `json:"checksum_source,omitempty"`
+	Fallback        bool   `json:"fallback,omitempty"`
+	FallbackReason  string `json:"fallback_reason,omitempty"`
 }
 
 type ManifestAssetProvenance struct {

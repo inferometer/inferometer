@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,8 @@ type Installed struct {
 	Dir    string // {bin}: directory holding the engine files (venv bin dir for pip_venv)
 	Exe    string // kind=system: user-provided binary
 	Image  string // kind=docker: pinned image reference
+	// Release records how a github_release engine's version was chosen (nil for other install kinds).
+	Release *ReleaseResolution
 }
 
 // Installer installs engines into a cache. Zero value is usable.
@@ -37,6 +40,22 @@ type Installer struct {
 	Exec func(ctx context.Context, name string, args ...string) error
 	// Platform overrides runtime.GOOS-runtime.GOARCH (tests).
 	Platform string
+	// Channel overrides every engine's manifest channel ("latest" or "pinned"). Empty keeps the
+	// manifest's per-engine channel.
+	Channel string
+	// DefaultChannel is used when neither Channel nor the manifest entry names one. Empty keeps the
+	// historical pinned behaviour for direct Installer use; `compare` sets "latest".
+	DefaultChannel string
+	// Ref resolves every github_release engine to this exact tag (implies pinned, verified by the
+	// release's checksums). An explicit ref never falls back to the manifest pin: that would silently
+	// benchmark a different version than the one asked for.
+	Ref string
+	// APIBase / DownloadBase / Token override the GitHub endpoints (tests); empty uses github.com
+	// and $GITHUB_TOKEN.
+	APIBase, DownloadBase, Token string
+
+	resolutions     map[string]*ReleaseResolution
+	releaseResolver *ReleaseResolver
 }
 
 func (in *Installer) platform() string {
@@ -114,36 +133,179 @@ func (in *Installer) Install(ctx context.Context, e *manifest.Engine) (*Installe
 	return nil, fmt.Errorf("engine %s: unknown install kind %q", e.ID, e.Install.Kind)
 }
 
+// effectiveChannel picks the channel for e: an explicit --engine-ref pins, then the installer override,
+// then the manifest entry, then the installer default. Direct Installer use defaults to pinned so
+// library callers keep the historical behaviour; `compare` sets DefaultChannel=latest.
+func (in *Installer) effectiveChannel(e *manifest.Engine) string {
+	if e.Install.Kind != manifest.KindGitHubRelease {
+		return manifest.ChannelPinned
+	}
+	if in.Ref != "" {
+		return manifest.ChannelPinned
+	}
+	if in.Channel != "" {
+		return in.Channel
+	}
+	if e.Install.Channel != "" {
+		return e.Install.Channel
+	}
+	if in.DefaultChannel != "" {
+		return in.DefaultChannel
+	}
+	return manifest.ChannelPinned
+}
+
+// Resolution returns how engine id's version was chosen (nil if it was not a github_release install).
+func (in *Installer) Resolution(id string) *ReleaseResolution {
+	return in.resolutions[id]
+}
+
+func (in *Installer) recordResolution(id string, r *ReleaseResolution) {
+	if r == nil {
+		return
+	}
+	if in.resolutions == nil {
+		in.resolutions = map[string]*ReleaseResolution{}
+	}
+	in.resolutions[id] = r
+}
+
+func (in *Installer) resolver() *ReleaseResolver {
+	if in.releaseResolver == nil {
+		in.releaseResolver = &ReleaseResolver{
+			HTTP: in.HTTP, APIBase: in.APIBase, DownloadBase: in.DownloadBase,
+			Token: in.Token, Platform: in.platform(),
+		}
+	}
+	return in.releaseResolver
+}
+
 func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*Installed, error) {
-	// every asset pinned to this platform is installed (in order); an asset without platform is only the fallback
-	plat := in.platform()
-	var assets []*manifest.Asset
-	for i := range e.Install.Assets {
-		if a := &e.Install.Assets[i]; a.Platform == plat {
-			assets = append(assets, a)
+	channel := in.effectiveChannel(e)
+	if channel != manifest.ChannelLatest && channel != manifest.ChannelPinned {
+		return nil, fmt.Errorf("engine %s: unknown channel %q", e.ID, channel)
+	}
+
+	// Pinned without an explicit ref is exactly the historical path: no API call, the manifest's
+	// assets and sha256 pins are authoritative.
+	if channel == manifest.ChannelPinned && in.Ref == "" {
+		plan := in.pinnedPlan(e, channel)
+		if plan == nil {
+			return nil, fmt.Errorf("engine %s: no release asset for %s", e.ID, in.platform())
+		}
+		inst, err := in.installPlan(ctx, e, plan)
+		if err != nil {
+			in.recordResolution(e.ID, &ReleaseResolution{Channel: channel, Repo: e.Install.Repo,
+				Tag: plan.Tag, Version: plan.Version, ChecksumSource: plan.ChecksumSource, Error: err.Error()})
+			return nil, err
+		}
+		in.recordResolution(e.ID, resolutionFromPlan(plan))
+		return inst, nil
+	}
+
+	// An explicit --engine-ref is strict: the user asked for one version, so a resolution or
+	// verification failure is an install failure, not a silent fallback to a different release.
+	if in.Ref != "" {
+		plan, err := in.resolver().Plan(ctx, e, manifest.ChannelPinned, in.Ref)
+		if err != nil {
+			in.recordResolution(e.ID, &ReleaseResolution{Channel: manifest.ChannelPinned, Ref: in.Ref,
+				Repo: e.Install.Repo, Error: err.Error()})
+			return nil, err
+		}
+		inst, err := in.installPlan(ctx, e, plan)
+		if err != nil {
+			res := resolutionFromPlan(plan)
+			res.Error = err.Error()
+			in.recordResolution(e.ID, res)
+			return nil, err
+		}
+		in.recordResolution(e.ID, resolutionFromPlan(plan))
+		return inst, nil
+	}
+
+	// latest: resolve, verify and install the newest stable release. Any failure along the way
+	// (API unavailable, renamed asset, missing checksum, bad hash, unexpected redirect) falls back
+	// to the manifest's pinned asset and is recorded in the run's detection warnings.
+	plan, err := in.resolver().Plan(ctx, e, manifest.ChannelLatest, "")
+	if err == nil {
+		var inst *Installed
+		inst, err = in.installPlan(ctx, e, plan)
+		if err == nil {
+			in.recordResolution(e.ID, resolutionFromPlan(plan))
+			return inst, nil
 		}
 	}
-	if len(assets) == 0 {
-		for i := range e.Install.Assets {
-			if a := &e.Install.Assets[i]; a.Platform == "" {
-				assets = append(assets, a)
-				break
-			}
-		}
+	reason := fmt.Sprintf("latest release for %s could not be used: %v; using pinned %s", e.Install.Repo, err, e.Install.Pin)
+	pinned := in.pinnedPlan(e, manifest.ChannelLatest)
+	if pinned == nil {
+		in.recordResolution(e.ID, &ReleaseResolution{Channel: manifest.ChannelLatest, Repo: e.Install.Repo,
+			Error: reason, Fallback: true, FallbackReason: reason})
+		return nil, errors.New(reason)
 	}
+	inst, perr := in.installPlan(ctx, e, pinned)
+	res := resolutionFromPlan(pinned)
+	res.Channel = manifest.ChannelLatest
+	res.Fallback = true
+	res.FallbackReason = reason
+	if perr != nil {
+		res.Error = perr.Error()
+		in.recordResolution(e.ID, res)
+		return nil, fmt.Errorf("%s; the pinned asset also failed: %w", reason, perr)
+	}
+	in.recordResolution(e.ID, res)
+	return inst, nil
+}
+
+// pinnedPlan turns the manifest's exact assets into an install plan.
+func (in *Installer) pinnedPlan(e *manifest.Engine, channel string) *ReleasePlan {
+	assets := platformAssets(e, in.platform())
 	if len(assets) == 0 {
-		return nil, fmt.Errorf("engine %s: no release asset for %s", e.ID, plat)
+		return nil
+	}
+	specs := make([]ResolvedAsset, len(assets))
+	for i, a := range assets {
+		u := a.URL
+		if u == "" {
+			u = fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", e.Install.Repo, e.Install.Pin, a.Name)
+		}
+		specs[i] = ResolvedAsset{Name: a.Name, URL: u, SHA256: strings.ToLower(a.SHA256), Into: a.Into}
+	}
+	return &ReleasePlan{Channel: channel, Repo: e.Install.Repo, Tag: e.Install.Pin,
+		Version: normalizeVersion(e.Install.Pin), Assets: specs, ChecksumSource: "manifest-pin"}
+}
+
+func resolutionFromPlan(p *ReleasePlan) *ReleaseResolution {
+	return &ReleaseResolution{Channel: p.Channel, Ref: p.Ref, Repo: p.Repo, Tag: p.Tag,
+		Version: p.Version, Commit: p.Commit, ChecksumSource: p.ChecksumSource}
+}
+
+type fetchSpec struct {
+	Name, URL, SHA256, Into string
+	Size                    int64
+	StrictRedirect          bool
+}
+
+func specsOf(assets []ResolvedAsset) []fetchSpec {
+	out := make([]fetchSpec, len(assets))
+	for i, a := range assets {
+		out[i] = fetchSpec{Name: a.Name, URL: a.URL, SHA256: strings.ToLower(a.SHA256), Into: a.Into, Size: a.Size,
+			StrictRedirect: a.StrictRedirect}
+	}
+	return out
+}
+
+// installPlan downloads and extracts a plan into <cache>/<engine id>/<tag>/.
+func (in *Installer) installPlan(ctx context.Context, e *manifest.Engine, plan *ReleasePlan) (*Installed, error) {
+	if len(plan.Assets) == 0 {
+		return nil, fmt.Errorf("engine %s: empty release plan", e.ID)
 	}
 	cache, err := in.cacheDir()
 	if err != nil {
 		return nil, err
 	}
-	wants := make([]string, len(assets))
-	for i, a := range assets {
-		wants[i] = strings.ToLower(a.SHA256)
-	}
-	want := strings.Join(wants, ",")
-	dir := filepath.Join(cache, safeName(e.ID), safeName(e.Install.Pin))
+	specs := specsOf(plan.Assets)
+	want := fetchKey(specs)
+	dir := filepath.Join(cache, safeName(e.ID), safeName(plan.Tag))
 	binDir := func() (string, error) {
 		if e.Install.BinPath != "" {
 			return safeJoin(dir, e.Install.BinPath)
@@ -156,7 +318,7 @@ func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*I
 		if err != nil {
 			return nil, err
 		}
-		return &Installed{Engine: e, Dir: bin}, nil
+		return &Installed{Engine: e, Dir: bin, Release: resolutionFromPlan(plan)}, nil
 	}
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return nil, err
@@ -170,8 +332,8 @@ func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*I
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return nil, err
 	}
-	for i, asset := range assets {
-		if err := in.fetchAsset(ctx, e, asset, wants[i], filepath.Join(tmp, fmt.Sprintf("a%d", i)), stage); err != nil {
+	for i, spec := range specs {
+		if err := in.fetchAsset(ctx, e, spec, filepath.Join(tmp, fmt.Sprintf("a%d", i)), stage); err != nil {
 			return nil, err
 		}
 	}
@@ -189,32 +351,54 @@ func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*I
 	if err != nil {
 		return nil, err
 	}
-	return &Installed{Engine: e, Dir: bin}, nil
+	return &Installed{Engine: e, Dir: bin, Release: resolutionFromPlan(plan)}, nil
 }
 
-// fetchAsset downloads one asset into work, checks its sha256 pin and extracts it into stage (or stage/Into). Unless the
-// manifest sets bin_path, the archive's single top-level folder is dropped so every engine has the same fixed layout.
-func (in *Installer) fetchAsset(ctx context.Context, e *manifest.Engine, asset *manifest.Asset, want, work, stage string) error {
+// fetchKey is the cache marker: the pinned/expected hashes, or sizes when a release only published
+// sizes. Pinned installs keep the historical hash-only marker.
+func fetchKey(specs []fetchSpec) string {
+	parts := make([]string, len(specs))
+	for i, s := range specs {
+		if s.SHA256 != "" {
+			parts[i] = strings.ToLower(s.SHA256)
+		} else {
+			parts[i] = fmt.Sprintf("size:%d", s.Size)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// fetchAsset downloads one asset into work, checks its expected hash/size and extracts it into stage
+// (or stage/Into). Unless the manifest sets bin_path, the archive's single top-level folder is
+// dropped so every engine has the same fixed layout.
+func (in *Installer) fetchAsset(ctx context.Context, e *manifest.Engine, spec fetchSpec, work, stage string) error {
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
 	}
-	u := asset.URL
+	u := spec.URL
 	if u == "" {
-		u = fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", e.Install.Repo, e.Install.Pin, asset.Name)
+		u = fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", e.Install.Repo, e.Install.Pin, spec.Name)
 	}
 	archive := filepath.Join(work, "asset")
-	got, err := in.download(ctx, u, archive)
+	got, size, err := in.download(ctx, u, archive, spec.StrictRedirect)
 	if err != nil {
-		return fmt.Errorf("download %s: %w", asset.Name, err)
+		return fmt.Errorf("download %s: %w", spec.Name, err)
 	}
-	if got != want {
-		return fmt.Errorf("sha256 mismatch for %s: manifest pins %s, downloaded %s", asset.Name, want, got)
+	if spec.Size > 0 && size != spec.Size {
+		return fmt.Errorf("size mismatch for %s: release publishes %d bytes, downloaded %d", spec.Name, spec.Size, size)
+	}
+	if spec.SHA256 != "" {
+		if got != spec.SHA256 {
+			return fmt.Errorf("sha256 mismatch for %s: expected %s, downloaded %s", spec.Name, spec.SHA256, got)
+		}
+	} else if spec.Size <= 0 {
+		return fmt.Errorf("refusing to install %s: no checksum or size to verify", spec.Name)
 	}
 	out := filepath.Join(work, "out")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	switch n := strings.ToLower(asset.Name); {
+	switch n := strings.ToLower(spec.Name); {
 	case strings.HasSuffix(n, ".zip"):
 		err = ExtractZip(archive, out)
 	case strings.HasSuffix(n, ".tar.gz"), strings.HasSuffix(n, ".tgz"):
@@ -225,12 +409,12 @@ func (in *Installer) fetchAsset(ctx context.Context, e *manifest.Engine, asset *
 		var f *os.File
 		if f, err = os.Open(archive); err == nil {
 			x := &extractor{root: out}
-			err = x.writeFile(filepath.Join(out, filepath.Base(asset.Name)), 0o755, f)
+			err = x.writeFile(filepath.Join(out, filepath.Base(spec.Name)), 0o755, f)
 			f.Close()
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("extract %s: %w", asset.Name, err)
+		return fmt.Errorf("extract %s: %w", spec.Name, err)
 	}
 	// fixed layout: without an explicit bin_path, a single top-level folder is flattened away (its name changes per release)
 	src := out
@@ -238,8 +422,8 @@ func (in *Installer) fetchAsset(ctx context.Context, e *manifest.Engine, asset *
 		src = singleTopDir(out)
 	}
 	dst := stage
-	if asset.Into != "" {
-		if dst, err = safeJoin(stage, asset.Into); err != nil {
+	if spec.Into != "" {
+		if dst, err = safeJoin(stage, spec.Into); err != nil {
 			return err
 		}
 	}
@@ -258,7 +442,7 @@ func (in *Installer) fetchAsset(ctx context.Context, e *manifest.Engine, asset *
 			}
 		}
 		if err := os.Rename(filepath.Join(src, de.Name()), to); err != nil {
-			return fmt.Errorf("install %s: %w", asset.Name, err)
+			return fmt.Errorf("install %s: %w", spec.Name, err)
 		}
 	}
 	return nil
@@ -296,37 +480,43 @@ func safeName(s string) string {
 	}, strings.ReplaceAll(s, "..", "_"))
 }
 
-// download streams u to path and returns the lower-case hex sha256.
-func (in *Installer) download(ctx context.Context, u, path string) (string, error) {
+// download streams u to path and returns the lower-case hex sha256 and the number of bytes written.
+// With strict, redirects are restricted to GitHub's release hosts; an unexpected redirect fails closed
+// instead of installing bytes from another location. Pinned assets keep the historical unrestricted
+// redirect behaviour and rely on their manifest sha256.
+func (in *Installer) download(ctx context.Context, u, path string, strict bool) (string, int64, error) {
 	hc := in.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Minute}
 	}
+	if strict {
+		hc = safeDownloadClient(hc, u)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("status %d", resp.StatusCode)
+		return "", 0, fmt.Errorf("status %d", resp.StatusCode)
 	}
 	f, err := os.Create(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	n, err := io.Copy(io.MultiWriter(f, h), resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 // DockerImageRef returns the pinned image reference (digest preferred over tag).

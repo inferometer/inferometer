@@ -666,6 +666,14 @@ func (p *Provenance) validate(v *validator) {
 			if e.ID == "" {
 				v.add("provenance.manifest.engine.id", "required")
 			}
+			switch e.Channel {
+			case "", "latest", "pinned":
+			default:
+				v.add("provenance.manifest.engine.channel", "must be latest or pinned, got %q", e.Channel)
+			}
+			if e.Fallback && e.FallbackReason == "" {
+				v.add("provenance.manifest.engine.fallback_reason", "required when fallback is true")
+			}
 			for i, a := range e.Assets {
 				if a.Name == "" {
 					v.add(fmt.Sprintf("provenance.manifest.engine.assets[%d].name", i), "required")

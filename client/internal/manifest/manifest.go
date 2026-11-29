@@ -40,7 +40,8 @@ type Engine struct {
 	Requires  Requires `json:"requires"`
 	Install   Install  `json:"install"`
 	// Launch is a command template. Tokens: {bin} (install dir), {exe} (user binary for kind=system),
-	// {model}, {port}, {ctx}. Quotes group arguments; substitution happens per argument.
+	// {model}, {port}, {ctx}, {tag}/{version} (the resolved engine release). Quotes group arguments;
+	// substitution happens per argument.
 	Launch string `json:"launch"`
 	// Env is extra environment for the launched process. Values take the same tokens as Launch plus {store}, the engine's
 	// private model store directory (<cache>/engines/<engine id>/_store). Used by engines configured by environment, e.g.
@@ -76,15 +77,31 @@ const (
 	KindSystem        = "system"
 )
 
+// Engine version channels (install.channel). "latest" resolves the newest non-prerelease, non-draft
+// release of the engine's repository at install time; "pinned" installs the manifest's exact assets.
+const (
+	ChannelLatest = "latest"
+	ChannelPinned = "pinned"
+)
+
 type Install struct {
 	Kind string `json:"kind"`
 	// github_release
 	Repo   string  `json:"repo,omitempty"`
 	Pin    string  `json:"pin,omitempty"` // release tag / image tag / pip version; names the cache dir
 	Assets []Asset `json:"assets,omitempty"`
+	// Channel selects how the engine version is chosen (github_release only). Empty means "latest"; an
+	// explicit "pinned" keeps the manifest's exact pin/assets. The assets/pin remain the fallback for
+	// "latest" when a newer release cannot be resolved or verified.
+	Channel string `json:"channel,omitempty"`
+	// AssetPattern is the default asset matcher for "latest" (a template with {tag}, {version}, {os},
+	// {arch} and * wildcards, an exact name, or a regular expression prefixed with "re:"). Per-asset
+	// Pattern overrides it. When empty, the pattern is derived from the pinned asset name by replacing
+	// the pin with {tag}.
+	AssetPattern string `json:"asset_pattern,omitempty"`
 	// BinPath is the sub directory that is {bin}, for archives whose layout must be kept as is (e.g. "build/bin"). Without it
 	// every archive is flattened: a single top-level folder (llama.cpp's "llama-b12833/", named after each release) is
-	// removed, so the engine always lives directly in the fixed directory <cache>/engines/<engine id>/<pin>/.
+	// removed, so the engine always lives directly in the fixed directory <cache>/engines/<engine id>/<tag or pin>/.
 	BinPath string `json:"bin_path,omitempty"`
 	// docker
 	Image       string   `json:"image,omitempty"`
@@ -102,6 +119,10 @@ type Asset struct {
 	Name     string `json:"name"`
 	URL      string `json:"url,omitempty"` // default https://github.com/<repo>/releases/download/<pin>/<name>
 	SHA256   string `json:"sha256"`
+	// Pattern overrides install.asset_pattern for this asset when channel=latest (templates/regex as
+	// described on Install.AssetPattern). It lets one engine map several release assets, e.g. a CUDA
+	// build plus its separate cudart runtime archive.
+	Pattern string `json:"pattern,omitempty"`
 	// Several assets for one platform are all installed into the same directory, in order (e.g. llama.cpp's CUDA build
 	// plus its separate cudart runtime archive). Into is an optional sub directory of the install dir to extract into.
 	Into string `json:"into,omitempty"`
@@ -136,6 +157,18 @@ func (m *Manifest) Find(id string) (*Engine, bool) {
 	return nil, false
 }
 
+// ChannelOrDefault is the engine's version channel. Only github_release entries resolve versions; every
+// other install kind is inherently pinned (docker digest, pip version, user binary).
+func (e *Engine) ChannelOrDefault() string {
+	if e.Install.Kind != KindGitHubRelease {
+		return ChannelPinned
+	}
+	if e.Install.Channel == "" {
+		return ChannelLatest
+	}
+	return e.Install.Channel
+}
+
 // Validate checks structural invariants (not signatures).
 func (m *Manifest) Validate() error {
 	if m.Version < 1 {
@@ -149,6 +182,11 @@ func (m *Manifest) Validate() error {
 		seen[e.ID] = true
 		if h := e.Ready.HTTPGet; h != "" && !strings.HasPrefix(h, "/") {
 			return fmt.Errorf("engine %s: ready.http_get must be a path such as \"/health\", got %q", e.ID, h)
+		}
+		switch e.Install.Channel {
+		case "", ChannelLatest, ChannelPinned:
+		default:
+			return fmt.Errorf("engine %s: unknown channel %q (latest|pinned)", e.ID, e.Install.Channel)
 		}
 		switch e.Install.Kind {
 		case KindGitHubRelease:
