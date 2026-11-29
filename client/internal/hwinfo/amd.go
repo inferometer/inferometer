@@ -202,6 +202,176 @@ func (d *detector) amdSMI(from int) {
 	}
 }
 
+// amdSMIDevice is the subset of `amd-smi static --json` this package reads. vram/max_power are `any`
+// because amd-smi emits a bare number, a string, or {"value":..,"unit":..} depending on the version.
+type amdSMIDevice struct {
+	GPU  int `json:"gpu"`
+	ASIC struct {
+		MarketName string `json:"market_name"`
+		VendorID   string `json:"vendor_id"`
+		DeviceID   string `json:"device_id"`
+		Target     string `json:"target_graphics_version"`
+	} `json:"asic"`
+	Driver struct {
+		Version string `json:"version"`
+	} `json:"driver"`
+	Limit struct {
+		MaxPower any `json:"max_power"`
+	} `json:"limit"`
+	VRAM *struct {
+		Size struct {
+			Value any    `json:"value"`
+			Unit  string `json:"unit"`
+		} `json:"size"`
+	} `json:"vram"`
+}
+
+// amdSMIGPUs adds AMD GPUs reported by amd-smi when /sys/class/drm has no card. This is the WSL2 path used by
+// SaladCloud's AMD nodes: the host injects /dev/dxg and librocdxg, but no /dev/dri and no amdgpu sysfs. It is a
+// fallback only; sysfs stays authoritative because it also carries PCIe link, subsystem IDs and the driver version.
+func (d *detector) amdSMIGPUs() {
+	if !d.has("amd-smi") {
+		return
+	}
+	out, err := d.r.Run(d.ctx, "amd-smi", "static", "--json")
+	if err != nil {
+		d.warn("amd-smi static failed: %v", err)
+		return
+	}
+	gpus, err := parseAMDSMIStatic(out)
+	if err != nil {
+		d.warn("amd-smi output unparsable: %v", err)
+		return
+	}
+	if len(gpus) == 0 {
+		return
+	}
+	d.hw.GPUs = append(d.hw.GPUs, gpus...)
+	d.linuxROCm()
+}
+
+// parseAMDSMIStatic reads `amd-smi static --json`: a list, or {"gpu_data": [...]}.
+func parseAMDSMIStatic(b []byte) ([]schema.GPU, error) {
+	var wrapped struct {
+		GPUData []amdSMIDevice `json:"gpu_data"`
+	}
+	var devs []amdSMIDevice
+	if err := json.Unmarshal(b, &wrapped); err == nil && wrapped.GPUData != nil {
+		devs = wrapped.GPUData
+	} else if err := json.Unmarshal(b, &devs); err != nil {
+		return nil, err
+	}
+	gpus := make([]schema.GPU, 0, len(devs))
+	for _, dev := range devs {
+		g := schema.GPU{
+			Vendor:      "amd",
+			PCIID:       pciID(dev.ASIC.VendorID, dev.ASIC.DeviceID),
+			Name:        strings.TrimSpace(dev.ASIC.MarketName),
+			Compute:     strings.TrimSpace(dev.ASIC.Target),
+			Driver:      strings.TrimSpace(dev.Driver.Version),
+			PowerLimitW: num(dev.Limit.MaxPower),
+		}
+		if dev.VRAM != nil {
+			v := num(dev.VRAM.Size.Value)
+			switch strings.ToUpper(strings.TrimSpace(dev.VRAM.Size.Unit)) {
+			case "GB":
+				g.VRAMGB = round2(v)
+			case "KB":
+				g.VRAMGB = round2(v / (1 << 20))
+			default: // MB, amd-smi's unit
+				g.VRAMGB = round2(v / 1024)
+			}
+		}
+		gpus = append(gpus, g)
+	}
+	return gpus, nil
+}
+
+var (
+	ansiRe  = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	agentRe = regexp.MustCompile(`^Agent \d+$`)
+	chipRe  = regexp.MustCompile(`\(0x([0-9a-fA-F]+)\)`)
+	sizeRe  = regexp.MustCompile(`^Size:\s+(\d+)`)
+)
+
+// rocmInfoGPUs is the last-resort AMD probe: rocminfo is the one tool Salad guarantees in the image and it
+// speaks to the HSA runtime directly. It runs only when sysfs and amd-smi both found nothing.
+func (d *detector) rocmInfoGPUs() {
+	if !d.has("rocminfo") {
+		return
+	}
+	out, err := d.r.Run(d.ctx, "rocminfo")
+	if err != nil {
+		d.warn("rocminfo failed: %v", err)
+		return
+	}
+	gpus := parseROCmInfo(string(out))
+	if len(gpus) == 0 {
+		return
+	}
+	d.hw.GPUs = append(d.hw.GPUs, gpus...)
+	d.linuxROCm()
+}
+
+// parseROCmInfo reads the GPU agents from `rocminfo`: Name (gfxXXXX), Marketing Name, Chip ID (0xDDDD) and
+// the first GLOBAL pool size (VRAM). It never guesses: an agent without Device Type GPU is skipped.
+func parseROCmInfo(s string) []schema.GPU {
+	s = ansiRe.ReplaceAllString(s, "")
+	var blocks [][]string
+	var cur []string
+	inAgent := false
+	for _, ln := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(ln)
+		if agentRe.MatchString(t) {
+			if len(cur) > 0 {
+				blocks = append(blocks, cur)
+			}
+			cur, inAgent = nil, true
+			continue
+		}
+		if inAgent {
+			cur = append(cur, t)
+		}
+	}
+	if len(cur) > 0 {
+		blocks = append(blocks, cur)
+	}
+	var gpus []schema.GPU
+	for _, block := range blocks {
+		var devType, name, market, chip string
+		vramKB := 0
+		seenPool := false
+		for _, t := range block {
+			switch {
+			case strings.HasPrefix(t, "Device Type:"):
+				devType = strings.TrimSpace(strings.TrimPrefix(t, "Device Type:"))
+			case strings.HasPrefix(t, "Name:") && name == "":
+				name = strings.TrimSpace(strings.TrimPrefix(t, "Name:"))
+			case strings.HasPrefix(t, "Marketing Name:"):
+				market = strings.TrimSpace(strings.TrimPrefix(t, "Marketing Name:"))
+			case strings.HasPrefix(t, "Chip ID:"):
+				chip = strings.TrimSpace(strings.TrimPrefix(t, "Chip ID:"))
+			case strings.HasPrefix(t, "Pool Info:"):
+				seenPool = true
+			case seenPool && vramKB == 0 && strings.HasPrefix(t, "Size:"):
+				if m := sizeRe.FindStringSubmatch(t); m != nil {
+					vramKB = atoi(m[1])
+				}
+			}
+		}
+		if !strings.EqualFold(devType, "GPU") {
+			continue
+		}
+		g := schema.GPU{Vendor: "amd", Name: market, Compute: name}
+		if m := chipRe.FindStringSubmatch(chip); m != nil {
+			g.PCIID = pciID("1002", m[1])
+		}
+		g.VRAMGB = round2(float64(vramKB) / (1 << 20))
+		gpus = append(gpus, g)
+	}
+	return gpus
+}
+
 func str(v any) string {
 	switch x := v.(type) {
 	case string:

@@ -15,6 +15,14 @@ func (d *detector) linux() {
 	d.linuxRAM()
 	n := d.nvidia()
 	d.sysfsGPUs(n)
+	if len(d.hw.GPUs) == 0 {
+		// WSL2 (Salad AMD nodes) and some containers expose /dev/dxg but no /sys/class/drm card, so the
+		// sysfs path finds nothing even though amd-smi or rocminfo can see the GPU.
+		d.amdSMIGPUs()
+	}
+	if len(d.hw.GPUs) == 0 {
+		d.rocmInfoGPUs()
+	}
 	d.vulkan()
 	d.linuxOS()
 	d.linuxLaptop()
