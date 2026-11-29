@@ -44,6 +44,7 @@ api:
       spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # verify: needs a /metrics source; MTP is a headline feature
   endpoints:
     chat_prefix: /v1
+    chat_path: /completions   # verify: serve.rs answers chat-shaped bodies on POST /v1/completions
     raw_completions: false   # verify
   knobs:
     disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
