@@ -138,5 +138,26 @@ func Scrub(run *schema.Run, o ScrubOptions) (*schema.Run, int, error) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, 0, fmt.Errorf("re-decoding scrubbed run: %w", err)
 	}
+	// Scrubbing can lengthen text (a short username becomes "<redacted>"), so an output that was
+	// exactly at the 2048-byte cap at creation can grow past it here. Cap it again, or the run
+	// would be rejected by the client's own pre-upload validation and lost.
+	capOutputs(&out)
 	return &out, n, nil
+}
+
+// capOutputs re-applies the per-field output cap after scrubbing.
+func capOutputs(r *schema.Run) {
+	if f := r.Fidelity; f != nil {
+		for i := range f.Oracle {
+			f.Oracle[i].Text = schema.CapUTF8(f.Oracle[i].Text, schema.MaxOutputBytes)
+		}
+		for i := range f.Canaries {
+			f.Canaries[i].Text = schema.CapUTF8(f.Canaries[i].Text, schema.MaxOutputBytes)
+		}
+	}
+	if t := r.Tasks; t != nil {
+		for i := range t.Items {
+			t.Items[i].Output = schema.CapUTF8(t.Items[i].Output, schema.MaxOutputBytes)
+		}
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Enum lists, exported for docs, JSON Schema and other modules.
@@ -514,6 +515,20 @@ func (r *Run) Validate() error {
 		return nil
 	}
 	return v.errs
+}
+
+// CapUTF8 returns s truncated to at most n bytes without splitting a UTF-8 rune. It is the one
+// cap used for output text: at creation and again after scrubbing, which can lengthen a short
+// username or hostname into "<redacted>".
+func CapUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // CheckSizes reports every output text over MaxOutputBytes, with the exact field path and byte
