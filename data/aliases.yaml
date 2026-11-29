@@ -1,6 +1,6 @@
 # Seed aliases (aliases table): raw strings seen in the wild -> canonical slug/id. Matching is case-insensitive; the server
 # learns more through moderation. quant aliases map to a quant type string in quant_classes.yaml.
-# Note: UD-Q4_K_XL (Unsloth dynamic) is mapped to Q4_K_M only as an approximation; verify.
+# Note: UD-Q4_K_XL (Unsloth dynamic) is mapped to Q4_K_M only as an approximation; verify. Q2_K_XL -> Q2_K likewise.
 aliases:
   - {kind: "gpu", alias: "NVIDIA GeForce GTX 1060 6GB", canonical: "geforce-gtx-1060-6gb"}
   - {kind: "gpu", alias: "GTX 1060 6GB", canonical: "geforce-gtx-1060-6gb"}
@@ -300,6 +300,13 @@ aliases:
   - {kind: "model", alias: "gpt-oss:120b", canonical: "gpt-oss-120b"}
   - {kind: "model", alias: "gemma4:26b", canonical: "gemma-4-26b-a4b"}
   - {kind: "model", alias: "gemma4:12b", canonical: "gemma-4-12b"}
+  - {kind: "model", alias: "gemma4:31b", canonical: "gemma-4-31b"}
+  - {kind: "model", alias: "gemma-4-26B-A4B-it", canonical: "gemma-4-26b-a4b"}
+  - {kind: "model", alias: "gemma-4-26B-A4B-it-UD-Q2_K_XL", canonical: "gemma-4-26b-a4b"}
+  - {kind: "model", alias: "gemma-4-31B-it-UD-Q2_K_XL", canonical: "gemma-4-31b"}
+  - {kind: "model", alias: "qwen0.5b", canonical: "qwen2.5-0.5b"}
+  - {kind: "model", alias: "qwen0.5b-q8", canonical: "qwen2.5-0.5b"}
+  - {kind: "model", alias: "Qwen/Qwen2.5-0.5B-Instruct", canonical: "qwen2.5-0.5b"}
   - {kind: "model", alias: "qwen3:0.6b", canonical: "qwen3-0.6b"}
   - {kind: "model", alias: "qwen3:1.7b", canonical: "qwen3-1.7b"}
   - {kind: "model", alias: "qwen3:4b", canonical: "qwen3-4b"}
@@ -337,9 +344,12 @@ aliases:
   - {kind: "quant", alias: "Q4KM", canonical: "Q4_K_M"}
   - {kind: "quant", alias: "q4_0", canonical: "Q4_0"}
   - {kind: "quant", alias: "q8_0", canonical: "Q8_0"}
+  - {kind: "quant", alias: "q8", canonical: "Q8_0"}
   - {kind: "quant", alias: "fp16", canonical: "F16"}
   - {kind: "quant", alias: "f16", canonical: "F16"}
   - {kind: "quant", alias: "bf16", canonical: "BF16"}
   - {kind: "quant", alias: "mxfp4", canonical: "MXFP4"}
   - {kind: "quant", alias: "Q4_K_XL", canonical: "Q4_K_M"}
   - {kind: "quant", alias: "UD-Q4_K_XL", canonical: "Q4_K_M"}
+  - {kind: "quant", alias: "Q2_K_XL", canonical: "Q2_K"}
+  - {kind: "quant", alias: "UD-Q2_K_XL", canonical: "Q2_K"}
