@@ -37,6 +37,28 @@ jobs:
           # Artifact upload/download does not preserve modes; goreleaser also forces 0755 in the archive.
           find helpers-dist -type f -name ibgpu -exec chmod +x {} +
           find helpers-dist -type f | sort
+      - name: Require the production manifest public key
+        env:
+          MANIFEST_PUBKEY_B64: ${{ secrets.MANIFEST_PUBKEY_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MANIFEST_PUBKEY_B64:-}" ]; then
+            echo "::error::MANIFEST_PUBKEY_B64 is not set; refusing to build a release with the placeholder key"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import base64, os, sys
+          b64 = os.environ["MANIFEST_PUBKEY_B64"].strip()
+          try:
+              raw = base64.b64decode(b64, validate=True)
+          except Exception as e:
+              sys.exit(f"::error::MANIFEST_PUBKEY_B64 is not valid base64: {e}")
+          if len(raw) != 32:
+              sys.exit(f"::error::MANIFEST_PUBKEY_B64 decodes to {len(raw)} bytes, want a 32-byte ed25519 public key")
+          if raw == b"\x00" * 32:
+              sys.exit("::error::MANIFEST_PUBKEY_B64 is the all-zero placeholder")
+          print("manifest public key:", base64.b64encode(raw).decode())
+          PY
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
@@ -44,6 +66,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MANIFEST_PUBKEY_B64: ${{ secrets.MANIFEST_PUBKEY_B64 }}
+      - name: Verify every built binary embeds the production manifest key
+        env:
+          MANIFEST_PUBKEY_B64: ${{ secrets.MANIFEST_PUBKEY_B64 }}
+        run: |
+          set -euo pipefail
+          key="$(printf '%s' "$MANIFEST_PUBKEY_B64" | tr -d '[:space:]')"
+          want="$(python3 -c 'import base64,hashlib,sys; print(hashlib.sha256(base64.b64decode(sys.argv[1])).hexdigest()[:16])' "$key")"
+          n=0
+          while IFS= read -r b; do
+            n=$((n+1))
+            strings "$b" > /tmp/binary-strings.txt
+            grep -qF "$key" /tmp/binary-strings.txt || {
+              echo "::error::$b does not contain the production manifest key"; exit 1; }
+          done < <(find dist -type f \( -name inferometer -o -name inferometer.exe \) | sort)
+          test "$n" -eq 5 || { echo "::error::expected 5 built binaries, found $n"; exit 1; }
+          # Execute the Linux build: this checks the linked value, not just a leftover source literal.
+          linux_bin="$(find dist -type f -name inferometer | grep 'linux_amd64' | head -n1)"
+          test -n "$linux_bin" || { echo "::error::no linux/amd64 binary in dist"; exit 1; }
+          got="$("$linux_bin" manifest-key)"
+          test "$got" = "$want" || {
+            echo "::error::$linux_bin reports key id $got, want $want (placeholder or wrong key injected)"; exit 1; }
       - name: Verify every platform archive contains the helper
         shell: bash
         run: |

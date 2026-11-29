@@ -3,6 +3,7 @@ package manifest
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -149,5 +150,22 @@ func TestOllamaEntries(t *testing.T) {
 	m.Engines[0].Setup = &Setup{}
 	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "setup needs a kind") {
 		t.Fatalf("empty setup kind: %v", err)
+	}
+}
+
+func TestValidatePublicKeyRejectsPlaceholder(t *testing.T) {
+	if _, err := ValidatePublicKeyB64(PlaceholderKeyB64); err == nil {
+		t.Fatal("placeholder key accepted")
+	}
+	if _, err := ValidatePublicKeyB64("not-base64"); err == nil {
+		t.Fatal("malformed key accepted")
+	}
+	pub, _ := keys(t)
+	got, err := ValidatePublicKeyB64(base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(pub) {
+		t.Fatal("round-trip key mismatch")
 	}
 }
