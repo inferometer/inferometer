@@ -25,7 +25,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install glslang and ninja
         run: sudo apt-get update && sudo apt-get install -y glslang-tools ninja-build
       - name: Configure
@@ -45,7 +45,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Configure
         run: cmake -S helpers/ibgpu -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -63,7 +63,7 @@ jobs:
   metal:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # One universal binary so the same file is correct in both darwin/amd64 and darwin/arm64 archives.
       - name: Build (swiftc, universal)
         run: |
