@@ -274,3 +274,46 @@ func TestCheckAcceptsValidRun(t *testing.T) {
 		t.Fatal("no document")
 	}
 }
+
+// Scrubbing replaces a short username/hostname with a longer "<redacted>". An oracle text that
+// was exactly at the 2048-byte cap at creation can therefore grow past it during upload; cap it
+// again after scrubbing so a produced run is never rejected by its own uploader.
+func TestScrubCapsOutputText(t *testing.T) {
+	run := goldenRun(t)
+	run.Fidelity.Oracle[0].Text = strings.Repeat("alice ", 342)[:schema.MaxOutputBytes]
+	if len(run.Fidelity.Oracle[0].Text) != schema.MaxOutputBytes {
+		t.Fatal("test text is not at the cap")
+	}
+	out, n, err := Scrub(run, ScrubOptions{Username: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatal("nothing was scrubbed")
+	}
+	if got := len(out.Fidelity.Oracle[0].Text); got > schema.MaxOutputBytes {
+		t.Fatalf("scrubbed text grew to %d bytes, over the %d-byte cap", got, schema.MaxOutputBytes)
+	}
+	if err := out.CheckSizes(); err != nil {
+		t.Fatalf("scrubbed run fails the size check: %v", err)
+	}
+	if _, err := Check(out); err != nil {
+		t.Fatalf("scrubbed run fails the pre-upload check: %v", err)
+	}
+}
+
+// End-to-end regression for "produced by the client, rejected by the same client": the run file
+// is at the 2048-byte cap, scrubbing lengthens it, and Upload must still succeed.
+func TestUploadCapsScrubbedOutputText(t *testing.T) {
+	tmpConfig(t)
+	f := &fake{}
+	srv := f.server(t)
+	run := goldenRun(t)
+	run.Fidelity.Oracle[0].Text = strings.Repeat("alice ", 342)[:schema.MaxOutputBytes]
+	if _, err := newClient(srv.URL).Upload(context.Background(), run, nil); err != nil {
+		t.Fatalf("upload rejected a run whose text only grew during scrubbing: %v", err)
+	}
+	if f.posts.Load() != 1 {
+		t.Fatalf("posts=%d", f.posts.Load())
+	}
+}

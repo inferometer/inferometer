@@ -178,6 +178,12 @@ func (c *Client) Upload(ctx context.Context, run *schema.Run, telemetry io.Reade
 	if err != nil {
 		return nil, err
 	}
+	// Reject an output that was already over the cap before scrubbing. Scrubbing caps text it
+	// lengthened (a short username becomes "<redacted>"), but it must not paper over a producer
+	// that wrote an oversized output in the first place.
+	if err := run.CheckSizes(); err != nil {
+		return nil, fmt.Errorf("run has output over the upload limit: %w", err)
+	}
 	clean, err := c.Prepare(run)
 	if err != nil {
 		return nil, err
