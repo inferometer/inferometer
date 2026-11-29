@@ -55,12 +55,13 @@ api:
   probe:
     sources:
       - {name: info, get: /get_server_info, required: true}
-      - {name: version, get: /version}
       - {name: model, get: /get_model_info}
       - {name: models, get: /v1/models}
     fields:
-      version: [{from: info, path: version}, {from: version, path: version}]
-      n_ctx: [{from: info, path: context_length}]
+      version: [{from: info, path: version}]
+      # server_args.context_length is None unless --context-length was passed; the effective window the
+      # server enforces is model_config.context_len, exposed as /v1/models data[0].max_model_len.
+      n_ctx: [{from: models, path: "data[0].max_model_len"}, {from: info, path: context_length}]
       slots: [{from: info, path: max_running_requests}]
       model_ref: [{from: model, path: model_path}]
       served_ids: [{from: model, path: model_path}, {from: models, path: "data[*].id"}]
