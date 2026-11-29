@@ -1,8 +1,8 @@
-# PolyStrata (VecSzn): MoE installer/engine for consumer GPUs, built on Strata with llama.cpp CUDA kernels; OpenAI-compatible (verify).
+# PolyStrata (simplexai-labs): MoE installer/engine for consumer GPUs, built on Strata with llama.cpp CUDA kernels; OpenAI-compatible (verify).
 id: "polystrata"
 engine: "polystrata"
 name: "PolyStrata"
-repo_url: "https://github.com/VecSzn/PolyStrata"   # verify URL
+repo_url: "https://github.com/simplexai-labs/PolyStrata"   # moved from VecSzn/PolyStrata (301 -> repo 1407921380)
 core_engine: "strata"
 relation: "fork"
 backends: ["cuda"]   # verify

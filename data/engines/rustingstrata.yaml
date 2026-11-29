@@ -38,7 +38,7 @@ api:
       - {name: metrics, get: /metrics}   # verify
     fields:
       served_ids: [{from: models, path: "data[*].id"}]
-      n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
+      n_ctx: [{from: models, path: "data[0].meta.n_ctx"}]   # serve.rs /v1/models: meta.n_ctx (no max_model_len)
       version: [{from: health, path: version}]   # verify
       spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # verify: needs a /metrics source; MTP is a headline feature
   endpoints:
