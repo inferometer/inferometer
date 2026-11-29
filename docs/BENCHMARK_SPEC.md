@@ -521,6 +521,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
 
 - **Bytes per token (decode)** ≈ active weight bytes read per token. Dense: model weight bytes (from GGUF tensor info, or
   canonical params × bpw). MoE: shared + (active experts / total experts) × expert bytes. Add KV-cache bytes read at the depth.
+  When a MoE's expert counts are unknown but the canonical model has total and active parameters, the active share is
+  estimated as `weight_bytes × params_active / params_total` (an upper bound: all shared tensors plus only the active
+  experts). The derived payload marks it `roofline_bytes_source: "active-fraction"`; exact GGUF/catalog expert counts
+  mark it `"exact"`. A MoE with neither expert counts nor an active parameter count has no honest per-token figure, so
+  the roofline is not computed.
 - **Effective decode bandwidth** = `tg × bytes_per_token` (GB/s).
 - **Roofline efficiency** = effective decode bw ÷ measured VRAM bw (or spec, or RAM bw for CPU or offloaded layers, weighted by
   the offload split). Over 1.05 without declared speculative decoding fails plausibility.
