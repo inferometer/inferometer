@@ -1,12 +1,12 @@
-# Basalt (github.com/jesdga95/basalt): Blackwell-optimized engine, experts in RAM, NVFP4; started with `bin/basalt serve`; OpenAI + Anthropic.
+# Basalt (github.com/jesdga95/basalt): Blackwell-optimized engine, experts in RAM, NVFP4; started with `bin/basalt serve --config basalt_config.json`; OpenAI + Anthropic.
 id: "basalt"
 engine: "basalt"
 name: "Basalt"
 repo_url: "https://github.com/jesdga95/basalt"
 core_engine: ""
-backends: ["cuda"]   # verify
-formats: ["safetensors"]   # verify
-probe: {detect: ["GET /v1/models owned_by"], native_timing: "none until verified", tokenize: "", notes: "no real responses captured; launch: bin/basalt serve"}
+backends: ["cuda"]
+formats: ["basalt"]
+probe: {detect: ["GET /v1/models owned_by"], native_timing: "timings object on the final chunk (llama.cpp-style: prompt_per_second, predicted_per_second)", tokenize: "", notes: "no real responses captured; launch: bin/basalt serve --config basalt_config.json"}
 install: null
 binaries: []
 positional_model: false
@@ -20,29 +20,29 @@ ignore: []
 env_map: {}
 implies: {}
 
-# UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
-# Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
+# API profile built from upstream source (serve/server.py, serve/handler.py, serve/api/*.py, serve/service.py); no real responses captured.
+# Fields still marked "verify" need a running server; everything else is confirmed from source.
 api:
   detected_by: "GET /v1/models owned_by"
   logprob_semantics: unknown   # verify
-  anthropic_messages_path: /v1/messages   # verify
+  anthropic_messages_path: /v1/messages
   detect:
     rules:
-      - {get: /v1/models, when: [{path: "data[*].owned_by", regex: '(?i)basalt'}], score: 80}   # verify
-      - {get: /health, when: [{path: service, regex: '(?i)basalt'}], score: 80}   # verify
+      - {get: /v1/models, when: [{path: "data[*].owned_by", regex: '(?i)basalt'}], score: 80}
+      - {get: /health, when: [{path: service, regex: '(?i)basalt'}], score: 80}
   probe:
     set_model: true
     sources:
       - {name: models, get: /v1/models, required: true}
-      - {name: health, get: /health}   # verify
+      - {name: health, get: /health}
     fields:
       served_ids: [{from: models, path: "data[*].id"}]
-      n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
+      n_ctx: [{from: models, path: "data[0].meta.n_ctx"}]
   endpoints:
     chat_prefix: /v1
-    raw_completions: false   # verify
+    raw_completions: true
   knobs:
     disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
     thinking_always_on: possible
-  timings: {format: none}   # verify
+  timings: {format: llama_cpp_timings}
   caps: {max_slots: 0}
