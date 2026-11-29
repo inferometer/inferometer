@@ -61,7 +61,11 @@ type koboldPerf struct {
 }
 
 func (p koboldPerf) timings(res GenResult) *NativeTimings {
-	if p.LastTokenCount <= 0 || (res.CompletionTokens != 0 && p.LastTokenCount != res.CompletionTokens) {
+	// /api/extra/perf is a global "last request" endpoint, not a per-request timer. Attribute it only
+	// when both counters it reports match this request exactly. If either side is unknown (usage did
+	// not report the counts, or the payload has none), the timings cannot be verified: do not use them.
+	if res.PromptTokens <= 0 || res.CompletionTokens <= 0 ||
+		p.LastInputCount != res.PromptTokens || p.LastTokenCount != res.CompletionTokens {
 		return nil
 	}
 	pp, tg := p.LastProcessTime, p.LastEvalTime // seconds

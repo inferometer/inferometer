@@ -66,6 +66,8 @@ type fakeAdapter struct {
 	serialMu sync.Mutex
 	// soloSeen counts requests that arrived marked SoloRequest, per phase-agnostic total.
 	soloSeen int
+	// empty makes Complete return a result with no text, usage or timings (a broken measurement).
+	empty bool
 
 	mu       sync.Mutex
 	requests int
@@ -141,6 +143,9 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	start, conc, ok := SimFromContext(ctx)
 	if !ok {
 		start, conc = f.clk.Now(), 1
+	}
+	if f.empty {
+		return adapters.GenResult{T0: start, TFirst: start, TLast: start}, nil
 	}
 	if r.SoloRequest {
 		f.mu.Lock()

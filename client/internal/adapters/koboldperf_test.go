@@ -12,12 +12,15 @@ func TestKoboldPerfUnits(t *testing.T) {
 	tests := []struct {
 		name           string
 		body           string
+		prompt         int
 		completion     int
 		wantPP, wantTG float64 // tokens/s; 0 = nil expected
 	}{
-		{"current version: totals in seconds win", `{"last_process":0.2,"last_eval":3.6,"last_token_count":128,"last_input_count":512,"last_process_time":0.1024,"last_eval_time":0.4608}`, 128, 5000, 277.78},
-		{"older version: ms per token only", `{"last_process":0.2,"last_eval":3.6,"last_token_count":128,"last_input_count":512}`, 128, 5000, 277.78},
-		{"token count mismatch: not attributed", `{"last_process":0.2,"last_eval":3.6,"last_token_count":64,"last_input_count":512,"last_process_time":0.1,"last_eval_time":0.2}`, 128, 0, 0},
+		{"current version: totals in seconds win", `{"last_process":0.2,"last_eval":3.6,"last_token_count":128,"last_input_count":512,"last_process_time":0.1024,"last_eval_time":0.4608}`, 512, 128, 5000, 277.78},
+		{"older version: ms per token only", `{"last_process":0.2,"last_eval":3.6,"last_token_count":128,"last_input_count":512}`, 512, 128, 5000, 277.78},
+		{"token count mismatch: not attributed", `{"last_process":0.2,"last_eval":3.6,"last_token_count":64,"last_input_count":512,"last_process_time":0.1,"last_eval_time":0.2}`, 512, 128, 0, 0},
+		{"prompt count mismatch: not attributed", `{"last_process":0.2,"last_eval":3.6,"last_token_count":128,"last_input_count":256,"last_process_time":0.1,"last_eval_time":0.2}`, 512, 128, 0, 0},
+		{"unknown request counts: not attributed", `{"last_process":0.2,"last_eval":3.6,"last_token_count":128,"last_input_count":512,"last_process_time":0.1,"last_eval_time":0.2}`, 0, 0, 0, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -25,7 +28,7 @@ func TestKoboldPerfUnits(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.body), &p); err != nil {
 				t.Fatal(err)
 			}
-			nt := p.timings(GenResult{CompletionTokens: tc.completion})
+			nt := p.timings(GenResult{PromptTokens: tc.prompt, CompletionTokens: tc.completion})
 			if tc.wantPP == 0 {
 				if nt != nil {
 					t.Fatalf("want nil, got %+v", nt)
