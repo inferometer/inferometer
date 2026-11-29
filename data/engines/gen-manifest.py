@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-# Inferometer seed-run manifest. GitHub-release engines (llama.cpp, KoboldCpp, Ollama, llamafile, RustingStrata) are
-# pinned by release tag + per-asset sha256; the safetensors/EXL engines (vLLM, SGLang, TGI, TabbyAPI) are pinned by
-# container manifest digest (kind=docker). Strata/PolyStrata are not here: their server is the repo's Python wrapper
+# Inferometer seed-run manifest. GitHub-release engines (llama.cpp, KoboldCpp, Ollama, llamafile, RustingStrata) carry a
+# pinned fallback (release tag + per-asset sha256) and a version channel: `latest` resolves the newest stable release at
+# install time using `pattern` (a template with {tag}/{version}/{os}/{arch} and * wildcards), `pinned` uses the exact
+# assets below. The safetensors/EXL engines (vLLM, SGLang, TGI, TabbyAPI) are pinned by container manifest digest
+# (kind=docker, channel=pinned). Strata/PolyStrata are not here: their server is the repo's Python wrapper
 # (serve/server.py --engine strata --config <model>.json), which the manifest cannot install or launch -- use
 # `inferometer run --endpoint http://127.0.0.1:PORT` with the wrapper started by hand with
 # `--conversation-cache-slots 0 --prompt-cache 0` in the engine args (BENCHMARK_SPEC §5).
@@ -14,8 +16,11 @@ import json
 import sys
 
 GH = "https://github.com/{repo}/releases/download/{pin}/{name}"
-def asset(repo, pin, plat, name, sha, **kw):
-    return dict(platform=plat, name=name, url=GH.format(repo=repo, pin=pin, name=name), sha256=sha, **kw)
+def asset(repo, pin, plat, name, sha, pattern=None, **kw):
+    a = dict(platform=plat, name=name, url=GH.format(repo=repo, pin=pin, name=name), sha256=sha, **kw)
+    if pattern:
+        a["pattern"] = pattern
+    return a
 LC, LCP = "ggml-org/llama.cpp", "b12833"
 KC, KCP = "LostRuins/koboldcpp", "v1.125.1"
 ready = {"http_get": "/health", "expect_status": 200, "timeout_s": 300}
@@ -26,29 +31,38 @@ kobold = "{bin}/%s --model {model} --port {port} --contextsize {ctx} --gpulayers
 E = []
 def eng(id, engine, backend, plat, req, repo, pin, assets, launch, rd, fm):
     E.append(dict(id=id, engine=engine, backend=backend, platforms=[plat], requires=req,
-                  install=dict(kind="github_release", repo=repo, pin=pin, assets=assets), launch=launch, ready=rd, formats=["gguf"], flag_map=fm))
+                  install=dict(kind="github_release", repo=repo, pin=pin, channel="latest", assets=assets),
+                  launch=launch, ready=rd, formats=["gguf"], flag_map=fm))
 eng("llamacpp-vulkan-linux", "llama.cpp", "vulkan", "linux-amd64", {}, LC, LCP,
-    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-vulkan-x64.tar.gz", "d2792e7cd7c3f2df02194e45479709bb893b91da56fed5de678a81e2cc1b3aba")], llama % "", ready, lflags)
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-vulkan-x64.tar.gz", "d2792e7cd7c3f2df02194e45479709bb893b91da56fed5de678a81e2cc1b3aba",
+           pattern="llama-{tag}-bin-ubuntu-vulkan-x64.tar.gz")], llama % "", ready, lflags)
 eng("llamacpp-cuda-linux", "llama.cpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, LC, LCP,
-    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "eed26d2299605793ecefd676a68aa5929a1e1355ee5a34c75d5493fc76bce8bd"),
-     asset(LC, LCP, "linux-amd64", "cudart-llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "d91a052def2da8eb69615ad20c5705384dab47b0c0c0546d6b37d38204e4a986")],
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "eed26d2299605793ecefd676a68aa5929a1e1355ee5a34c75d5493fc76bce8bd",
+           pattern="llama-{tag}-bin-ubuntu-cuda-*-x64.tar.gz"),
+     asset(LC, LCP, "linux-amd64", "cudart-llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "d91a052def2da8eb69615ad20c5705384dab47b0c0c0546d6b37d38204e4a986",
+           pattern="cudart-llama-{tag}-bin-ubuntu-cuda-*-x64.tar.gz")],
     llama % "", ready, lflags)
 # Linux ROCm: the official b12833 release asset is a fat binary with code objects for gfx1100 (7900 XT/XTX/GRE),
 # gfx1101 (7800 XT / PRO W7700/V710), gfx1200 (9060 XT) and gfx1201 (9070/9070 XT/R9700). It is named rocm-10.0
 # but links the ROCm 7.x sonames (libamdhip64.so.7, librocblas.so.5, libhipblas.so.3); verified against ROCm 7.2.4.
 # --device ROCm0 makes llama.cpp fail loudly when HIP cannot see the GPU instead of silently running on the CPU.
 eng("llamacpp-rocm-linux", "llama.cpp", "rocm", "linux-amd64", {"gpu_vendor": "amd"}, LC, LCP,
-    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-rocm-10.0-x64.tar.gz", "b04d815bc4f3a4b5a3f2a8cd41ceb4edb157c9a4d903e179fa6bb5b94a5219e1")],
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-rocm-10.0-x64.tar.gz", "b04d815bc4f3a4b5a3f2a8cd41ceb4edb157c9a4d903e179fa6bb5b94a5219e1",
+           pattern="llama-{tag}-bin-ubuntu-rocm-*-x64.tar.gz")],
     llama % "" + " --device ROCm0", ready, lflags)
 eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {}, LC, LCP,
-    [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-vulkan-x64.zip", "0f609a4763c34b3ac23058e9878f26c1f21bcd6ca60ed2af3c7ee89c4948050b")], llama % ".exe", ready, lflags)
+    [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-vulkan-x64.zip", "0f609a4763c34b3ac23058e9878f26c1f21bcd6ca60ed2af3c7ee89c4948050b",
+           pattern="llama-{tag}-bin-win-vulkan-x64.zip")], llama % ".exe", ready, lflags)
 eng("llamacpp-rocm-win", "llama.cpp", "rocm", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
-    [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-rocm-10.0-x64.zip", "7e825b4ae6fe3064bfe6df44b99cae06787cea735eb7aa21591b6d96cd9398d4")], llama % ".exe", ready, lflags)
+    [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-rocm-10.0-x64.zip", "7e825b4ae6fe3064bfe6df44b99cae06787cea735eb7aa21591b6d96cd9398d4",
+           pattern="llama-{tag}-bin-win-rocm-*-x64.zip")], llama % ".exe", ready, lflags)
 eng("koboldcpp-cuda-linux", "koboldcpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, KC, KCP,
-    [asset(KC, KCP, "linux-amd64", "koboldcpp-linux-x64", "9b553b0ddab4af10ca39b20ed125f7673a8bbf048323e4b7c1cbd2f27ad3ac9e")],
+    [asset(KC, KCP, "linux-amd64", "koboldcpp-linux-x64", "9b553b0ddab4af10ca39b20ed125f7673a8bbf048323e4b7c1cbd2f27ad3ac9e",
+           pattern="koboldcpp-linux-x64")],
     kobold % ("koboldcpp-linux-x64", "usecuda"), kready, {"--flashattention": "flash_attn=on", "--gpulayers": "n_gpu_layers"})
 eng("koboldcpp-vulkan-win", "koboldcpp", "vulkan", "windows-amd64", {"gpu_vendor": "amd"}, KC, KCP,
-    [asset(KC, KCP, "windows-amd64", "koboldcpp-nocuda.exe", "eb2bf8f8ef81745592c8a3d6032676871ffe708e17c6cd3e6698484b8605c5f4")],
+    [asset(KC, KCP, "windows-amd64", "koboldcpp-nocuda.exe", "eb2bf8f8ef81745592c8a3d6032676871ffe708e17c6cd3e6698484b8605c5f4",
+           pattern="koboldcpp-nocuda.exe")],
     kobold % ("koboldcpp-nocuda.exe", "usevulkan"), kready, {"--flashattention": "flash_attn=on", "--gpulayers": "n_gpu_layers"})
 
 # Ollama v0.40.19: isolated store, GGUF imported after `serve` by the ollama_import setup step
@@ -57,17 +71,22 @@ olenv = {"OLLAMA_HOST": "127.0.0.1:{port}", "OLLAMA_MODELS": "{store}", "OLLAMA_
 olready = {"http_get": "/api/version", "expect_status": 200, "timeout_s": 120}
 for pid, plat, launch, assets in [
     ("ollama-linux", "linux-amd64", "{bin}/bin/ollama serve",
-     [asset(OL, OLP, "linux-amd64", "ollama-linux-amd64.tar.zst", "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f")]),
+     [asset(OL, OLP, "linux-amd64", "ollama-linux-amd64.tar.zst", "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f",
+            pattern="ollama-linux-amd64.tar.zst")]),
     ("ollama-win", "windows-amd64", "{bin}/ollama.exe serve",
-     [asset(OL, OLP, "windows-amd64", "ollama-windows-amd64.zip", "0114b9f103d783b96f14390cf7f11d0fa360040b3ee9941f370fdee503cca308"),
-      asset(OL, OLP, "windows-amd64", "ollama-windows-amd64-rocm.zip", "135c1538d578c7abb5042e7392f1ce98fbed77cdfaf74a8e586d25bd05806349")])]:
-    E.append(dict(id=pid, engine="ollama", platforms=[plat], requires={}, install=dict(kind="github_release", repo=OL, pin=OLP, assets=assets),
+     [asset(OL, OLP, "windows-amd64", "ollama-windows-amd64.zip", "0114b9f103d783b96f14390cf7f11d0fa360040b3ee9941f370fdee503cca308",
+            pattern="ollama-windows-amd64.zip"),
+      asset(OL, OLP, "windows-amd64", "ollama-windows-amd64-rocm.zip", "135c1538d578c7abb5042e7392f1ce98fbed77cdfaf74a8e586d25bd05806349",
+            pattern="ollama-windows-amd64-rocm.zip")])]:
+    E.append(dict(id=pid, engine="ollama", platforms=[plat], requires={},
+                  install=dict(kind="github_release", repo=OL, pin=OLP, channel="latest", assets=assets),
                   launch=launch, env=olenv, setup={"kind": "ollama_import"}, ready=olready, formats=["gguf"], flag_map={}))
 # llamafile 0.10.6 (one cross-platform binary); --gpu nvidia makes it fail loudly instead of silently running on the CPU
 LF, LFP = "mozilla-ai/llamafile", "0.10.6"
 eng("llamafile-cuda-linux", "llamafile", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, LF, LFP,
-    [asset(LF, LFP, "linux-amd64", "llamafile-0.10.6", "d579f61dcd3a306f518e6d90e599d77793ed5f09543023d09c96ad35fcfa63f0")],
-    "{bin}/llamafile-0.10.6 --server --gpu nvidia -m {model} --host 127.0.0.1 --port {port} -c {ctx} -ngl 999", ready, lflags)
+    [asset(LF, LFP, "linux-amd64", "llamafile-0.10.6", "d579f61dcd3a306f518e6d90e599d77793ed5f09543023d09c96ad35fcfa63f0",
+           pattern="llamafile-{version}")],
+    "{bin}/llamafile-{version} --server --gpu nvidia -m {model} --host 127.0.0.1 --port {port} -c {ctx} -ngl 999", ready, lflags)
 
 # RustingStrata v1.4.2 (pure Rust; --gpu picks CUDA when it loads, else Vulkan).
 # --cache-ram 0 disables the resident conversation-state cache: perf requests must not reuse the chat-template
@@ -77,10 +96,12 @@ RS, RSP = "RustingStudio/RustingStrata", "v1.4.2"
 rsready = {"http_get": "/v1/models", "expect_status": 200, "timeout_s": 600}
 rsflags = {"--cache-ram": "cache_ram"}
 eng("rustingstrata-linux", "rustingstrata", "auto", "linux-amd64", {}, RS, RSP,
-    [asset(RS, RSP, "linux-amd64", "rustingstrata-linux-x86_64", "f729849296448a6b989e1727bad13191e91f4ff718be7d097afc5b6acfbb95a8")],
+    [asset(RS, RSP, "linux-amd64", "rustingstrata-linux-x86_64", "f729849296448a6b989e1727bad13191e91f4ff718be7d097afc5b6acfbb95a8",
+           pattern="rustingstrata-linux-x86_64")],
     "{bin}/rustingstrata-linux-x86_64 serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port} --cache-ram 0", rsready, rsflags)
 eng("rustingstrata-win", "rustingstrata", "auto", "windows-amd64", {}, RS, RSP,
-    [asset(RS, RSP, "windows-amd64", "rustingstrata-windows-x86_64.exe", "efd2a7e4bbe43c44c45b0cc91d3c21d6a9c3c4fa0492dfd0afd860eba429b3b8")],
+    [asset(RS, RSP, "windows-amd64", "rustingstrata-windows-x86_64.exe", "efd2a7e4bbe43c44c45b0cc91d3c21d6a9c3c4fa0492dfd0afd860eba429b3b8",
+           pattern="rustingstrata-windows-x86_64.exe")],
     "{bin}/rustingstrata-windows-x86_64.exe serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port} --cache-ram 0", rsready, rsflags)
 # --- safetensors/EXL engines that ship as pinned upstream container images -------------------------------
 # Install kind=docker. The client runs
@@ -95,7 +116,7 @@ DREADY = lambda path, t=900: {"http_get": path, "expect_status": 200, "timeout_s
 def dgpu(id, engine, backend, image, pin, digest, launch, rd, fm, driver, flag_map=None, **install):
     E.append(dict(id=id, engine=engine, backend=backend, platforms=["linux-amd64"],
                   requires={"gpu_vendor": "nvidia", "min_driver": driver},
-                  install=dict(kind="docker", image=image, pin=pin, image_digest=digest, **install),
+                  install=dict(kind="docker", image=image, pin=pin, image_digest=digest, channel="pinned", **install),
                   launch=launch, ready=rd, formats=fm, flag_map=flag_map or {}))
 
 # vLLM v0.34.0 (CUDA 13.0 image). ENTRYPOINT is ["vllm", "serve"], so the launch is `vllm serve` flags only.

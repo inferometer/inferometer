@@ -138,8 +138,13 @@ func ContainerName(e *manifest.Engine, port int) string {
 }
 
 func replacer(inst *Installed, p LaunchParams, model string) *strings.Replacer {
+	tag, version := "", ""
+	if inst.Release != nil {
+		tag, version = inst.Release.Tag, inst.Release.Version
+	}
 	return strings.NewReplacer("{bin}", inst.Dir, "{exe}", inst.Exe, "{model}", model, "{store}", p.Store,
-		"{port}", strconv.Itoa(p.Port), "{ctx}", strconv.Itoa(p.Ctx))
+		"{port}", strconv.Itoa(p.Port), "{ctx}", strconv.Itoa(p.Ctx),
+		"{tag}", tag, "{version}", version)
 }
 
 // BuildEnv expands the manifest's env map into sorted KEY=VALUE entries. Inside a container {model} is not meaningful

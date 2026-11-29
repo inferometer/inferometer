@@ -523,6 +523,27 @@
         },
         "ready_path": {
           "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "resolved_tag": {
+          "type": "string"
+        },
+        "resolved_version": {
+          "type": "string"
+        },
+        "resolved_commit": {
+          "type": "string"
+        },
+        "checksum_source": {
+          "type": "string"
+        },
+        "fallback": {
+          "type": "boolean"
+        },
+        "fallback_reason": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

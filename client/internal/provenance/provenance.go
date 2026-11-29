@@ -56,6 +56,7 @@ func Manifest(m *manifest.Manifest, e *manifest.Engine) *schema.ManifestProvenan
 		pe := &schema.ManifestEngineProvenance{
 			ID: e.ID, Pin: e.Install.Pin, InstallKind: e.Install.Kind,
 			LaunchTemplate: e.Launch, ReadyPath: e.Ready.HTTPGet,
+			Channel: e.ChannelOrDefault(),
 		}
 		for _, a := range e.Install.Assets {
 			pe.Assets = append(pe.Assets, schema.ManifestAssetProvenance{Name: a.Name, SHA256: a.SHA256})

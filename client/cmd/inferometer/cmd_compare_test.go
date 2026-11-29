@@ -17,6 +17,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/manifest"
+	"github.com/inferometer/inferometer/client/internal/orchestrator"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/provenance"
 	"github.com/inferometer/inferometer/client/internal/runner"
@@ -231,6 +232,49 @@ func TestCompareWithPrebuiltReference(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "out", "other.run.json")); err == nil {
 		t.Error("unpicked engine ran")
+	}
+}
+
+func TestApplyReleaseRecordsResolvedVersion(t *testing.T) {
+	e := &manifest.Engine{ID: "x", Engine: "x", Install: manifest.Install{
+		Kind: manifest.KindGitHubRelease, Repo: "acme/x", Pin: "b1",
+		Assets: []manifest.Asset{{Name: "x.zip", SHA256: strings.Repeat("a", 64)}},
+	}, Launch: "{bin}/x"}
+	m := &manifest.Manifest{Version: 1, SuiteVersion: "1.4", Engines: []manifest.Engine{*e}}
+	m.SHA256, m.KeyID = strings.Repeat("d", 64), strings.Repeat("e", 16)
+
+	r := &schema.Run{Engine: schema.EngineInfo{Name: "x", Version: "probe-version"},
+		Hardware: schema.Hardware{DetectionWarnings: []string{}}}
+	applyRelease(r, m, e, &orchestrator.ReleaseResolution{
+		Channel: manifest.ChannelLatest, Tag: "b2", Version: "b2", Commit: strings.Repeat("c", 40),
+		ChecksumSource: "release-checksums",
+	})
+	if r.Engine.Version != "b2" || r.Engine.SourceTag != "b2" || r.Engine.Commit != strings.Repeat("c", 40) || r.Engine.SourceRef != strings.Repeat("c", 40) {
+		t.Fatalf("engine version fields = %+v", r.Engine)
+	}
+	mp := r.Provenance.Manifest.Engine
+	if mp.Channel != manifest.ChannelLatest || mp.ResolvedTag != "b2" || mp.ResolvedVersion != "b2" || mp.ChecksumSource != "release-checksums" || mp.Fallback {
+		t.Fatalf("provenance = %+v", mp)
+	}
+
+	// A pure pinned install keeps the engine's own probed version, as before.
+	r2 := &schema.Run{Engine: schema.EngineInfo{Name: "x", Version: "probe-version"}}
+	applyRelease(r2, m, e, &orchestrator.ReleaseResolution{Channel: manifest.ChannelPinned, Tag: "b1", Version: "b1"})
+	if r2.Engine.Version != "probe-version" || r2.Engine.SourceTag != "b1" {
+		t.Fatalf("pinned run = %+v", r2.Engine)
+	}
+
+	// A fallback records the pinned version actually installed and a detection warning.
+	r3 := &schema.Run{Engine: schema.EngineInfo{Name: "x"}, Hardware: schema.Hardware{DetectionWarnings: []string{}}}
+	applyRelease(r3, m, e, &orchestrator.ReleaseResolution{
+		Channel: manifest.ChannelLatest, Tag: "b1", Version: "b1", Fallback: true,
+		FallbackReason: "latest release for acme/x could not be used: no matching asset; using pinned b1",
+	})
+	if r3.Engine.Version != "b1" || !r3.Provenance.Manifest.Engine.Fallback {
+		t.Fatalf("fallback run = %+v", r3)
+	}
+	if len(r3.Hardware.DetectionWarnings) != 1 || !strings.Contains(r3.Hardware.DetectionWarnings[0], "no matching asset") {
+		t.Fatalf("warnings = %v", r3.Hardware.DetectionWarnings)
 	}
 }
 

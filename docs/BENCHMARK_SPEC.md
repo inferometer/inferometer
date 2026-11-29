@@ -541,8 +541,9 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   install:
     kind: github_release        # github_release | docker | pip_venv | system (user-installed)
     repo: ggml-org/llama.cpp
-    asset_pattern: "llama-*-bin-ubuntu-cuda-*-x64.zip"
-    pin: b7xxx                  # pinned; sha256 per asset
+    channel: latest             # latest (newest stable release at install time) | pinned
+    asset_pattern: "llama-{tag}-bin-ubuntu-cuda-*-x64.tar.gz"
+    pin: b7xxx                  # pinned fallback; sha256 per asset
     sha256: {...}
   launch: "{bin}/llama-server -m {model} --port {port} -c {ctx} -ngl 999 -fa on"
   ready: {http_get: "/health", expect_status: 200, timeout_s: 300}
@@ -550,11 +551,28 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   flag_map: {"-ngl": gpu_layers, "-fa": flash_attn, "-ctk": kv_cache_type_k, ...}
   ```
 - Release assets: every asset pinned to the client's platform is installed, in order, into one fixed directory
-  `engines/<engine id>/<pin>/`, each checked against its sha256 before extraction (e.g. llama.cpp's Linux CUDA build plus its
+  `engines/<engine id>/<tag or pin>/`, each checked against its sha256 before extraction (e.g. llama.cpp's Linux CUDA build plus its
   separate `cudart` runtime archive). Archives are flattened: a single top-level folder (llama.cpp names it after each release,
   `llama-b12833/`) is removed, so `{bin}` is always that directory and never depends on how a project names its archives. Only a
   manifest that sets `bin_path` (e.g. `build/bin`) keeps the archive layout; `into` optionally names a sub directory for an asset.
   `ready.http_get` is a path (`/health`).
+- **Version channel.** `install.channel` is `latest` (default) or `pinned`; `compare` exposes `--engine-channel latest|pinned`
+  and `--engine-ref <tag>`. For `latest` the client asks the GitHub releases API for the newest **non-prerelease, non-draft**
+  release of `install.repo`, selects each platform asset by `pattern` (per asset) or `asset_pattern` (engine default) — a
+  template with `{tag}`, `{version}`, `{os}`, `{arch}`, `*` wildcards, an exact name, or a regular expression prefixed `re:` —
+  and verifies what it downloads. The release's published checksum file is preferred; otherwise the API asset digest, then the
+  API size, is checked. Redirects are restricted to GitHub's release hosts and unexpected ones fail closed. Resolution is cached
+  per repository for the session (six engines do not hammer the API) and `GITHUB_TOKEN` is used when present.
+  `--engine-ref` resolves one exact tag and never falls back. Every `latest` run records the resolved tag/version in
+  `engine.version` and `engine.source_tag` (and `engine.commit`/`source_ref` when the API exposes the tag commit); the audit-only
+  `provenance.manifest.engine` records `channel`, `resolved_tag`, `resolved_version`, `checksum_source` and any `fallback`.
+  If the API is unavailable, no asset matches, or verification fails, the engine falls back to the manifest's pinned asset and the
+  reason is written to `hardware.detection_warnings`; one engine's packaging change does not fail the run. `--engine-channel pinned`
+  keeps the historical exact-pin behaviour.
+- **Methodology note (version-aware comparisons).** Under `latest`, the engine version is resolved at run time and therefore varies
+  with the run date. It is always recorded, so comparisons across dates are version-aware: group results by `engine.version`
+  (`version_bucket` for a coarse first-seen month) instead of assuming one build. The measurement protocol is unchanged, so
+  `suite_version` is not bumped.
 - Launch environment and setup steps. `env` (optional map) is added to the launched process's environment; values take the launch
   tokens plus `{store}`, the engine's private model store `<cache>/engines/<engine id>/_store` (docker engines get `-e KEY=VALUE`).
   `setup` (optional, `{"kind": ...}`) is a step between readiness and benchmarking for engines that cannot take a model on their
@@ -601,8 +619,9 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile.
 - **Provenance (audit only).** Each run document records `provenance`: the id and sha256 of the engine profile that matched, in compare mode
   the sha256 and `key_id` of the verified manifest plus the engine entry used (`id`, `pin`, `install_kind`, asset names and sha256,
-  launch template, ready path), and the executed launch argv with paths reduced to base names. It exists so a result can be traced to the
-  exact declarative inputs; it changes nothing that is measured and is never used for aggregation (docs/DATA_MODEL.md §1).
+  launch template, ready path, `channel`, `resolved_tag`, `resolved_version`, `checksum_source` and fallback), and the executed launch argv
+  with paths reduced to base names. It exists so a result can be traced to the exact declarative inputs; it changes nothing that is
+  measured and is never used for aggregation (docs/DATA_MODEL.md §1).
 - All runs in one compare session share a `session_id` → trust tier 3. These are the matched pairs the ranking uses.
 
 ---

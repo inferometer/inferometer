@@ -136,6 +136,15 @@ func ProvenanceLines(run *schema.Run) []string {
 		line := fmt.Sprintf("  manifest        sha256 %s  key %s", short(m.SHA256), orDash(m.KeyID))
 		if e := m.Engine; e != nil {
 			line += fmt.Sprintf("  engine %s@%s, %d assets", e.ID, orDash(e.Pin), len(e.Assets))
+			if e.Channel != "" {
+				line += fmt.Sprintf(", channel %s", e.Channel)
+			}
+			if e.ResolvedTag != "" && e.ResolvedTag != e.Pin {
+				line += fmt.Sprintf(" -> %s", e.ResolvedTag)
+			}
+			if e.Fallback {
+				line += " (fallback to pin)"
+			}
 		}
 		out = append(out, line)
 	}

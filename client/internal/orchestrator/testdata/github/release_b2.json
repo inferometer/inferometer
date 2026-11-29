@@ -1,0 +1,13 @@
+{
+  "tag_name": "b2",
+  "target_commitish": "main",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-02-02T00:00:00Z",
+  "published_at": "2026-02-02T00:00:00Z",
+  "assets": [
+    {"name": "fake-b2-linux-amd64.zip", "size": 140, "digest": "sha256:6d26fc55b9cfe339315da68a8c658ed1b3db528b5c6eda33ff569d7efa966c5d"},
+    {"name": "cudart-fake-b2-linux-amd64.zip", "size": 138, "digest": "sha256:f2d4380f9893a657da8e55c70ddb44233bc779a523d6fa88f6119af139cfe52a"},
+    {"name": "checksums.txt", "size": 200}
+  ]
+}
