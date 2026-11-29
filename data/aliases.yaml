@@ -264,6 +264,7 @@ aliases:
   - {kind: "cpu", alias: "AMD Ryzen 7 7800X3D 8-Core Processor", canonical: "amd-ryzen-7-7800x3d"}
   - {kind: "cpu", alias: "AMD Ryzen 9 9950X 16-Core Processor", canonical: "amd-ryzen-9-9950x"}
   - {kind: "cpu", alias: "AMD Ryzen 5 3600 6-Core Processor", canonical: "amd-ryzen-5-3600"}
+  - {kind: "cpu", alias: "AMD Ryzen 5 3600XT 6-Core Processor", canonical: "amd-ryzen-5-3600xt"}
   - {kind: "cpu", alias: "AMD Ryzen 7 5700X 8-Core Processor", canonical: "amd-ryzen-7-5700x"}
   - {kind: "cpu", alias: "AMD Ryzen 5 5600X 6-Core Processor", canonical: "amd-ryzen-5-5600x"}
   - {kind: "cpu", alias: "AMD Ryzen 9 5950X 16-Core Processor", canonical: "amd-ryzen-9-5950x"}
