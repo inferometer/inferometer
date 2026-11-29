@@ -22,8 +22,8 @@ type loadFake struct {
 	*fakeAdapter
 	mu      sync.Mutex
 	foreign int
-	// inject is called with the 1-based completion count and returns foreign requests to add before it returns.
-	inject  func(call int) int
+	// inject is called with the 1-based completion count and the request, and returns foreign requests to add.
+	inject  func(call int, r adapters.GenRequest) int
 	calls   int
 	loadErr error
 	// busyReads: the first n Load calls report running=1 (an engine still busy with someone else's work).
@@ -37,7 +37,7 @@ func (l *loadFake) Complete(ctx context.Context, r adapters.GenRequest) (adapter
 	l.mu.Lock()
 	l.calls++
 	if l.inject != nil {
-		l.foreign += l.inject(l.calls)
+		l.foreign += l.inject(l.calls, r)
 	}
 	l.mu.Unlock()
 	return res, err
@@ -121,10 +121,13 @@ func TestContaminationCleanRun(t *testing.T) {
 func TestForeignTrafficRemeasuredOnce(t *testing.T) {
 	f, clk := newFake(3000, 80, 65536, 8)
 	l := &loadFake{fakeAdapter: f}
-	// Someone else sends 3 requests during the 4th completion only: the first measured item (pp512, 3 reps after
-	// calibration/warmup) is disturbed once; the re-measure is clean.
-	l.inject = func(call int) int {
-		if call == 4 {
+	// Someone else sends 3 requests during the first pp512 rep only (identified by its 1-token ignore_eos
+	// shape, not a fixed call number: the steady-state warmup now makes a variable number of requests).
+	// The point is disturbed once; the re-measure is clean.
+	injected := false
+	l.inject = func(call int, r adapters.GenRequest) int {
+		if !injected && r.IgnoreEOS && r.MaxTokens == 1 {
+			injected = true
 			return 3
 		}
 		return 0
@@ -150,7 +153,7 @@ func TestForeignTrafficRemeasuredOnce(t *testing.T) {
 func TestForeignTrafficPersistsIsContaminated(t *testing.T) {
 	f, clk := newFake(3000, 80, 65536, 8)
 	l := &loadFake{fakeAdapter: f}
-	l.inject = func(int) int { return 2 } // a busy neighbour during every request
+	l.inject = func(int, adapters.GenRequest) int { return 2 } // a busy neighbour during every request
 	run := runLoad(t, l, clk, schema.ProfileQuick)
 	if len(run.Perf) == 0 {
 		t.Fatal("no perf")

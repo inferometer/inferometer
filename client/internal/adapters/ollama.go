@@ -236,6 +236,9 @@ func buildOllamaBody(model string, req GenRequest, logprobsOK bool) (string, map
 			body[k] = v
 		}
 	}
+	// A zero top_p/top_k is "unset", never a value to send (TGI and strict OAI servers reject it).
+	sanitizeSampling(opts)
+	sanitizeSampling(body)
 	return ep, body
 }
 

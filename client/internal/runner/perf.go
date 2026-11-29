@@ -60,7 +60,19 @@ func (DetectPhase) Run(ctx context.Context, e *Env) error {
 	return nil
 }
 
-// WarmupPhase (P2): one 512-prompt / 32-gen request, discarded; seeds the planner.
+// Steady-state warmup (suite 1.5). One short request only proves that the model is loaded; clocks,
+// power management and expert caches can still be ramping, which understates the depth-0 decode rate
+// and makes a deeper context look faster than d0. P2 therefore keeps generating until three consecutive
+// ~1-second windows agree within 3%, bounded by 10 s.
+const (
+	warmupMin           = 2 * time.Second // never accept "stable" before the clocks have had time to ramp
+	warmupMax           = 10 * time.Second
+	warmupMaxWindows    = 16
+	warmupStableWindows = 3
+	warmupTolerance     = 0.03
+)
+
+// WarmupPhase (P2): a 512/32 request (streaming/usage check) followed by steady-state generation.
 type WarmupPhase struct{}
 
 func (WarmupPhase) ID() string { return P2 }
@@ -74,9 +86,87 @@ func (WarmupPhase) Run(ctx context.Context, e *Env) error {
 		return fmt.Errorf("warmup: engine returned no tokens")
 	}
 	pp, tg := Reported(rep)
+	if rep.TGClient > 0 {
+		tg = rep.TGClient // the clock-ramp signal we need is the client's own decode rate
+	}
 	e.Planner.SetBaseline(pp, tg)
 	e.Emit("item", "warmup", fmt.Sprintf("pp~%.0f tok/s tg~%.1f tok/s", pp, tg), 1, 1)
+
+	steady, windows, err := e.steadyStateWarmup(ctx, tg)
+	if err != nil {
+		return wrap("warmup (steady state)", err)
+	}
+	if steady > 0 {
+		e.Planner.SetBaseline(0, steady)
+		e.Emit("item", "warmup steady", fmt.Sprintf("steady tg~%.1f tok/s after %d windows", steady, windows), 1, 1)
+	}
 	return nil
+}
+
+// steadyStateWarmup generates ~1-second requests until the last three rates agree within warmupTolerance,
+// or the warmup budget runs out. It returns the stable rate (median of the last window group) and the
+// number of windows measured. A warm engine needs three windows; a cold one keeps going until it settles.
+func (e *Env) steadyStateWarmup(ctx context.Context, tg float64) (float64, int, error) {
+	gen := int(math.Round(tg))
+	if gen < 16 {
+		gen = 16
+	}
+	if gen > 4096 {
+		gen = 4096 // ~1 s of decode on the fastest plausible single accelerator
+	}
+	start := e.Clock.Now()
+	var rates []float64
+	for len(rates) < warmupMaxWindows && e.Clock.Now().Sub(start) < warmupMax {
+		res, est, err := e.Generate(ctx, 32, gen)
+		if err != nil {
+			return 0, len(rates), err
+		}
+		rep := Measure(res, MeasureOpts{PromptFallback: est})
+		rate := rep.TGClient
+		if rate <= 0 {
+			_, rate = Reported(rep)
+		}
+		if rate <= 0 {
+			continue
+		}
+		rates = append(rates, rate)
+		if len(rates) >= warmupStableWindows && e.Clock.Now().Sub(start) >= warmupMin &&
+			withinTolerance(rates[len(rates)-warmupStableWindows:], warmupTolerance) {
+			return medianOf(rates[len(rates)-warmupStableWindows:]), len(rates), nil
+		}
+	}
+	if len(rates) == 0 {
+		return 0, 0, nil
+	}
+	// The cap was reached without a stable window: use the latest rate (the engine is at least as warm
+	// as it was) and let the measurement proceed; the run is not failed for a slow clock ramp.
+	return rates[len(rates)-1], len(rates), nil
+}
+
+// withinTolerance reports whether max/min over vals is at most 1+tol (all values positive).
+func withinTolerance(vals []float64, tol float64) bool {
+	if len(vals) == 0 {
+		return false
+	}
+	lo, hi := vals[0], vals[0]
+	for _, v := range vals[1:] {
+		if v <= 0 {
+			return false
+		}
+		if v < lo {
+			lo = v
+		}
+		if v > hi {
+			hi = v
+		}
+	}
+	return lo > 0 && hi/lo <= 1+tol
+}
+
+func medianOf(vals []float64) float64 {
+	s := append([]float64(nil), vals...)
+	sort.Float64s(s)
+	return Percentile(s, 0.5)
 }
 
 // PerfItems builds the P3 item list for a profile (BENCHMARK_SPEC §6.3).
@@ -141,10 +231,84 @@ func (PerfPhase) Run(ctx context.Context, e *Env) error {
 	if err != nil {
 		return err
 	}
+	e.recheckDepthZero(ctx)
 	if noUsablePerf(e.Run.Perf[start:]) {
 		return errNoUsablePerf
 	}
 	return nil
+}
+
+// depthDecayBand is the server's plausibility threshold: a deeper context may not decode faster than
+// d0 by more than 15%. The client uses the same band to decide that a d0 measurement is still cold.
+const depthDecayBand = 1.15
+
+// recheckDepthZero is the last line of defence against a cold d0: after the depth sweep, if tg128 is
+// below a deeper tg128 by more than the server's noise band, re-measure d0 now that the engine is warm.
+// If it still cannot be reproduced, the test is skipped as unstable rather than publishing an impossible
+// headline (a deeper context cannot legitimately decode faster than an empty one).
+func (e *Env) recheckDepthZero(ctx context.Context) {
+	oldIdx, d0 := -1, schema.PerfResult{}
+	for i := range e.Run.Perf {
+		if e.Run.Perf[i].Test == "tg128" {
+			oldIdx, d0 = i, e.Run.Perf[i]
+			break
+		}
+	}
+	if oldIdx < 0 || d0.Skipped != nil || d0.TG == nil || d0.TG.Median <= 0 {
+		return
+	}
+	maxDeep := 0.0
+	for _, pr := range e.Run.Perf {
+		if pr.Depth > 0 && pr.Skipped == nil && pr.TG != nil && strings.HasPrefix(pr.Test, "tg128@") && pr.TG.Median > maxDeep {
+			maxDeep = pr.TG.Median
+		}
+	}
+	if maxDeep <= d0.TG.Median*depthDecayBand {
+		return
+	}
+	var it Item
+	found := false
+	for _, cand := range PerfItems(e.Profile) {
+		if cand.ID == "tg128" {
+			it, found = cand, true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	reps := it.Reps
+	if reps < 3 {
+		reps = 3
+	}
+	start := len(e.Run.Perf)
+	err := e.runPerfItem(ctx, it, reps)
+	if len(e.Run.Perf) > start {
+		e.Run.Perf = append(e.Run.Perf[:oldIdx], e.Run.Perf[oldIdx+1:]...)
+		newIdx := len(e.Run.Perf) - 1
+		pr := &e.Run.Perf[newIdx]
+		if pr.Test == "tg128" && pr.Skipped == nil && pr.TG != nil && pr.TG.Median > 0 &&
+			maxDeep > pr.TG.Median*depthDecayBand {
+			markPerfUnstable(e, pr, fmt.Sprintf("d0 %.1f tok/s is below deeper %.1f tok/s by more than %.0f%%",
+				pr.TG.Median, maxDeep, (depthDecayBand-1)*100))
+		}
+		return
+	}
+	if err != nil {
+		markPerfUnstable(e, &e.Run.Perf[oldIdx], fmt.Sprintf("d0 %.1f tok/s is below deeper %.1f tok/s and could not be re-measured: %v",
+			d0.TG.Median, maxDeep, err))
+	}
+}
+
+// markPerfUnstable turns a perf result into an explicit unstable skip (keeping the reps for audit).
+func markPerfUnstable(e *Env, pr *schema.PerfResult, why string) {
+	reason := schema.SkipError
+	pr.Skipped = &reason
+	pr.Repeatability = schema.RepUnstable
+	pr.PP, pr.TG = nil, nil
+	e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: pr.Test, Reason: reason})
+	e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+		fmt.Sprintf("perf %s: %s; test skipped", pr.Test, why))
 }
 
 // noUsablePerf reports whether the sweep attempted a measurement but none produced a publishable rate.
@@ -171,35 +335,43 @@ func noUsablePerf(perf []schema.PerfResult) bool {
 func (e *Env) runPerfItem(ctx context.Context, it Item, reps int) error {
 	var out []schema.Rep
 	var smp []Samples
+	var unstable map[string]string
 	run := func() error {
 		var err error
-		out, smp, err = e.measureReps(ctx, it, reps)
+		out, smp, unstable, err = e.measureReps(ctx, it, reps)
 		return err
 	}
 	afford := func() bool {
 		return e.Planner.Elapsed()+time.Duration(reps)*e.Planner.RepCost(it)+idleMaxWait/10 <= e.Planner.capD
 	}
 	check, contaminated, err := e.guarded(ctx, it.ID, afford, run)
-	e.recordPerf(it, out, smp, check, contaminated)
+	e.recordPerf(it, out, smp, unstable, check, contaminated)
 	return err
 }
 
-// measureReps runs the reps of one perf item and returns what was measured. A cap hit after some reps returns
-// the partial reps with errCapPartial; a failed request after some reps keeps them and returns nil.
-func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep, []Samples, error) {
+// Retry rules for noisy perf measurements (suite 1.5). A stalled rep (a scheduler hiccup, a cache flush,
+// a brief clock drop) must not become the median of a two-rep test: when the spread is high, take up to
+// two more reps, then discard one extreme outlier (keeping at least two samples).
+const (
+	perfExtraReps    = 2
+	perfSpreadCV     = 0.25 // stdev/mean above this triggers extra reps
+	perfOutlierRatio = 2.0  // a rep more than this far from the median is an outlier
+	perfD0ColdBelow  = 0.95 // first depth-0 rep this much below the second is a cold-start sample
+)
+
+// measureReps runs the reps of one perf item and returns what was measured, plus any metric that is
+// still too wild to publish. A cap hit after some reps returns the partial reps with errCapPartial; a
+// failed request after some reps keeps them and returns nil.
+func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep, []Samples, map[string]string, error) {
 	var out []schema.Rep
 	var smp []Samples
-	for i := 0; i < reps; i++ {
+	measure := func() error {
 		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.capD {
-			if len(out) == 0 {
-				return out, smp, ErrCap
-			}
-			e.Run.Complete = false
-			return out, smp, errCapPartial
+			return ErrCap
 		}
 		text, est, err := e.BuildPrompt(ctx, it.PromptTokens, "prose")
 		if err != nil {
-			return out, smp, err
+			return err
 		}
 		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind}
 		if it.Kind == "pair" {
@@ -208,10 +380,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		}
 		res, _, err := e.Send(ctx, text, est, it.GenTokens)
 		if err != nil {
-			if len(out) == 0 {
-				return out, smp, err
-			}
-			return out, smp, nil // partial reps are kept
+			return err
 		}
 		rep, s := MeasureSamples(res, opts)
 		out, smp = append(out, rep), append(smp, s)
@@ -227,11 +396,193 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 				e.Planner.ObservePP(rep.PromptTokens/2, float64(rep.PromptTokens)/(rep.TTFTms/1000))
 			}
 		}
+		return nil
 	}
-	return out, smp, nil
+	run := func(n int) error {
+		for i := 0; i < n; i++ {
+			if err := measure(); err != nil {
+				if len(out) == 0 {
+					return err
+				}
+				e.Run.Complete = false
+				return errCapPartial
+			}
+		}
+		return nil
+	}
+	if err := run(reps); err != nil {
+		return out, smp, nil, err
+	}
+
+	// Depth-0 cold-start rule: the first rep is measured before the engine has fully settled even after
+	// P2. If it is more than ~5% below the second, drop it and take one more. If the cap leaves no room
+	// for the replacement, do not publish the cold sample.
+	if it.Depth == 0 && len(out) >= 2 && firstRepCold(out, it) {
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) <= e.Planner.capD {
+			out, smp = out[1:], smp[1:]
+			if err := run(1); err != nil {
+				return out, smp, nil, err
+			}
+		} else {
+			return out, smp, coldReasons(out, it), nil
+		}
+	}
+
+	// High-spread retry: stalled reps are not a property of the engine.
+	extra := 0
+	for spreadHigh(out, it) && extra < perfExtraReps {
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.capD {
+			return out, smp, wildReasons(out, it, "time cap reached before an extra rep"), nil
+		}
+		if err := run(1); err != nil {
+			return out, smp, wildReasons(out, it, "request failed before an extra rep"), nil
+		}
+		extra++
+	}
+	out, smp = dropOneOutlier(out, smp, it)
+	return out, smp, wildReasons(out, it, ""), nil
 }
 
-func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, check string, contaminated bool) {
+// itemMetrics lists the rates an item publishes.
+func itemMetrics(it Item) []string {
+	switch it.Kind {
+	case "pp":
+		return []string{"pp"}
+	case "tg":
+		return []string{"tg"}
+	case "pair":
+		return []string{"pp", "tg"}
+	}
+	return nil
+}
+
+func metricRate(r schema.Rep, metric string) float64 {
+	pp, tg := Reported(r)
+	if metric == "pp" {
+		return pp
+	}
+	return tg
+}
+
+func positiveRates(reps []schema.Rep, metric string) []float64 {
+	var vals []float64
+	for _, r := range reps {
+		if v := metricRate(r, metric); v > 0 {
+			vals = append(vals, v)
+		}
+	}
+	return vals
+}
+
+// spreadHigh reports whether any published rate has a high CV or a rep more than 2x away from the median.
+func spreadHigh(reps []schema.Rep, it Item) bool {
+	for _, m := range itemMetrics(it) {
+		vals := positiveRates(reps, m)
+		if len(vals) < 2 {
+			continue
+		}
+		if _, cv, ok := stats.CV(vals); ok && cv > perfSpreadCV {
+			return true
+		}
+		med := medianOf(vals)
+		for _, v := range vals {
+			if med > 0 && (v > perfOutlierRatio*med || v < med/perfOutlierRatio) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// wildReasons returns a reason for every published metric whose spread is still too high.
+func wildReasons(reps []schema.Rep, it Item, extra string) map[string]string {
+	out := map[string]string{}
+	for _, m := range itemMetrics(it) {
+		vals := positiveRates(reps, m)
+		if len(vals) < 2 {
+			continue
+		}
+		_, cv, ok := stats.CV(vals)
+		if !ok {
+			continue
+		}
+		med := medianOf(vals)
+		wild := false
+		for _, v := range vals {
+			if med > 0 && (v > perfOutlierRatio*med || v < med/perfOutlierRatio) {
+				wild = true
+			}
+		}
+		if cv > perfSpreadCV || wild {
+			reason := fmt.Sprintf("spread %.0f%% over %d reps (median %.1f tok/s)", cv*100, len(vals), med)
+			if extra != "" {
+				reason += "; " + extra
+			}
+			out[m] = reason
+		}
+	}
+	return out
+}
+
+// firstRepCold reports whether the first depth-0 rep is materially below the second for any metric.
+func firstRepCold(reps []schema.Rep, it Item) bool {
+	return len(coldReasons(reps, it)) > 0
+}
+
+// coldReasons describes every depth-0 metric whose first rep is materially below the second.
+func coldReasons(reps []schema.Rep, it Item) map[string]string {
+	out := map[string]string{}
+	if len(reps) < 2 {
+		return out
+	}
+	for _, m := range itemMetrics(it) {
+		a, b := metricRate(reps[0], m), metricRate(reps[1], m)
+		if a > 0 && b > 0 && a < perfD0ColdBelow*b {
+			out[m] = fmt.Sprintf("first d0 rep %.1f tok/s is %.0f%% below the second; time cap reached before a replacement",
+				a, (1-a/b)*100)
+		}
+	}
+	return out
+}
+
+// dropOneOutlier removes the single rep furthest from the median when it is beyond perfOutlierRatio and
+// at least two reps would remain. Samples stay aligned with their reps.
+func dropOneOutlier(reps []schema.Rep, smp []Samples, it Item) ([]schema.Rep, []Samples) {
+	if len(reps) < 3 {
+		return reps, smp
+	}
+	worst, worstIdx := 1.0, -1
+	for i, r := range reps {
+		for _, m := range itemMetrics(it) {
+			v := metricRate(r, m)
+			vals := positiveRates(reps, m)
+			if v <= 0 || len(vals) < 2 {
+				continue
+			}
+			med := medianOf(vals)
+			if med <= 0 {
+				continue
+			}
+			dev := math.Max(v/med, med/v)
+			if dev > worst {
+				worst, worstIdx = dev, i
+			}
+		}
+	}
+	if worstIdx < 0 || worst <= perfOutlierRatio {
+		return reps, smp
+	}
+	out := append([]schema.Rep{}, reps[:worstIdx]...)
+	out = append(out, reps[worstIdx+1:]...)
+	if len(smp) == len(reps) {
+		s := append([]Samples{}, smp[:worstIdx]...)
+		s = append(s, smp[worstIdx+1:]...)
+		return out, s
+	}
+	return out, smp
+}
+
+func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, unstable map[string]string, check string, contaminated bool) {
 	if len(reps) == 0 {
 		return
 	}
@@ -244,6 +595,30 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, check string
 	add := func(pr schema.PerfResult, wantPP, wantTG bool) {
 		annotateRequested(&pr, reps, it.GenTokens)
 		pr.ContaminationCheck, pr.Contaminated = check, contaminated
+		metric := "pp"
+		if wantTG {
+			metric = "tg"
+		}
+		if why, bad := unstable[metric]; bad {
+			// The spread survived the extra reps and the single-outlier discard: publishing the median
+			// would report a stalled rep as the engine's rate. Keep the reps for audit, skip the test.
+			reason := schema.SkipError
+			if strings.Contains(why, "time cap") {
+				reason = schema.SkipBudget
+			}
+			pr.Skipped = &reason
+			pr.Repeatability = schema.RepUnstable
+			if wantPP {
+				pr.PP = nil
+			} else {
+				pr.TG = nil
+			}
+			e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: pr.Test, Reason: reason})
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+				fmt.Sprintf("perf %s: unstable measurement after %d reps (%s); test skipped", pr.Test, len(reps), why))
+			e.Run.Perf = append(e.Run.Perf, pr)
+			return
+		}
 		if pr.CacheHit != nil && *pr.CacheHit {
 			// The harness asked for a miss (cache_prompt:false / cache_salt / launch flag / nonce). If the
 			// engine still served the prompt from a cache, the prevention failed: say so loudly rather than
@@ -260,10 +635,6 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, check string
 		if !usableRate(pr, wantPP, wantTG) {
 			// No rep produced a positive rate: do not publish a 0 tok/s measurement. Reuse the
 			// existing skip mechanism (reason "error") and put the detail in detection_warnings.
-			metric := "pp"
-			if wantTG {
-				metric = "tg"
-			}
 			reason := schema.SkipError
 			pr.Skipped = &reason
 			e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: pr.Test, Reason: reason})

@@ -138,6 +138,7 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 	for k, v := range req.Extra {
 		body[k] = v
 	}
+	sanitizeSampling(body)
 	bs, err := json.Marshal(body)
 	if err != nil {
 		return res, fmt.Errorf("marshal request: %w", err)

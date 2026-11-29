@@ -200,7 +200,12 @@ Using streaming (`stream:true`, `stream_options.include_usage:true`):
 - Reported `pp`/`tg` = native if available, else client. Both are stored, along with `timing_source`.
 
 ### 6.2 Warmup (P2)
-One request: 512 prompt tokens, 32 generated, results discarded. This also confirms that streaming and usage work.
+A 512-prompt / 32-generated request (results discarded) confirms that streaming and usage work. P2 then continues
+generating in ~1-second windows until the last three decode rates agree within 3%, or 10 s have elapsed (suite 1.5).
+This is a **steady-state** warmup, not a model-load check: GPU clocks, power management and expert caches keep
+ramping after the first request, and measuring d0 while they are still cold understates the headline decode rate
+and can make a deeper context look faster than d0. The stable rate seeds the planner. If the cap is reached first,
+the latest rate is used and the perf sweep proceeds (the run is not failed for a slow clock ramp).
 
 ### 6.3 Perf sweep (P3)
 Test ids follow the `llama-bench` convention, so numbers are familiar:
@@ -210,6 +215,7 @@ Test ids follow the `llama-bench` convention, so numbers are familiar:
 | `pp512` | 512 | 1 | 3 |
 | `pp2048` | 2048 | 1 | 3 |
 | `tg128` | 32 (nonce) | 128 | 3 |
+| quick | 512 / 32 | 1 / 128 | 3 (base), 1 (depth) |
 | `pp512@d4096`, `tg128@d4096` | depth 4096 + 512 new / gen 128 | | 2 |
 | `pp512@d16384`, `tg128@d16384` | depth 16384 | | 2 |
 | `tg128@d32768` (+ pp) | depth 32768 | | 1 |
@@ -219,6 +225,17 @@ The `@dN` tests send one request of N + 512 tokens and generate 128. `pp512@dN` 
 Otherwise it is approximated from TTFT of the (N+512)-token prompt minus the predicted TTFT of N, reported as effective prefill throughput at depth.
 Depths over the server's `n_ctx` are skipped and marked `skipped: ctx`. Each test stores median, min, max, stdev and per-rep values.
 Tests with at least 2 reps also store a repeatability verdict (§6.6).
+
+**Depth-0 rule (suite 1.5).** d0 is measured after the steady-state warmup of §6.2. If the first d0 rep is still more
+than 5% below the second, it is discarded and one more rep is taken. After the depth sweep, if `tg128` is below a
+deeper `tg128@dN` by more than the 15% depth-decay band, d0 is re-measured once with the engine warm; if it still
+cannot be reproduced, the test is stored as an unstable skip rather than reporting a d0 median that a deeper context
+beats. A deeper context cannot legitimately decode faster than an empty one.
+
+**Noisy reps (suite 1.5).** When a test's spread is high (CV > 25% or one rep more than 2x from the median), the
+client takes up to two extra reps, then discards one extreme outlier (keeping at least two reps). If the hard cap
+prevents the extra reps, the partial reps are kept and the test is an unstable skip (reason `budget`) instead of
+publishing a stalled rep as the median.
 
 ### 6.4 Concurrency sweep (P4)
 `c ∈ {1, 2, 4, 8}` (full adds 16 and 32). Each of the c streams gets a 512-token unique prompt and generates 256. Launches are staggered by 0.
@@ -650,6 +667,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   This is MINOR: prompts, item ids and formulas are unchanged, and `cache_hit` remains as the self-check. Numbers for engines
   that were previously serving cached prefixes change because they were measuring the cache, not the engine; they stay
   comparable within MAJOR 1 under the same rule as suite 1.3's measurement fixes.
+- **Suite 1.5** makes warmup a steady-state measurement (§6.2) and adds the depth-0 and noisy-rep rules (§6.3). It also
+  raises `quick` from 2 to 3 base reps so the headline has a real median; the quick run is ~100 s, so the extra rep is
+  cheap. This is MINOR: prompts, item ids and formulas are unchanged. It corrects d0 numbers that were measured before
+  the engine reached steady state, and replaces a stalled two-rep median with a stable one or an explicit unstable skip;
+  those corrections stay comparable within MAJOR 1 under the same rule as suites 1.3 and 1.4.
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

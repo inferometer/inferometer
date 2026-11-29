@@ -71,6 +71,13 @@ type fakeAdapter struct {
 	soloSeen int
 	// empty makes Complete return a result with no text, usage or timings (a broken measurement).
 	empty bool
+	// coldFor/coldSpeed model clock ramp: requests that start within coldFor of the first request run at
+	// coldSpeed x the steady rate.
+	coldFor   time.Duration
+	coldSpeed float64
+	coldFrom  time.Time
+	// speed, when set, scales the rate for one request (call is 1-based).
+	speed func(call, nPrompt int, r adapters.GenRequest) float64
 
 	mu           sync.Mutex
 	requests     int
@@ -148,6 +155,7 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	}
 	f.mu.Lock()
 	f.requests++
+	call := f.requests
 	f.lastMessages = append([]adapters.Message(nil), r.Messages...)
 	f.lastPrompt = r.Prompt
 	f.mu.Unlock()
@@ -177,6 +185,25 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	d := float64(nPrompt)
 	ppEff := f.pp / (1 + f.ppDecay*(d/2)/16384)
 	tgEff := f.tg / (1 + f.tgDecay*d/16384) / math.Pow(float64(conc), 0.5)
+	factor := 1.0
+	if f.speed != nil {
+		factor = f.speed(call, nPrompt, r)
+	}
+	if f.coldFor > 0 && f.coldSpeed > 0 {
+		f.mu.Lock()
+		if f.coldFrom.IsZero() {
+			f.coldFrom = start
+		}
+		cold := start.Sub(f.coldFrom) < f.coldFor
+		f.mu.Unlock()
+		if cold {
+			factor *= f.coldSpeed
+		}
+	}
+	if factor != 1 {
+		ppEff *= factor
+		tgEff *= factor
+	}
 	prefill := float64(conc) * d / ppEff
 	ttft := f.latency + time.Duration(prefill*float64(time.Second))
 	n := r.MaxTokens

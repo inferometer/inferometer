@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +61,51 @@ func snippet(b []byte) string {
 		s = s[:300] + "..."
 	}
 	return s
+}
+
+// sanitizeSampling removes sampling fields that a strict engine rejects when they are 0. TGI validates
+// `top_p` and answers 400 for `top_p <= 0`; a zero value in GenRequest means "unset", not "nucleus 0".
+// The body is the final request body (generic fields, profile knobs and Extra already merged), so this
+// also stops an engine profile or a caller's Extra map from putting a 0 back in.
+func sanitizeSampling(body map[string]any) {
+	for _, k := range []string{"top_p", "top_k"} {
+		if v, ok := body[k]; ok && !positiveNumber(v) {
+			delete(body, k)
+		}
+	}
+}
+
+// positiveNumber reports whether v is a sampling value greater than zero. JSON-decoded values are
+// float64; profile knobs and Extra can also carry ints or json.Number.
+func positiveNumber(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case float64:
+		return x > 0
+	case float32:
+		return x > 0
+	case int:
+		return x > 0
+	case int32:
+		return x > 0
+	case int64:
+		return x > 0
+	case uint:
+		return x > 0
+	case uint32:
+		return x > 0
+	case uint64:
+		return x > 0
+	case json.Number:
+		f, err := x.Float64()
+		return err == nil && f > 0
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return err == nil && f > 0
+	default:
+		return true // unknown shape: leave it to the engine rather than silently dropping a valid value
+	}
 }
 
 func (b *base) do(ctx context.Context, method, p string, body any, out any, timeout time.Duration) error {

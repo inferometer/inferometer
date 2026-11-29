@@ -55,7 +55,9 @@ func Profiles(p schema.Profile) ProfileDef {
 			Phases:  []string{P0, P1, P2, P3, P5, P6},
 			Budgets: secs(map[string]int{P0: 25, P1: 20, P2: 10, P3: 120, P5: 30, P6: 60}),
 			Depths:  []int{4096}, RequiredDepths: []int{4096},
-			Reps:           map[string]int{"base": 2, "depth": 1},
+			// Three base reps (suite 1.5): the headline tg128/pp512 need a real median; the quick run is
+			// ~100 s, so one extra rep per base item is cheap and removes the two-rep mean/median trap.
+			Reps:           map[string]int{"base": 3, "depth": 1},
 			TaskMultiplier: 0,
 		}
 	case schema.ProfileFull:

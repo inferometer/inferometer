@@ -12,14 +12,15 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.4: prompt-cache prevention is the default (BENCHMARK_SPEC §5, §12): engine cache switches/salts are
+	// 1.5: steady-state P2 warmup and the depth-0 / noisy-rep rules (BENCHMARK_SPEC §6.2, §6.3, §12);
+	// quick uses 3 base reps. 1.4: prompt-cache prevention is the default (BENCHMARK_SPEC §5, §12): engine cache switches/salts are
 	// always set for perf requests, resident engines must be launched with their cache-disable flag, and a
 	// nonce is the last-resort fallback. Detection (cache_hit) stays as the self-check. 1.3: measurement-validity
 	// fields (other GPU work, cache-miss verification, percentile validity + CIs, repeatability, peak in-flight,
 	// foreign-traffic checks, task harness errors, template checks). All additive and optional, so SchemaVersion
 	// stays 1. 1.2: canary prompts redesigned around seeded high-entropy content with output validity gates
 	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.4"
+	SuiteVersion = "1.5"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.
