@@ -86,7 +86,10 @@ func CanaryFor(suiteMajor, i int) Canary {
 			terms = append(terms, terms[k]*mul+add)
 		}
 		user = fmt.Sprintf("Each term is the previous term times %d plus %d. The sequence starts %d, %d, %d, %d. Show your working step by step and give the next three terms.", mul, add, terms[0], terms[1], terms[2], terms[3])
-		for _, t := range terms[4:] {
+		// Every term is seeded content. The answers alone were the only entities, so a model that spends the 96-token
+		// canary budget showing its working never reached them and was gated as "no seeded entity" — which flagged
+		// honest runs (three arithmetic canaries in one challenge is enough to flag a submission).
+		for _, t := range terms {
 			ents = append(ents, fmt.Sprint(t))
 		}
 	case 2: // rewrite an invented sentence

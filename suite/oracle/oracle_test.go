@@ -130,3 +130,19 @@ func TestCanaryGate(t *testing.T) {
 		t.Error("token count not honoured")
 	}
 }
+
+// An arithmetic canary asks for the next three terms, but the 96-token canary budget is often spent on the working.
+// The given terms are seeded content too: an answer that restates the sequence must pass the gate, otherwise honest
+// runs are flagged for "no seeded entity" (three arithmetic canaries in one challenge is enough).
+func TestCanaryGateArithmeticRestatesGivenTerms(t *testing.T) {
+	for _, idx := range []int{11, 121, 296} {
+		c := CanaryFor(1, idx)
+		if len(c.Entities) < 4 {
+			t.Fatalf("idx %d: expected the given terms among the entities, got %v", idx, c.Entities)
+		}
+		text := "The sequence starts " + strings.Join(c.Entities[:4], ", ") + ". Each term is the previous term times 2 plus 1, so the next terms follow the same rule and I will show the working step by step before giving them."
+		if ok, why := CanaryGate(c, text, 96); !ok {
+			t.Errorf("idx %d: restating the given terms failed the gate: %s", idx, why)
+		}
+	}
+}
