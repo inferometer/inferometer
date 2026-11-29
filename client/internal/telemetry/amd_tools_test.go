@@ -82,7 +82,8 @@ func TestParseAMDMetricRejectsBadJSON(t *testing.T) {
 
 func wslFS() fstest.MapFS {
 	return fstest.MapFS{
-		"proc/version": {Data: []byte("Linux version 6.6.87.2-microsoft-standard-WSL2 (root@build) #1 SMP")},
+		"proc/sys/kernel/osrelease": {Data: []byte("6.6.87.2-microsoft-standard-WSL2\n")},
+		"proc/version":              {Data: []byte("Linux version 6.6.87.2-microsoft-standard-WSL2 (root@build) #1 SMP")},
 	}
 }
 
@@ -283,7 +284,7 @@ func TestAMDNoSignalWarning(t *testing.T) {
 	if len(samples) == 0 {
 		t.Fatal("sampler produced no samples")
 	}
-	want := "AMD telemetry: no sysfs card, amd-smi and rocm-smi unavailable/unusable (WSL?)"
+	want := "WSL2: GPU telemetry unavailable (PowerShell interop disabled); install rocm-smi or enable interop"
 	w := s.Warnings()
 	if len(w) != 1 || w[0] != want {
 		t.Fatalf("warnings = %v, want %q", w, want)
@@ -295,7 +296,7 @@ func TestAMDNoSignalWarningWhenToolsUnparsable(t *testing.T) {
 		map[string]bool{"amd-smi": true, "rocm-smi": true},
 		map[string]string{"amd-smi metric --json": "not json", "rocm-smi --json": "not json"},
 		[]string{"amd"})
-	want := "AMD telemetry: no sysfs card, amd-smi and rocm-smi unavailable/unusable (WSL?)"
+	want := "WSL2: GPU telemetry unavailable (PowerShell interop disabled); install rocm-smi or enable interop"
 	if w := s.Warnings(); len(w) != 1 || w[0] != want {
 		t.Fatalf("warnings = %v, want %q", w, want)
 	}

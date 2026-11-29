@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"regexp"
 	"runtime"
@@ -476,9 +477,10 @@ func amdMatchBDF(ids []string, bdf string) (int, bool) {
 }
 
 // finalizeAMD records one warning when there are AMD GPUs but no source ever produced a reading.
-// It runs after the poller has stopped, so the signal flag is stable.
+// It runs after the poller has stopped, so the signal flag is stable. On WSL2 the host fallback
+// owns the message (finalizeWSL), so this does not duplicate it.
 func (s *Sampler) finalizeAMD() {
-	if !s.amdChecked || s.amdGPUs == 0 || s.amdSignal {
+	if !s.amdChecked || s.amdGPUs == 0 || s.amdSignal || s.wsl {
 		return
 	}
 	var parts []string
@@ -515,9 +517,14 @@ func (s *Sampler) Warnings() []string {
 }
 
 func isWSL(fsys fs.FS) bool {
-	b, err := fs.ReadFile(fsys, "proc/version")
-	if err != nil {
-		return false
+	if strings.TrimSpace(os.Getenv("WSL_DISTRO_NAME")) != "" {
+		return true
 	}
-	return strings.Contains(strings.ToLower(string(b)), "microsoft")
+	for _, p := range []string{"proc/sys/kernel/osrelease", "proc/version"} {
+		b, err := fs.ReadFile(fsys, p)
+		if err == nil && strings.Contains(strings.ToLower(string(b)), "microsoft") {
+			return true
+		}
+	}
+	return false
 }
