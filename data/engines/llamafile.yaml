@@ -1,5 +1,9 @@
 # llamafile bundles llama.cpp server; same flags plus --gpu (auto|nvidia|amd|apple|disabled), --server, --nobrowser.
 # Backends/flags verify against the current llamafile release.
+# No `api:` block on purpose: llamafile's HTTP server is llama.cpp's server_main (llamafile/main.cpp), so the
+# llama.cpp declarative profile detects it via GET /props and renames it to "llamafile" through the build_info
+# engine_name map. A second, identical api: block would only tie with llama.cpp in DetectBest (llama.cpp sorts
+# first and wins) and add a duplicate registry entry, so llamafile inherits llama.cpp's profile instead.
 id: "llamafile"
 engine: "llamafile"
 name: "llamafile"

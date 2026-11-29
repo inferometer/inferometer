@@ -6,7 +6,7 @@ name: "KoboldCpp"
 repo_url: "https://github.com/LostRuins/koboldcpp"
 core_engine: "llamacpp"
 relation: "fork"
-backends: ["cuda", "rocm", "vulkan", "cpu", "metal", "opencl"]
+backends: ["cuda", "rocm", "vulkan", "cpu", "metal"]
 formats: ["gguf"]
 probe: {detect: ["GET /api/extra/version", "GET /api/v1/model"], native_timing: "/api/extra/perf", tokenize: "/api/extra/tokencount", notes: "ROCm via the yellowrose fork build; verify"}
 install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
@@ -15,7 +15,6 @@ positional_model: true
 bool_style: "bare switches; --quantkv takes 0|1|2 (f16|q8|q4) for both K and V"
 flag_map:
   "--model": "model_file"
-  "--model_param": "model_file"
   "--gpulayers": "gpu_layers"
   "--contextsize": "ctx_size"
   "--flashattention": "flash_attn"
@@ -38,8 +37,6 @@ fixed:
   "--usecublas": "backend=cuda"
   "--usecuda": "backend=cuda"
   "--usevulkan": "backend=vulkan"
-  "--useclblast": "backend=opencl"
-  "--usemetal": "backend=metal"
 value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", flash_attn: "bool", kv_cache_quant: "int", threads: "int", threads_batch: "int", batch: "int", mlock: "bool", parallel: "int", tensor_split: "string", draft_model: "path", draft_gpu_layers: "int", n_cpu_moe: "int", override_tensor: "string", use_cpu: "bool", mmap: "bool", backend: "string"}
 repeatable: ["override_tensor"]
 ignore: ["--host", "--port", "--password", "--config", "--sdmodel", "--whispermodel", "--ttsmodel", "--embeddingsmodel", "--mmproj"]
