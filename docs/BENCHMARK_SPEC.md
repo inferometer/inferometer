@@ -617,7 +617,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   run the full selected profile, stop, then cool down 20 s. Engine stdout/stderr is captured (last 200 lines go into the failure record).
 - **Failures are data**: classify as `install_failed | load_failed | oom | unsupported_arch | unsupported_model | crash |
   timeout` and upload them. A binary that cannot start at all (missing file, not executable, a C library newer than the OS
-  provides, e.g. `GLIBC_2.38 not found`) is `install_failed`, not `load_failed`. They feed the support matrix.
+  provides, e.g. `GLIBC_2.38 not found`) is `install_failed`, not `load_failed`. The server annotates a host-library
+  failure as `failure_reason: host_libs` from the log tail; it stays `install_failed` in the schema. Install failures
+  (including `host_libs`) are not compatibility outcomes — the engine never ran — so they are shown in the failure
+  breakdown and as an install note, but they do not count toward the support matrix verdict. They feed the matrix as
+  evidence of an install problem, not as evidence about engine support.
 - `--sweep`: for llama.cpp-family engines, run a small flag grid (flash attention on/off, KV q8_0 vs f16, ubatch
   512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile.
 - **Provenance (audit only).** Each run document records `provenance`: the id and sha256 of the engine profile that matched, in compare mode
