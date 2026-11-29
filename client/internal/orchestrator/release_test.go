@@ -190,6 +190,9 @@ func TestPlanPatternsAndChecksums(t *testing.T) {
 	if plan.Tag != "b2" || plan.Version != "b2" || plan.Commit != strings.Repeat("a", 40) {
 		t.Fatalf("plan = %+v", plan)
 	}
+	if plan.ReleaseDate != "2026-02-02" {
+		t.Fatalf("release date = %q, want the release's published_at date", plan.ReleaseDate)
+	}
 	if len(plan.Assets) != 2 {
 		t.Fatalf("assets = %+v", plan.Assets)
 	}
@@ -243,6 +246,7 @@ func TestInstallLatestFallbacks(t *testing.T) {
 		opts         releaseServerOpts
 		wantFallback bool
 		wantTag      string
+		wantDate     string
 		wantReason   string
 	}{
 		{
@@ -251,40 +255,45 @@ func TestInstallLatestFallbacks(t *testing.T) {
 				ref: fixture(t, "ref_b2.json"),
 				assets: map[string][]byte{"fake-b2-linux-amd64.zip": fixture(t, "fake-b2-linux-amd64.zip"),
 					"checksums.txt": goodChecksums, "fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
-			wantTag: "b2",
+			wantTag: "b2", wantDate: "2026-02-02",
 		},
 		{
 			name: "missing asset",
 			opts: releaseServerOpts{releases: withRenamedAsset(), checksums: goodChecksums,
-				assets: map[string][]byte{"fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
-			wantFallback: true, wantTag: "b1", wantReason: "no release asset matches",
+				tagRelease: fixture(t, "release_b1.json"),
+				assets:     map[string][]byte{"fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
+			wantFallback: true, wantTag: "b1", wantDate: "2026-01-01", wantReason: "no release asset matches",
 		},
 		{
 			name: "api unavailable",
 			opts: releaseServerOpts{releasesStatus: http.StatusInternalServerError,
-				assets: map[string][]byte{"fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
-			wantFallback: true, wantTag: "b1", wantReason: "status 500",
+				tagRelease: fixture(t, "release_b1.json"),
+				assets:     map[string][]byte{"fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
+			wantFallback: true, wantTag: "b1", wantDate: "2026-01-01", wantReason: "status 500",
 		},
 		{
 			name: "checksum mismatch",
 			opts: releaseServerOpts{releases: fixture(t, "releases.json"), checksums: wrongChecksums,
+				tagRelease: fixture(t, "release_b1.json"),
 				assets: map[string][]byte{"fake-b2-linux-amd64.zip": fixture(t, "fake-b2-linux-amd64.zip"),
 					"checksums.txt": wrongChecksums, "fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
-			wantFallback: true, wantTag: "b1", wantReason: "sha256 mismatch",
+			wantFallback: true, wantTag: "b1", wantDate: "2026-01-01", wantReason: "sha256 mismatch",
 		},
 		{
 			name: "size mismatch",
 			opts: releaseServerOpts{releases: withWrongSize(), checksums: goodChecksums,
+				tagRelease: fixture(t, "release_b1.json"),
 				assets: map[string][]byte{"fake-b2-linux-amd64.zip": fixture(t, "fake-b2-linux-amd64.zip"),
 					"checksums.txt": goodChecksums, "fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
-			wantFallback: true, wantTag: "b1", wantReason: "size mismatch",
+			wantFallback: true, wantTag: "b1", wantDate: "2026-01-01", wantReason: "size mismatch",
 		},
 		{
 			name: "unexpected redirect",
 			opts: releaseServerOpts{releases: fixture(t, "releases.json"), checksums: goodChecksums,
-				redirects: map[string]string{"fake-b2-linux-amd64.zip": "http://evil.example/fake.zip"},
-				assets:    map[string][]byte{"fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
-			wantFallback: true, wantTag: "b1", wantReason: "unexpected redirect",
+				tagRelease: fixture(t, "release_b1.json"),
+				redirects:  map[string]string{"fake-b2-linux-amd64.zip": "http://evil.example/fake.zip"},
+				assets:     map[string][]byte{"fake-b1-linux-amd64.zip": fixture(t, "fake-b1-linux-amd64.zip")}},
+			wantFallback: true, wantTag: "b1", wantDate: "2026-01-01", wantReason: "unexpected redirect",
 		},
 	}
 	for _, c := range cases {
@@ -305,6 +314,9 @@ func TestInstallLatestFallbacks(t *testing.T) {
 			}
 			if res.Tag != c.wantTag || inst.Release.Tag != c.wantTag {
 				t.Fatalf("tag = %q / %q, want %q", res.Tag, inst.Release.Tag, c.wantTag)
+			}
+			if res.ReleaseDate != c.wantDate {
+				t.Fatalf("release date = %q, want %q", res.ReleaseDate, c.wantDate)
 			}
 			if c.wantReason != "" && !strings.Contains(res.FallbackReason, c.wantReason) {
 				t.Fatalf("fallback reason = %q, want %q", res.FallbackReason, c.wantReason)
@@ -359,6 +371,9 @@ func TestPinnedChannelUnchanged(t *testing.T) {
 	if res == nil || res.Channel != manifest.ChannelPinned || res.Fallback || res.Tag != "b1" {
 		t.Fatalf("resolution = %+v", res)
 	}
+	if res.ReleaseDate != "" {
+		t.Fatalf("a pure pinned install has no resolved release date, got %q", res.ReleaseDate)
+	}
 	if res.ChecksumSource != "manifest-pin" {
 		t.Fatalf("checksum source = %q", res.ChecksumSource)
 	}
@@ -383,6 +398,9 @@ func TestEngineRefResolvesExactTag(t *testing.T) {
 	res := in.Resolution("fake")
 	if res == nil || res.Ref != "b2" || res.Tag != "b2" || res.Fallback {
 		t.Fatalf("resolution = %+v", res)
+	}
+	if res.ReleaseDate != "2026-02-02" {
+		t.Fatalf("release date = %q, want 2026-02-02", res.ReleaseDate)
 	}
 	if *hits != 0 {
 		t.Fatalf("engine-ref should use the tag endpoint, not the latest list (%d calls)", *hits)

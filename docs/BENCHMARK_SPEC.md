@@ -564,15 +564,16 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   API size, is checked. Redirects are restricted to GitHub's release hosts and unexpected ones fail closed. Resolution is cached
   per repository for the session (six engines do not hammer the API) and `GITHUB_TOKEN` is used when present.
   `--engine-ref` resolves one exact tag and never falls back. Every `latest` run records the resolved tag/version in
-  `engine.version` and `engine.source_tag` (and `engine.commit`/`source_ref` when the API exposes the tag commit); the audit-only
+  `engine.version` and `engine.source_tag` (and `engine.commit`/`source_ref` when the API exposes the tag commit), plus the
+  release's publication date in `engine.release_date` (RFC3339 date, `YYYY-MM-DD`); the audit-only
   `provenance.manifest.engine` records `channel`, `resolved_tag`, `resolved_version`, `checksum_source` and any `fallback`.
   If the API is unavailable, no asset matches, or verification fails, the engine falls back to the manifest's pinned asset and the
   reason is written to `hardware.detection_warnings`; one engine's packaging change does not fail the run. `--engine-channel pinned`
   keeps the historical exact-pin behaviour.
 - **Methodology note (version-aware comparisons).** Under `latest`, the engine version is resolved at run time and therefore varies
   with the run date. It is always recorded, so comparisons across dates are version-aware: group results by `engine.version`
-  (`version_bucket` for a coarse first-seen month) instead of assuming one build. The measurement protocol is unchanged, so
-  `suite_version` is not bumped.
+  (`version_bucket`, the release month when the release date is known and the first-seen month otherwise) instead of assuming
+  one build. The measurement protocol is unchanged, so `suite_version` is not bumped.
 - Launch environment and setup steps. `env` (optional map) is added to the launched process's environment; values take the launch
   tokens plus `{store}`, the engine's private model store `<cache>/engines/<engine id>/_store` (docker engines get `-e KEY=VALUE`).
   `setup` (optional, `{"kind": ...}`) is a step between readiness and benchmarking for engines that cannot take a model on their

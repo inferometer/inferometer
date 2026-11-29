@@ -242,6 +242,7 @@ func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*I
 			Error: reason, Fallback: true, FallbackReason: reason})
 		return nil, errors.New(reason)
 	}
+	pinned.ReleaseDate = in.pinnedReleaseDate(ctx, e)
 	inst, perr := in.installPlan(ctx, e, pinned)
 	res := resolutionFromPlan(pinned)
 	res.Channel = manifest.ChannelLatest
@@ -274,9 +275,23 @@ func (in *Installer) pinnedPlan(e *manifest.Engine, channel string) *ReleasePlan
 		Version: normalizeVersion(e.Install.Pin), Assets: specs, ChecksumSource: "manifest-pin"}
 }
 
+// pinnedReleaseDate looks up the manifest pin's publication date when the latest channel fell back to
+// it, so a fallback run still carries the release month of the version actually installed. It is best
+// effort: the same outage that caused the fallback usually leaves the date empty, and that is fine.
+func (in *Installer) pinnedReleaseDate(ctx context.Context, e *manifest.Engine) string {
+	if e.Install.Repo == "" || e.Install.Pin == "" {
+		return ""
+	}
+	rel, err := in.resolver().tagRelease(ctx, e.Install.Repo, e.Install.Pin)
+	if err != nil {
+		return ""
+	}
+	return releaseDateString(rel)
+}
+
 func resolutionFromPlan(p *ReleasePlan) *ReleaseResolution {
 	return &ReleaseResolution{Channel: p.Channel, Ref: p.Ref, Repo: p.Repo, Tag: p.Tag,
-		Version: p.Version, Commit: p.Commit, ChecksumSource: p.ChecksumSource}
+		Version: p.Version, Commit: p.Commit, ReleaseDate: p.ReleaseDate, ChecksumSource: p.ChecksumSource}
 }
 
 type fetchSpec struct {

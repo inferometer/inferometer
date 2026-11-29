@@ -43,6 +43,7 @@ type ReleasePlan struct {
 	Tag            string
 	Version        string // tag without a leading "v"
 	Commit         string // release tag commit when the API could resolve it
+	ReleaseDate    string // release publication date (RFC3339 date, YYYY-MM-DD); empty when unknown
 	Assets         []ResolvedAsset
 	ChecksumSource string // release-checksums | api-digest | api-size
 }
@@ -69,6 +70,7 @@ type ReleaseResolution struct {
 	Tag            string `json:"tag,omitempty"`
 	Version        string `json:"version,omitempty"`
 	Commit         string `json:"commit,omitempty"`
+	ReleaseDate    string `json:"release_date,omitempty"`
 	ChecksumSource string `json:"checksum_source,omitempty"`
 	Fallback       bool   `json:"fallback,omitempty"`
 	FallbackReason string `json:"fallback_reason,omitempty"`
@@ -286,6 +288,20 @@ func releaseTime(r *ghRelease) time.Time {
 	return r.CreatedAt
 }
 
+// releaseDateString is a release's publication date as an RFC3339 date (YYYY-MM-DD). GitHub's
+// published_at is preferred; a release that only has created_at falls back to that. Empty when the
+// release carries no timestamp.
+func releaseDateString(r *ghRelease) string {
+	if r == nil {
+		return ""
+	}
+	t := releaseTime(r)
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
 func normalizeVersion(tag string) string {
 	if len(tag) > 1 && (tag[0] == 'v' || tag[0] == 'V') && tag[1] >= '0' && tag[1] <= '9' {
 		return tag[1:]
@@ -349,7 +365,7 @@ func (r *ReleaseResolver) Plan(ctx context.Context, e *manifest.Engine, channel,
 	}
 	return &ReleasePlan{
 		Channel: channel, Ref: ref, Repo: repo, Tag: rel.TagName, Version: version,
-		Commit: r.commit(ctx, repo, rel), Assets: specs, ChecksumSource: joinSet(sources),
+		Commit: r.commit(ctx, repo, rel), ReleaseDate: releaseDateString(rel), Assets: specs, ChecksumSource: joinSet(sources),
 	}, nil
 }
 
