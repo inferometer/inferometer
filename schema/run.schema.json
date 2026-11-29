@@ -155,6 +155,31 @@
         "install_id"
       ]
     },
+    "ConcurrencyPlan": {
+      "properties": {
+        "c": {
+          "type": "integer"
+        },
+        "est_gb": {
+          "type": "number"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "c",
+        "decision"
+      ]
+    },
     "ConcurrencyResult": {
       "properties": {
         "c": {
@@ -206,6 +231,31 @@
         "ttft_p50_ms",
         "ttft_p99_ms",
         "skipped"
+      ]
+    },
+    "DepthPlan": {
+      "properties": {
+        "depth": {
+          "type": "integer"
+        },
+        "est_gb": {
+          "type": "number"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "depth",
+        "decision"
       ]
     },
     "EngineInfo": {
@@ -379,6 +429,9 @@
             "type": "integer"
           },
           "type": "object"
+        },
+        "kv_bytes_per_token": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -971,6 +1024,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "restrictions": {
+          "$ref": "#/$defs/Restrictions"
         }
       },
       "additionalProperties": false,
@@ -1104,6 +1160,30 @@
         "itl_p99_ms"
       ]
     },
+    "Restrictions": {
+      "properties": {
+        "max_concurrency": {
+          "type": "integer"
+        },
+        "concurrency": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "max_context": {
+          "type": "integer"
+        },
+        "depths": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "Run": {
       "properties": {
         "schema_version": {
@@ -1173,6 +1253,18 @@
         "concurrency": {
           "items": {
             "$ref": "#/$defs/ConcurrencyResult"
+          },
+          "type": "array"
+        },
+        "concurrency_plan": {
+          "items": {
+            "$ref": "#/$defs/ConcurrencyPlan"
+          },
+          "type": "array"
+        },
+        "depth_plan": {
+          "items": {
+            "$ref": "#/$defs/DepthPlan"
           },
           "type": "array"
         },

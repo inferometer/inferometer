@@ -19,6 +19,9 @@ type Launched struct {
 	PID      int32    // the launched engine process (0 if unknown)
 	Cmdline  string   // the expanded launch command (may contain paths; sanitize before storing)
 	Argv     []string // the argv that was executed (may contain paths; scrub before storing)
+	// Env is the engine's launch environment as KEY=VALUE entries (manifest env expanded), for audit and
+	// for limits that are configured only by environment (e.g. OLLAMA_NUM_PARALLEL).
+	Env []string
 	// Model is the served model id the benchmark must request, set when the engine's setup step created one (Ollama). Empty =
 	// the engine serves whatever it was launched with and the adapter's default applies.
 	Model string
@@ -132,8 +135,10 @@ func (s *Session) Run(ctx context.Context, e *manifest.Engine, v Variant, work f
 		served, cleanup = res.Model, res.Cleanup
 		s.logf("[%s] serving model %s", e.ID, served)
 	}
-	argv, _ := BuildCommand(inst, LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store})
-	if err := work(ctx, Launched{Endpoint: endpoint, PID: proc.PID(), Cmdline: strings.Join(argv, " "), Argv: argv, Model: served}); err != nil {
+	params := LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store}
+	argv, _ := BuildCommand(inst, params)
+	if err := work(ctx, Launched{Endpoint: endpoint, PID: proc.PID(), Cmdline: strings.Join(argv, " "), Argv: argv,
+		Env: BuildEnv(inst, params), Model: served}); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

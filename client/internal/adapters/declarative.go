@@ -25,10 +25,32 @@ var genericProfile = data.Engine{
 		LogprobSemantics: "unknown",
 		Detect:           data.APIDetect{Rules: []data.APIDetectRule{{Get: "/v1/models", Score: 10}}},
 		Probe: data.APIProbe{
-			Sources: []data.APISource{{Name: "models", Get: "/v1/models", Required: true}},
+			// Optional sources let a generic OpenAI-compatible endpoint still report its configured
+			// concurrency limit (TGI /info, llama.cpp /props, SGLang /get_server_info) without an engine
+			// profile. A 404 is ignored.
+			Sources: []data.APISource{
+				{Name: "models", Get: "/v1/models", Required: true},
+				{Name: "info", Get: "/info"},
+				{Name: "props", Get: "/props"},
+				{Name: "serverinfo", Get: "/get_server_info"},
+			},
 			Fields: data.APIFields{
 				ServedIDs: []data.APIExtract{{From: "models", Path: "data[*].id"}},
-				NCtx:      []data.APIExtract{{From: "models", Path: "data[0].max_model_len"}},
+				NCtx: []data.APIExtract{
+					{From: "models", Path: "data[0].max_model_len"},
+					{From: "props", Path: "default_generation_settings.n_ctx"},
+					{From: "props", Path: "n_ctx"},
+					{From: "info", Path: "max_total_tokens"},
+				},
+				Slots: []data.APIExtract{
+					{From: "props", Path: "total_slots"},
+					{From: "props", Path: "n_slots"},
+					{From: "info", Path: "max_concurrent_requests"},
+					{From: "info", Path: "max_concurrency"},
+					{From: "info", Path: "max_num_seqs"},
+					{From: "info", Path: "max_running_requests"},
+					{From: "serverinfo", Path: "max_running_requests"},
+				},
 			},
 		},
 		Endpoints: data.APIEndpoints{ChatPrefix: "/v1", RawCompletions: true},
@@ -307,12 +329,15 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 	// llama.cpp-family servers expose the model path but not its layer count. When the engine runs on this
 	// machine, read the GGUF header for block_count (and the identity fields); a remote path fails softly.
 	// The path itself is never recorded: only the header fields reach the run document.
-	if modelPath != "" && (mi.Evidence.GGUF == nil || mi.Evidence.GGUF.BlockCount == 0) {
-		if g, _, err := gguf.ReadFile(modelPath); err == nil {
+	if modelPath != "" && (mi.Evidence.GGUF == nil || mi.Evidence.GGUF.BlockCount == 0 || mi.Evidence.GGUF.KVBytesPerToken == 0) {
+		if g, meta, err := gguf.ReadFile(modelPath); err == nil {
 			if mi.Evidence.GGUF == nil {
 				mi.Evidence.GGUF = g
 			} else {
 				mi.Evidence.GGUF.BlockCount = g.BlockCount
+			}
+			if meta != nil && mi.Evidence.GGUF.KVBytesPerToken == 0 {
+				mi.Evidence.GGUF.KVBytesPerToken = gguf.KVBytesPerToken(meta, 0)
 			}
 		}
 	}

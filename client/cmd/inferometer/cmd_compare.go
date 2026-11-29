@@ -48,6 +48,11 @@ type compareOpts struct {
 	refPack, refKind, refPackID, refFileSHA string
 	// pick lets the user choose a subset of the eligible engines (interactive, ignored with --yes).
 	pick bool
+	// Sweep restrictions (suite 1.6), applied to every engine and recorded in provenance.
+	maxConcurrency int
+	concurrency    []int
+	maxContext     int
+	depths         []string
 	// test hooks
 	key           []byte
 	readyInterval time.Duration
@@ -80,6 +85,10 @@ func init() {
 	f.IntVar(&o.ctxSize, "ctx", 0, "context size for every engine (default: derived from the profile)")
 	f.StringVar(&o.engineChannel, "engine-channel", "latest", "engine version channel: latest (newest stable release; default for manifest entries without a channel) | pinned (manifest pin)")
 	f.StringVar(&o.engineRef, "engine-ref", "", "resolve every GitHub-release engine to this exact release tag (implies --engine-channel pinned)")
+	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N (0 = profile default)")
+	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile)")
+	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens (0 = profile/model limit)")
+	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile)")
 	_ = cmd.MarkFlagRequired("model")
 	rootCmd.AddCommand(cmd)
 }
@@ -236,6 +245,10 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 	if ctxSize == 0 {
 		ctxSize = compareCtx(prof)
 	}
+	if o.maxContext > 0 && o.maxContext < ctxSize {
+		fmt.Fprintf(w, "context capped to %d by --max-context (profile needs %d)\n", o.maxContext, ctxSize)
+		ctxSize = o.maxContext
+	}
 	type job struct {
 		e *manifest.Engine
 		v orchestrator.Variant
@@ -297,8 +310,10 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		var ran bool
 		fail, err := sess.Run(ctx, j.e, j.v, func(ctx context.Context, l orchestrator.Launched) error {
 			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
-				launchArgv: l.Argv, launchedPID: l.PID, modelID: l.Model,
-				baseModel: id.BaseModel, format: id.Format, out: out}
+				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
+				baseModel: id.BaseModel, format: id.Format, out: out,
+				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
+				maxContext: o.maxContext, depths: o.depths}
 			os.Remove(out)
 			ran = true
 			return runBenchmark(ctx, nil, w, ro)
@@ -328,6 +343,22 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			}
 		}
 		if fail != nil {
+			// A crash in the last phases (depth/concurrency) still leaves a written partial run with
+			// P0-P3/P5-P7. Keep it and attach the failure class instead of replacing it with a bare
+			// failure document (suite 1.6): the earlier measurements are uploadable.
+			if ran {
+				if partial, perr := finishRun(out, session, m, j.e, label, res); perr == nil {
+					partial.Complete = false
+					partial.Failure = fail
+					if werr := writeJSON(out, partial); werr != nil {
+						fmt.Fprintf(w, "warning: %v\n", werr)
+					}
+					run = partial
+					fmt.Fprintf(w, "FAILED: %s (partial data kept)\n", fail.Class)
+					rows = append(rows, rowOf(label, j.e, run))
+					continue
+				}
+			}
 			run = failureRun(session, m, j.p, started, hw, j.e, j.v, id, fail)
 			applyRelease(run, m, j.e, res)
 			if werr := writeJSON(out, run); werr != nil {

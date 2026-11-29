@@ -610,7 +610,7 @@ func TestOllamaDetectNotConfusedWithoutTags(t *testing.T) {
 
 func TestVLLMProbeAndTokenize(t *testing.T) {
 	f := fake(t, vllmRoutes(t))
-	a := &vllm{newBase(f.URL, "", nil)}
+	a := &vllm{base: newBase(f.URL, "", nil)}
 	ei, mi, err := a.Probe(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -633,9 +633,53 @@ func TestVLLMProbeAndTokenize(t *testing.T) {
 	}
 }
 
+func TestVLLMSlotsFromConfigMetric(t *testing.T) {
+	f := fake(t, map[string]http.HandlerFunc{
+		"/version":   fx(t, "vllm/version.json", "application/json"),
+		"/v1/models": fx(t, "vllm/models.json", "application/json"),
+		"/metrics": func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "vllm:config_info{max_num_seqs=\"8\"} 1\n")
+		},
+	})
+	a := mkAd(t, "vllm", f.URL, "")
+	ei, _, err := a.Probe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ei.Slots != 8 || a.Capabilities().MaxSlots != 8 {
+		t.Fatalf("slots = %d caps = %d", ei.Slots, a.Capabilities().MaxSlots)
+	}
+}
+
+func TestOllamaSlotsFromParameters(t *testing.T) {
+	if got := ollamaSlots("num_ctx 4096\nnum_parallel 3\n", nil); got != 3 {
+		t.Fatalf("parameters slots = %d", got)
+	}
+	if got := ollamaSlots("", map[string]any{"num_parallel": float64(5)}); got != 5 {
+		t.Fatalf("model_info slots = %d", got)
+	}
+}
+
+func TestGenericProbeReadsEngineSlotLimit(t *testing.T) {
+	f := fake(t, map[string]http.HandlerFunc{
+		"/v1/models": fx(t, "sglang/models.json", "application/json"),
+		"/info": func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"max_concurrent_requests":6,"max_total_tokens":8192}`)
+		},
+	})
+	a := mkAd(t, "generic", f.URL, "")
+	ei, _, err := a.Probe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ei.Slots != 6 {
+		t.Fatalf("generic slots = %d", ei.Slots)
+	}
+}
+
 func TestVLLMPromptLogprobsAndParams(t *testing.T) {
 	f := fake(t, vllmRoutes(t))
-	a := &vllm{newBase(f.URL, "Qwen/Qwen3-8B", nil)}
+	a := &vllm{base: newBase(f.URL, "Qwen/Qwen3-8B", nil)}
 	res, err := a.Complete(context.Background(), GenRequest{Raw: true, Prompt: "The cat", MaxTokens: 2, IgnoreEOS: true, MinTokens: 2, PromptLogprobs: 1, Logprobs: true, TopLogprobs: 2})
 	if err != nil {
 		t.Fatal(err)
@@ -675,7 +719,7 @@ func TestParseProm(t *testing.T) {
 func TestThinkingDisableParams(t *testing.T) {
 	req := GenRequest{Messages: []Message{{Role: "user", Content: "hi"}}, DisableThinking: true, MaxTokens: 1}
 	for name, mk := range map[string]func(u string) Adapter{
-		"vllm":    func(u string) Adapter { return &vllm{newBase(u, "m", nil)} },
+		"vllm":    func(u string) Adapter { return &vllm{base: newBase(u, "m", nil)} },
 		"sglang":  func(u string) Adapter { return mkAd(t, "sglang", u, "m") },
 		"llama":   func(u string) Adapter { return mkAd(t, "llama.cpp", u, "m") },
 		"generic": func(u string) Adapter { return mkAd(t, "generic", u, "m") },

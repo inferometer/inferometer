@@ -61,8 +61,9 @@ func checkSanity(t *testing.T, run *schema.Run, p schema.Profile) {
 	if len(run.Perf) != len(got) {
 		t.Errorf("duplicate perf results: %d vs %d", len(run.Perf), len(got))
 	}
-	if run.DurationS > Profiles(p).Cap.Seconds() {
-		t.Errorf("duration %.0fs exceeds cap", run.DurationS)
+	// The cap stops new work; a request already in flight may finish (§10 rule 5).
+	if limit := Profiles(p).Cap.Seconds() * 1.02; run.DurationS > limit {
+		t.Errorf("duration %.0fs exceeds cap %.0fs", run.DurationS, limit)
 	}
 }
 
@@ -148,8 +149,10 @@ func TestCapNeverExceeded(t *testing.T) {
 			f, clk := newFake(speeds[0], speeds[1], 131072, 4)
 			f.ppDecay, f.tgDecay = 1.5, 1.5 // far worse than the planner's linear prior
 			run := doRun(t, f, clk, p)
-			if run.DurationS > Profiles(p).Cap.Seconds() {
-				t.Errorf("%v %s: duration %.0f > cap", speeds, p, run.DurationS)
+			// The hard cap stops new work, but a request already in flight is allowed to finish
+			// (BENCHMARK_SPEC §10 rule 5), so allow a small overshoot.
+			if limit := Profiles(p).Cap.Seconds() * 1.02; run.DurationS > limit {
+				t.Errorf("%v %s: duration %.0f > cap %.0f", speeds, p, run.DurationS, limit)
 			}
 			checkSanity(t, run, p)
 		}
@@ -238,7 +241,7 @@ func TestPlannerRules(t *testing.T) {
 	p.BeginPhase(P2)
 	p.EndPhase()
 	p.BeginPhase(P3)
-	if want := 240*time.Second + 105*time.Second; p.PhaseBudget() != want {
+	if want := 150*time.Second + 105*time.Second; p.PhaseBudget() != want {
 		t.Fatalf("rollover budget %v want %v", p.PhaseBudget(), want)
 	}
 
@@ -252,7 +255,7 @@ func TestPlannerRules(t *testing.T) {
 		t.Fatalf("big required: %+v", d)
 	}
 	opt := Item{ID: "o", Reps: 3, Cost: 100 * time.Second}
-	if d := p.Plan(opt, 0); !d.Run || d.Reps != 3 {
+	if d := p.Plan(opt, 0); !d.Run || d.Reps != 2 { // P3 budget 150s + 105s rollover
 		t.Fatalf("opt: %+v", d)
 	}
 	// reserve for required items squeezes optional ones

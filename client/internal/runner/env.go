@@ -53,6 +53,11 @@ type Env struct {
 	GPUCheck func(ctx context.Context, hw *schema.Hardware, when string)
 
 	NCtx, Slots, ModelMax int
+	// Sweep restrictions (suite 1.6); zero/empty = profile default.
+	MaxConcurrency int
+	Concurrency    []int
+	MaxContext     int
+	Depths         []int
 
 	busy *busyAdapter
 

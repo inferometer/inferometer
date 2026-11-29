@@ -48,6 +48,9 @@ type Planner struct {
 	cur       string
 	curStart  time.Time
 	curBudget time.Duration
+	// tailReserve is time held back for the risky tail phases (P3b, P4) so earlier phases cannot
+	// consume the whole hard cap and starve them. It is released when the tail starts.
+	tailReserve time.Duration
 
 	pp0, tg0 float64 // rate at depth 0, tokens/s
 	sPP, sTG float64 // linear decay per token of depth
@@ -65,8 +68,27 @@ func NewPlanner(clk Clock, def ProfileDef) *Planner {
 
 func (p *Planner) Elapsed() time.Duration { return p.clk.Now().Sub(p.start) }
 
+// ReserveTail holds d of the hard cap for the risky tail phases. It never affects the tail itself:
+// the reserve is released as soon as P3b or P4 begins.
+func (p *Planner) ReserveTail(d time.Duration) {
+	if d > 0 && d < p.capD {
+		p.tailReserve = d
+	}
+}
+
+// cap is the wall-clock deadline earlier phases may use (the hard cap minus the tail reserve).
+func (p *Planner) cap() time.Duration {
+	if p.tailReserve > 0 && p.cur != P3b && p.cur != P4 {
+		return p.capD - p.tailReserve
+	}
+	return p.capD
+}
+
 // BeginPhase opens a phase; its budget is the nominal budget plus rollover.
 func (p *Planner) BeginPhase(id string) {
+	if id == P3b || id == P4 {
+		p.tailReserve = 0 // the tail is running; it may use the whole cap
+	}
 	p.cur, p.curStart = id, p.clk.Now()
 	p.curBudget = p.budgets[id] + p.carry
 	p.carry = 0
@@ -85,7 +107,7 @@ func (p *Planner) Remaining() time.Duration {
 }
 
 // CapReached reports whether the hard cap leaves no room for more work.
-func (p *Planner) CapReached() bool { return p.Elapsed() >= p.capD }
+func (p *Planner) CapReached() bool { return p.Elapsed() >= p.cap() }
 
 // SetBaseline sets pp/tg at depth 0 (after warmup).
 func (p *Planner) SetBaseline(pp, tg float64) {
@@ -168,14 +190,15 @@ func minReps(it Item) int {
 func (p *Planner) Plan(it Item, reserve time.Duration) Decision {
 	per := p.RepCost(it)
 	el := p.Elapsed()
-	if el >= p.capD || el+per > p.capD {
+	deadline := p.cap()
+	if el >= deadline || el+per > deadline {
 		return Decision{Reason: schema.SkipBudget}
 	}
 	room := p.Remaining()
 	if !it.Required {
 		room -= reserve
 	}
-	capRoom := p.capD - el
+	capRoom := deadline - el
 	reps := it.Reps
 	if reps < 1 {
 		reps = 1

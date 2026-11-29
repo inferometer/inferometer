@@ -10,6 +10,47 @@ import (
 	"github.com/inferometer/inferometer/schema"
 )
 
+func TestParseDepths(t *testing.T) {
+	got, err := parseDepths([]string{"0,4k", "16k", "256k", "4096"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{0, 4096, 16384, 262144}
+	if len(got) != len(want) {
+		t.Fatalf("depths = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("depths = %v, want %v", got, want)
+		}
+	}
+	if _, err := parseDepths([]string{"nope"}); err == nil {
+		t.Fatal("invalid depth accepted")
+	}
+}
+
+func TestSlotsFromFlagsAndEnv(t *testing.T) {
+	if got := slotsFromFlags(map[string]any{"max_num_seqs": float64(6)}); got != 6 {
+		t.Fatalf("flag slots = %d", got)
+	}
+	if got := slotsFromEnv([]string{"OLLAMA_NUM_PARALLEL=3", "OTHER=1"}); got != 3 {
+		t.Fatalf("env slots = %d", got)
+	}
+}
+
+func TestProvenanceRecordsSweepRestrictions(t *testing.T) {
+	p := buildProvenance("", runOpts{
+		maxConcurrency: 2, concurrency: []int{1, 2}, maxContext: 16384, depths: []string{"0,4k"},
+	})
+	if p == nil || p.Restrictions == nil {
+		t.Fatalf("provenance = %+v", p)
+	}
+	r := p.Restrictions
+	if r.MaxConcurrency != 2 || r.MaxContext != 16384 || len(r.Concurrency) != 2 || len(r.Depths) != 2 || r.Depths[1] != 4096 {
+		t.Fatalf("restrictions = %+v", r)
+	}
+}
+
 func TestPickBackend(t *testing.T) {
 	tests := []struct{ flag, probe, libs, cmd, name, src string }{
 		{"Vulkan", "cuda", "rocm", "", "vulkan", "flag"},

@@ -12,12 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inferometer/inferometer/client/internal/gguf"
 	"github.com/inferometer/inferometer/schema"
 )
 
 type ollama struct {
 	base
 	version string
+	slots   int
 }
 
 func init() {
@@ -102,8 +104,9 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	mi.Evidence.ServedIDs = []string{model}
 	raw := map[string]any{}
 	var show struct {
-		Details   map[string]any `json:"details"`
-		ModelInfo map[string]any `json:"model_info"`
+		Details    map[string]any `json:"details"`
+		ModelInfo  map[string]any `json:"model_info"`
+		Parameters string         `json:"parameters"`
 	}
 	if err := a.postJSON(ctx, "/api/show", map[string]any{"model": model}, &show); err != nil {
 		return ei, mi, fmt.Errorf("ollama /api/show: %w", err)
@@ -128,9 +131,19 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	if qv := int(num(show.ModelInfo, "general.quantization_version")); qv > 0 {
 		g.QuantVersion = qv
 	}
+	// Ollama exposes the model's GGUF metadata through /api/show. Derive the KV geometry from it (the
+	// same best-effort rule as a local GGUF header) for the memory preflight.
+	if arch != "" {
+		meta := &gguf.Metadata{KV: show.ModelInfo, Arch: arch}
+		g.KVBytesPerToken = gguf.KVBytesPerToken(meta, 0)
+	}
 	if arch != "" || g.FileType != "" {
 		mi.Evidence.GGUF = g
 	}
+	// num_parallel is an Ollama server option, not a model property. It is accepted in a Modelfile
+	// "parameters" block; when present it is the engine's configured concurrency limit.
+	a.slots = ollamaSlots(show.Parameters, show.ModelInfo)
+	ei.Slots = a.slots
 	// Loaded state: size_vram, digest, loaded context.
 	var ps struct {
 		Models []map[string]any `json:"models"`
@@ -143,6 +156,9 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 			size, sizeVRAM := num(m, "size"), num(m, "size_vram")
 			raw["size"] = size
 			raw["size_vram"] = sizeVRAM
+			if size > 0 && g.WeightBytes == 0 {
+				g.WeightBytes = int64(size) // loaded model size: the best weight-bytes evidence Ollama gives
+			}
 			// Measured residency: the share of the loaded model that Ollama put in VRAM. This is the best
 			// available fraction (the engine reports no layer count), and 0 is a real CPU-only measurement.
 			if size > 0 && sizeVRAM >= 0 {
@@ -173,6 +189,23 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 		mi.Evidence.Raw = raw
 	}
 	return ei, mi, nil
+}
+
+// ollamaSlots reads num_parallel from /api/show (parameters block or model_info). Ollama has no
+// API for the server's OLLAMA_NUM_PARALLEL default; an absent value stays unknown (0).
+func ollamaSlots(parameters string, info map[string]any) int {
+	if n := int(num(info, "num_parallel")); n > 0 {
+		return n
+	}
+	for _, line := range strings.Split(parameters, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "num_parallel" {
+			if n, err := strconv.Atoi(f[1]); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 func (a *ollama) Tokenize(context.Context, string) (int, bool, error) { return 0, false, nil }
@@ -398,6 +431,7 @@ func ollamaTimings(ch ollamaChunk) *NativeTimings {
 
 func (a *ollama) Capabilities() Caps {
 	return Caps{RawCompletions: true, Logprobs: ollamaHasLogprobs(a.version), NativeTimings: true, JSONSchema: true,
+		MaxSlots:         a.slots,
 		CacheControl:     "none", // no per-request prompt-cache switch: the runner uses a nonce
 		LogprobSemantics: "unknown"}
 }

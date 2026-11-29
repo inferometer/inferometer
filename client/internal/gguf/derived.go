@@ -44,6 +44,8 @@ func intList(v any, n int) []int64 {
 		return fill(x, n)
 	case uint64:
 		return fill(int64(x), n)
+	case float64:
+		return fill(int64(x), n)
 	case []any:
 		out := make([]int64, n)
 		for i := 0; i < n && i < len(x); i++ {
@@ -51,6 +53,8 @@ func intList(v any, n int) []int64 {
 			case int64:
 				out[i] = e
 			case uint64:
+				out[i] = int64(e)
+			case float64:
 				out[i] = int64(e)
 			}
 		}

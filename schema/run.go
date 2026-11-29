@@ -12,15 +12,16 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.5: steady-state P2 warmup and the depth-0 / noisy-rep rules (BENCHMARK_SPEC §6.2, §6.3, §12);
-	// quick uses 3 base reps. 1.4: prompt-cache prevention is the default (BENCHMARK_SPEC §5, §12): engine cache switches/salts are
+	// 1.6: the risky deep-context and concurrency sweeps run last, with a VRAM preflight, ascending
+	// staircase and engine-configured slot limits (BENCHMARK_SPEC §6.3, §6.4, §12). 1.5: steady-state P2
+	// warmup and the depth-0 / noisy-rep rules (§6.2, §6.3); quick uses 3 base reps. 1.4: prompt-cache prevention is the default (§5, §12): engine cache switches/salts are
 	// always set for perf requests, resident engines must be launched with their cache-disable flag, and a
 	// nonce is the last-resort fallback. Detection (cache_hit) stays as the self-check. 1.3: measurement-validity
 	// fields (other GPU work, cache-miss verification, percentile validity + CIs, repeatability, peak in-flight,
 	// foreign-traffic checks, task harness errors, template checks). All additive and optional, so SchemaVersion
 	// stays 1. 1.2: canary prompts redesigned around seeded high-entropy content with output validity gates
 	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.5"
+	SuiteVersion = "1.6"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.
@@ -56,6 +57,13 @@ const (
 	SkipBudget      = "budget"
 	SkipUnsupported = "unsupported"
 	SkipError       = "error"
+	// SkipVRAM marks a concurrency level or depth that a conservative memory preflight says will not fit.
+	SkipVRAM = "vram"
+	// SkipEngineLimit marks levels/deeper depths after the engine failed at one: the engine's own limit,
+	// not a harness failure (BENCHMARK_SPEC §6.3, §6.4).
+	SkipEngineLimit = "engine_limit"
+	// SkipRestricted marks a level excluded by a user restriction (--max-concurrency).
+	SkipRestricted = "restricted"
 )
 
 // Failure classes (BENCHMARK_SPEC §11).
@@ -87,19 +95,23 @@ type Run struct {
 	// CacheBuster records how the harness forced prompt-cache misses when the engine had no per-request
 	// cache control: "nonce" (a per-request nonce was added). Empty means the engine's own switch/salt or
 	// launch flag was used, or the engine reports no cached tokens.
-	CacheBuster      string              `json:"cache_buster,omitempty"`
-	Hardware         Hardware            `json:"hardware"`
-	Microbench       *Microbench         `json:"microbench,omitempty"`
-	Engine           EngineInfo          `json:"engine"`
-	Model            ModelInfo           `json:"model"`
-	Perf             []PerfResult        `json:"perf"`
-	Concurrency      []ConcurrencyResult `json:"concurrency"`
-	Scenarios        []ScenarioResult    `json:"scenarios"`
-	Fidelity         *Fidelity           `json:"fidelity,omitempty"`
-	Tasks            *Tasks              `json:"tasks,omitempty"`
-	TelemetrySummary *TelemetrySummary   `json:"telemetry_summary,omitempty"`
-	Skips            []Skip              `json:"skips"`
-	Failure          *Failure            `json:"failure"`
+	CacheBuster string              `json:"cache_buster,omitempty"`
+	Hardware    Hardware            `json:"hardware"`
+	Microbench  *Microbench         `json:"microbench,omitempty"`
+	Engine      EngineInfo          `json:"engine"`
+	Model       ModelInfo           `json:"model"`
+	Perf        []PerfResult        `json:"perf"`
+	Concurrency []ConcurrencyResult `json:"concurrency"`
+	// ConcurrencyPlan and DepthPlan record the memory preflight and the staircase decision for every
+	// level/depth, so a skipped or failed sweep is explainable (suite 1.6, BENCHMARK_SPEC §6.3, §6.4).
+	ConcurrencyPlan  []ConcurrencyPlan `json:"concurrency_plan,omitempty"`
+	DepthPlan        []DepthPlan       `json:"depth_plan,omitempty"`
+	Scenarios        []ScenarioResult  `json:"scenarios"`
+	Fidelity         *Fidelity         `json:"fidelity,omitempty"`
+	Tasks            *Tasks            `json:"tasks,omitempty"`
+	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
+	Skips            []Skip            `json:"skips"`
+	Failure          *Failure          `json:"failure"`
 	// Provenance is an audit trail of what the client executed. Never used for aggregation or ranking.
 	Provenance *Provenance `json:"provenance,omitempty"`
 }
@@ -114,6 +126,17 @@ type Provenance struct {
 	Manifest      *ManifestProvenance `json:"manifest,omitempty"` // compare mode only
 	// LaunchArgv is the argv the client executed, with every path reduced to its base name (as launch_cmd_raw).
 	LaunchArgv []string `json:"launch_argv,omitempty"`
+	// Restrictions records user caps on the sweeps (--max-concurrency, --concurrency, --max-context,
+	// --depths). A restricted run is valid for the levels it ran; absent levels are not failures.
+	Restrictions *Restrictions `json:"restrictions,omitempty"`
+}
+
+// Restrictions are the user-imposed sweep limits recorded in provenance (suite 1.6).
+type Restrictions struct {
+	MaxConcurrency int   `json:"max_concurrency,omitempty"`
+	Concurrency    []int `json:"concurrency,omitempty"`
+	MaxContext     int   `json:"max_context,omitempty"`
+	Depths         []int `json:"depths,omitempty"`
 }
 
 // ProfileProvenance identifies the data/engines/<id>.yaml profile (embedded in the client) that drove the run.
@@ -384,6 +407,9 @@ type GGUFInfo struct {
 	// The client divides a llama.cpp-style -ngl value by it to report EngineInfo.GPULayersFrac.
 	BlockCount  int              `json:"block_count,omitempty"`
 	TensorTypes map[string]int64 `json:"tensor_types,omitempty"` // ggml type name -> total bytes
+	// KVBytesPerToken is the KV-cache bytes stored per context token, derived from the GGUF attention
+	// geometry (suite 1.6). It is the input to the memory preflight; absent means geometry was unknown.
+	KVBytesPerToken int64 `json:"kv_bytes_per_token,omitempty"`
 }
 
 type ModelIdentity struct {
@@ -523,6 +549,31 @@ type ConcurrencyResult struct {
 	ConcurrencyNotReached bool   `json:"concurrency_not_reached,omitempty"`
 	Contaminated          bool   `json:"contaminated,omitempty"`
 	ContaminationCheck    string `json:"contamination_check,omitempty"`
+}
+
+// Plan decisions (ConcurrencyPlan.Decision, DepthPlan.Decision).
+const (
+	PlanRun    = "run"
+	PlanSkip   = "skip"
+	PlanFailed = "failed"
+)
+
+// ConcurrencyPlan is the preflight verdict for one concurrency level (suite 1.6, BENCHMARK_SPEC §6.4).
+type ConcurrencyPlan struct {
+	C        int     `json:"c"`
+	EstGB    float64 `json:"est_gb,omitempty"`
+	Decision string  `json:"decision"` // run | skip | failed
+	Reason   string  `json:"reason,omitempty"`
+	Detail   string  `json:"detail,omitempty"`
+}
+
+// DepthPlan is the preflight verdict for one deep-context level (suite 1.6, BENCHMARK_SPEC §6.3).
+type DepthPlan struct {
+	Depth    int     `json:"depth"`
+	EstGB    float64 `json:"est_gb,omitempty"`
+	Decision string  `json:"decision"` // run | skip | failed
+	Reason   string  `json:"reason,omitempty"`
+	Detail   string  `json:"detail,omitempty"`
 }
 
 type ScenarioResult struct {
