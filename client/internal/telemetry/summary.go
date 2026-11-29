@@ -59,6 +59,9 @@ func summarize(samples []Sample, segs []seg, tokens map[string]int, hz float64) 
 		powSum := make([]float64, nGPU)
 		powN := make([]int, nGPU)
 		vramPeak := make([]float64, nGPU)
+		tempSum := make([]float64, nGPU)
+		tempN := make([]int, nGPU)
+		tempMax := make([]float64, nGPU)
 		var cpuSum float64
 		for _, s := range ss {
 			cpuSum += s.CPUPct
@@ -74,6 +77,15 @@ func summarize(samples []Sample, segs []seg, tokens map[string]int, hz float64) 
 				if g.HasPower {
 					powSum[i] += g.PowerW
 					powN[i]++
+				}
+				// TempC == 0 means the sampler had no reading (the field is omitempty in the blob), so it
+				// must not pull the average down or count as a maximum.
+				if g.TempC > 0 {
+					tempSum[i] += g.TempC
+					tempN[i]++
+					if g.TempC > tempMax[i] {
+						tempMax[i] = g.TempC
+					}
 				}
 				if g.ThrottleMask&powerTempMask != 0 && maxClk[i] > 0 && g.SMClockMHz < (1-throttleClockDrop)*maxClk[i] {
 					pt.Throttled = true
@@ -92,6 +104,23 @@ func summarize(samples []Sample, segs []seg, tokens map[string]int, hz float64) 
 				pw = powSum[i] / float64(powN[i])
 			}
 			pt.PowerAvgW = append(pt.PowerAvgW, pw)
+		}
+		haveTemp := false
+		for _, n := range tempN {
+			if n > 0 {
+				haveTemp = true
+				break
+			}
+		}
+		if haveTemp {
+			for i := 0; i < nGPU; i++ {
+				avg, hi := 0.0, 0.0
+				if tempN[i] > 0 {
+					avg, hi = tempSum[i]/float64(tempN[i]), tempMax[i]
+				}
+				pt.TempAvgC = append(pt.TempAvgC, avg)
+				pt.TempMaxC = append(pt.TempMaxC, hi)
+			}
 		}
 		if e, ok := energy(ss); ok {
 			pt.EnergyJ = &e

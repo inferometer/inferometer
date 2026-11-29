@@ -727,6 +727,12 @@
         "power_avg_w": [
           161
         ],
+        "temp_avg_c": [
+          68.2
+        ],
+        "temp_max_c": [
+          74.5
+        ],
         "cpu_util_avg": 38.5,
         "ram_peak_gb": 24.2,
         "energy_j": 67620,

@@ -745,6 +745,11 @@ type PhaseTelemetry struct {
 	GPUUtilP95 []float64 `json:"gpu_util_p95,omitempty"`
 	VRAMPeakGB []float64 `json:"vram_peak_gb,omitempty"`
 	PowerAvgW  []float64 `json:"power_avg_w,omitempty"`
+	// TempAvgC/TempMaxC are per-GPU averages/maxima over samples with a temperature reading.
+	// They are omitted when no GPU in the phase reported one; a zero entry means that GPU had
+	// no source, matching GPUSample.TempC's zero sentinel.
+	TempAvgC   []float64 `json:"temp_avg_c,omitempty"`
+	TempMaxC   []float64 `json:"temp_max_c,omitempty"`
 	CPUUtilAvg float64   `json:"cpu_util_avg"`
 	RAMPeakGB  float64   `json:"ram_peak_gb"`
 	EnergyJ    *float64  `json:"energy_j,omitempty"`

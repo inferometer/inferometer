@@ -81,6 +81,46 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeTemperature(t *testing.T) {
+	t0 := time.Unix(2000, 0)
+	mk := func(sec float64, phase string, gpus ...GPUSample) Sample {
+		return Sample{T: t0.Add(time.Duration(sec * float64(time.Second))), Phase: phase, CPUPct: 10, RAMUsedGB: 8, GPUs: gpus}
+	}
+	ss := []Sample{
+		// P3: GPU 0 reads 50 then 60 then no reading; GPU 1 reads 70 once then no readings.
+		mk(0, "P3", GPUSample{Index: 0, TempC: 50}, GPUSample{Index: 1, TempC: 70}),
+		mk(1, "P3", GPUSample{Index: 0, TempC: 60}, GPUSample{Index: 1}),
+		mk(2, "P3", GPUSample{Index: 0}, GPUSample{Index: 1, TempC: 0}),
+		// P4: no temperature source at all.
+		mk(3, "P4", GPUSample{Index: 0}, GPUSample{Index: 1}),
+	}
+	segs := []seg{{"P3", t0, t0.Add(2 * time.Second)}, {"P4", t0.Add(3 * time.Second), t0.Add(4 * time.Second)}}
+	sum := summarize(ss, segs, nil, 1)
+
+	p3 := sum.Phases["P3"]
+	if len(p3.TempAvgC) != 2 || math.Abs(p3.TempAvgC[0]-55) > 1e-9 || math.Abs(p3.TempAvgC[1]-70) > 1e-9 {
+		t.Errorf("temp avg %+v", p3.TempAvgC)
+	}
+	if len(p3.TempMaxC) != 2 || p3.TempMaxC[0] != 60 || p3.TempMaxC[1] != 70 {
+		t.Errorf("temp max %+v", p3.TempMaxC)
+	}
+	// Zero readings are absent, not 0 °C: GPU 1's average stays 70 rather than 70/3.
+	if p3.TempAvgC[1] < 70 {
+		t.Errorf("zero readings dragged the average down: %v", p3.TempAvgC[1])
+	}
+	p4 := sum.Phases["P4"]
+	if p4.TempAvgC != nil || p4.TempMaxC != nil {
+		t.Errorf("no temp source must omit fields: avg=%v max=%v", p4.TempAvgC, p4.TempMaxC)
+	}
+	b, err := json.Marshal(p4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "temp_avg_c") || strings.Contains(string(b), "temp_max_c") {
+		t.Errorf("empty temperature fields must be omitted from JSON: %s", b)
+	}
+}
+
 func TestSamplerFakeStream(t *testing.T) {
 	pr, pw := io.Pipe()
 	fs := &FakeStream{Open: func() (io.ReadCloser, error) { return pr, nil }}
