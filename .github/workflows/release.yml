@@ -20,12 +20,13 @@ jobs:
     needs: ibgpu
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: client/go.mod
+          cache-dependency-path: client/go.sum
       - uses: sigstore/cosign-installer@v3
       - name: Stage ibgpu helper binaries for the archives
         uses: actions/download-artifact@v4

@@ -8,8 +8,8 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: catalog-sync tests
@@ -23,11 +23,13 @@ jobs:
       matrix:
         module: [schema, suite, data, client]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache-dependency-path: ${{ matrix.module }}/go.sum
+          # suite has no module dependencies, so it has no go.sum to key a cache on
+          cache: ${{ matrix.module != 'suite' }}
       - name: vet
         working-directory: ${{ matrix.module }}
         run: go vet ./...
@@ -45,8 +47,8 @@ jobs:
       matrix:
         target: [linux/amd64, linux/arm64, windows/amd64, darwin/arm64, darwin/amd64]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: client/go.mod
           cache-dependency-path: client/go.sum
@@ -63,10 +65,11 @@ jobs:
   schema-drift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: schema/go.mod
+          cache-dependency-path: schema/go.sum
       - name: JSON Schema up to date
         working-directory: schema
         run: go test -run Schema ./...
