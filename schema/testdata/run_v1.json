@@ -91,6 +91,7 @@
     "detected_by": "process",
     "n_ctx": 32768,
     "slots": 4,
+    "gpu_layers_frac": 1,
     "launch_cmd_raw": "llama-server -m Qwen3.6-35B-A3B-Q4_K_M.gguf -ngl 99 -ncmoe 30 -fa on -c 32768 -np 4",
     "flags": {
       "ctx": 32768,
@@ -120,6 +121,7 @@
         "experts_total": 128,
         "experts_active": 8,
         "context_length": 262144,
+        "block_count": 48,
         "tensor_types": {
           "f32": 300000000,
           "q4_K": 17200000000,

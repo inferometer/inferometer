@@ -261,6 +261,9 @@ func (m *Metadata) build() (*schema.GGUFInfo, error) {
 	if c, ok := m.ArchInt("context_length"); ok && c > 0 && c < 1<<31 {
 		info.ContextLength = int(c)
 	}
+	if n, ok := m.ArchInt("block_count"); ok && n > 0 && n < 1<<20 {
+		info.BlockCount = int(n)
+	}
 	return info, nil
 }
 

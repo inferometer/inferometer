@@ -342,6 +342,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	} else if run.Engine.Backend != "" {
 		run.Engine.BackendSource = schema.BackendSourceProbe
 	}
+	// Ollama measures residency in Probe; every other engine's rule needs the final backend and launch flags.
+	if run.Engine.GPULayersFrac == nil {
+		run.Engine.GPULayersFrac = adapters.GPULayersFrac(run.Engine.Name, run.Engine.Backend,
+			run.Engine.Flags, run.Engine.FlagsExtra, run.Model.Evidence.GGUF)
+	}
 	askSource(in, w, run, o, src)
 	run.Provenance = buildProvenance(run.Engine.Name, o)
 	preUploadCheck(run, w)

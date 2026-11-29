@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/inferometer/inferometer/client/internal/gguf"
 	"github.com/inferometer/inferometer/data"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -285,8 +286,9 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 		ei.SpecDecoding, _ = v.(bool)
 	}
 	mi.Evidence.ServedIDs = served
-	if s := firstStr(f.ModelFile); s != "" {
-		mi.Evidence.FileName = baseName(s) // basename only
+	modelPath := firstStr(f.ModelFile)
+	if modelPath != "" {
+		mi.Evidence.FileName = baseName(modelPath) // basename only
 	}
 	if s := firstStr(f.HFRepo); s != "" {
 		mi.Evidence.HFRepo = s
@@ -301,6 +303,18 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 	mi.Evidence.LMStudioQuant = firstStr(f.LMStudioQuant)
 	if arch := firstStr(f.GGUFArch); arch != "" {
 		mi.Evidence.GGUF = &schema.GGUFInfo{Architecture: arch, FileType: firstStr(f.GGUFFileType), ContextLength: firstInt(f.GGUFContextLength)}
+	}
+	// llama.cpp-family servers expose the model path but not its layer count. When the engine runs on this
+	// machine, read the GGUF header for block_count (and the identity fields); a remote path fails softly.
+	// The path itself is never recorded: only the header fields reach the run document.
+	if modelPath != "" && (mi.Evidence.GGUF == nil || mi.Evidence.GGUF.BlockCount == 0) {
+		if g, _, err := gguf.ReadFile(modelPath); err == nil {
+			if mi.Evidence.GGUF == nil {
+				mi.Evidence.GGUF = g
+			} else {
+				mi.Evidence.GGUF.BlockCount = g.BlockCount
+			}
+		}
 	}
 	for k, cs := range f.Raw {
 		if v, ok := first(cs); ok {

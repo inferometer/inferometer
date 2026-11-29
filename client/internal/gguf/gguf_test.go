@@ -26,7 +26,7 @@ func TestDense(t *testing.T) {
 		t.Fatalf("params %d %d", info.ParamsTotal, info.ParamsActive)
 	}
 	if info.FileType != "Q4_K_M" || info.Architecture != "llama" || info.ContextLength != 8192 ||
-		info.Basename != "Tiny" || info.SizeLabel != "1B" {
+		info.Basename != "Tiny" || info.SizeLabel != "1B" || info.BlockCount != 4 {
 		t.Fatalf("%+v", info)
 	}
 	if info.TensorTypes["Q4_K"] != q4k || info.TensorTypes["F32"] != f32 || info.TensorTypes["Q6_K"] != q6k {
