@@ -111,6 +111,7 @@ type BaseModel struct {
 	ID            string   `yaml:"id"`
 	Slug          string   `yaml:"slug"`
 	Name          string   `yaml:"name"`
+	GGUFName      string   `yaml:"gguf_name"` // general.name from the GGUF header (e.g. "Ornith-1.5-9B"); "" = unknown
 	Family        string   `yaml:"family"`
 	Arch          string   `yaml:"arch"`
 	ParamsTotal   *float64 `yaml:"params_total"`

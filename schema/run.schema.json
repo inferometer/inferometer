@@ -332,11 +332,17 @@
         "architecture": {
           "type": "string"
         },
+        "name": {
+          "type": "string"
+        },
         "basename": {
           "type": "string"
         },
         "size_label": {
           "type": "string"
+        },
+        "quant_version": {
+          "type": "integer"
         },
         "file_type": {
           "type": "string"
