@@ -1,7 +1,9 @@
 // Package telemetry samples GPU, CPU and memory metrics during a run (BENCHMARK_SPEC §4) and
 // summarizes them per phase. NVIDIA uses a persistent nvidia-smi stream; AMD prefers sysfs and falls
-// back to amd-smi/rocm-smi when there is no usable drm card (WSL2); on Windows other vendors come
-// from the GPU performance counters via one persistent PowerShell process (windows.go).
+// back to amd-smi/rocm-smi when there is no usable drm card (WSL2). Under WSL2, if the Linux AMD
+// path yields nothing, the Windows host counters are read through powershell.exe interop; on native
+// Windows other vendors come from the same counters via one persistent PowerShell process
+// (windows.go).
 package telemetry
 
 import (
@@ -95,6 +97,11 @@ type Sampler struct {
 	amdSysfs     string // "none", "unreadable" or "" (not needed)
 	amdToolNotes []string
 	amdWarn      []string
+
+	// WSL2 host-GPU fallback bookkeeping, read by Warnings after Stop.
+	wsl          bool // runtime is Linux under WSL
+	winHostTried bool // powershell.exe fallback was attempted
+	winSignal    bool // a Windows counter stream produced at least one mapped sample
 }
 
 func New(cfg Config) *Sampler {
@@ -141,11 +148,21 @@ func (s *Sampler) Start(ctx context.Context) error {
 	if goos == "" {
 		goos = runtime.GOOS
 	}
+	s.wsl = goos == "linux" && isWSL(s.cfg.FS)
 	if goos == "windows" {
-		s.startWindowsGPU(ctx, nvStarted)
+		s.startWindowsGPU(ctx, "powershell", s.windowsHWGPUs(nvStarted))
 	}
 	s.amd = findAMDCards(s.cfg.FS, s.cfg.GPUVendors)
 	s.startAMDTools(ctx)
+	// WSL2 has no /sys/class/drm for the passthrough GPU and the Windows counters live on the host,
+	// so when the Linux AMD path produced nothing, read the host through powershell.exe interop.
+	// Only start it when there is an AMD GPU to cover and at least one adapter wingpu can map.
+	if s.wsl && !s.amdSignal && s.amdGPUs > 0 {
+		if hw := s.windowsHWGPUs(nvStarted); len(hw) > 0 {
+			s.winHostTried = true
+			s.startWindowsGPU(ctx, "powershell.exe", hw)
+		}
+	}
 	if s.cfg.PID > 0 {
 		if p, err := process.NewProcess(int32(s.cfg.PID)); err == nil {
 			s.proc = p
@@ -264,6 +281,7 @@ func (s *Sampler) Stop() ([]Sample, schema.TelemetrySummary) {
 	}
 	s.wg.Wait()
 	s.finalizeAMD()
+	s.finalizeWSL()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeSeg(time.Now())

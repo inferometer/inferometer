@@ -231,3 +231,93 @@ func TestSamplerWindowsNoPowerShell(t *testing.T) {
 		t.Errorf("unexpected stream: %v", fs.Calls)
 	}
 }
+
+func TestIsWSL(t *testing.T) {
+	t.Setenv("WSL_DISTRO_NAME", "")
+	tests := []struct {
+		name string
+		fs   fstest.MapFS
+		env  string
+		want bool
+	}{
+		{"osrelease", fstest.MapFS{"proc/sys/kernel/osrelease": {Data: []byte("6.6.87.2-microsoft-standard-WSL2\n")}}, "", true},
+		{"proc version fallback", fstest.MapFS{"proc/version": {Data: []byte("Linux version 5.15-microsoft-standard")}}, "", true},
+		{"env", fstest.MapFS{}, "Ubuntu-24.04", true},
+		{"native linux", fstest.MapFS{"proc/sys/kernel/osrelease": {Data: []byte("6.8.0-149-generic\n")}}, "", false},
+		{"no proc", fstest.MapFS{}, "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WSL_DISTRO_NAME", tc.env)
+			if got := isWSL(tc.fs); got != tc.want {
+				t.Errorf("isWSL = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWSLHostFallback(t *testing.T) {
+	data, err := os.ReadFile("../wingpu/testdata/stream_loaded_vulkan.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := &FakeStream{Output: string(data)}
+	s := New(Config{
+		Runner:     &execx.Fake{Paths: map[string]bool{"powershell.exe": true}},
+		Stream:     stream,
+		FS:         wslFS(),
+		GPUVendors: []string{"amd"},
+		GPUPCIIDs:  []string{"1002:7550"},
+		GPUVRAMGB:  []float64{15.8},
+		Interval:   10 * time.Millisecond,
+		NoSystem:   true,
+	})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.SetPhase("P3")
+	time.Sleep(200 * time.Millisecond)
+	samples, sum := s.Stop()
+	if len(stream.Calls) != 1 || stream.Calls[0] != "powershell.exe" {
+		t.Fatalf("stream calls: %v", stream.Calls)
+	}
+	g, ok := sampleFor(samples, 0)
+	if !ok || g.UtilPct <= 0 || g.VRAMUsedMB < 2000 || g.HasPower {
+		t.Fatalf("host sample = %+v, ok=%v", g, ok)
+	}
+	pt := sum.Phases["P3"]
+	if len(pt.GPUUtilAvg) != 1 || pt.GPUUtilAvg[0] <= 0 || pt.VRAMPeakGB[0] < 2 {
+		t.Errorf("summary = %+v", pt)
+	}
+	if w := s.Warnings(); len(w) != 0 {
+		t.Errorf("warnings = %v", w)
+	}
+}
+
+func TestWSLNoHostStreamWhenSysfsWorks(t *testing.T) {
+	fsys := sysfsAMD()
+	fsys["proc/sys/kernel/osrelease"] = &fstest.MapFile{Data: []byte("6.6.87.2-microsoft-standard-WSL2\n")}
+	stream := &FakeStream{Output: "unused"}
+	s := New(Config{
+		Runner:     &execx.Fake{Paths: map[string]bool{"powershell.exe": true}},
+		Stream:     stream,
+		FS:         fsys,
+		GPUVendors: []string{"amd"},
+		Interval:   10 * time.Millisecond,
+		NoSystem:   true,
+	})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	samples, _ := s.Stop()
+	if len(stream.Calls) != 0 {
+		t.Errorf("Linux sysfs worked but the host stream was started: %v", stream.Calls)
+	}
+	if g, ok := sampleFor(samples, 0); !ok || g.UtilPct != 77 {
+		t.Errorf("sysfs sample = %+v, ok=%v", g, ok)
+	}
+	if w := s.Warnings(); len(w) != 0 {
+		t.Errorf("warnings = %v", w)
+	}
+}
