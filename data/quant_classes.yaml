@@ -29,6 +29,7 @@ quants:
   - {format: "gguf", quant: "IQ4_XS", class: "4bit", bpw: 4.25}
   - {format: "gguf", quant: "MXFP4", class: "4bit", bpw: 4.25}
   - {format: "gguf", quant: "MXFP4_MOE", class: "4bit", bpw: 4.25}
+  - {format: "gguf", quant: "Q3_K_XL", class: "3bit", bpw: 3.9, note: "dynamic (unsloth) quant; nominal class by name, bpw approximate"}
   - {format: "gguf", quant: "Q3_K_L", class: "3bit", bpw: 4.27, note: "nominal class by name; bpw approximate"}
   - {format: "gguf", quant: "Q3_K_M", class: "3bit", bpw: 3.91, note: "nominal class by name; bpw approximate"}
   - {format: "gguf", quant: "Q3_K_S", class: "3bit", bpw: 3.44, note: "nominal class by name; bpw approximate"}
