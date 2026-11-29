@@ -1,0 +1,1 @@
+{"nvidia-smi --query-gpu=index,name,pci.device_id,pci.sub_device_id,memory.total,driver_version,compute_cap,pcie.link.gen.current,pcie.link.width.current,pcie.link.gen.max,pcie.link.width.max,power.limit --format=csv,noheader,nounits":"cmd/nvsmi.csv","nvidia-smi":"cmd/nvsmi.txt","uname -r":"cmd/uname.txt"}

@@ -1,0 +1,174 @@
+package main
+
+// wire.go connects the run command's pluggable hooks to the concrete packages.
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/execx"
+	"github.com/inferometer/inferometer/client/internal/flags"
+	"github.com/inferometer/inferometer/client/internal/hwinfo"
+	"github.com/inferometer/inferometer/client/internal/phases"
+	"github.com/inferometer/inferometer/client/internal/procinfo"
+	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/telemetry"
+	"github.com/inferometer/inferometer/data"
+	"github.com/inferometer/inferometer/schema"
+)
+
+// lastHardware lets telemetry map GPU vendors to indices.
+var lastHardware schema.Hardware
+
+func init() {
+	detectAdapter = func(ctx context.Context, endpoint, model string) (adapters.Adapter, error) {
+		hc := engineHTTPClient()
+		a, scores := adapters.DetectBest(ctx, strings.TrimRight(endpoint, "/"), hc)
+		if a == nil {
+			return nil, fmt.Errorf("no engine detected at %s (scores: %s)", endpoint, fmtScores(scores))
+		}
+		if model != "" {
+			if f, ok := adapters.Get(a.Name()); ok {
+				a = f(strings.TrimRight(endpoint, "/"), model, hc)
+			}
+		}
+		return a, nil
+	}
+	hardwareProbe = func(ctx context.Context) schema.Hardware {
+		hw := hwinfo.Detect(ctx, execx.Real{}, os.DirFS("/"))
+		lastHardware = hw
+		return hw
+	}
+	newTelemetry = func(ctx context.Context) (runner.TelemetrySampler, func() *schema.TelemetrySummary) {
+		vendors := make([]string, len(lastHardware.GPUs))
+		pciIDs := make([]string, len(lastHardware.GPUs))
+		vram := make([]float64, len(lastHardware.GPUs))
+		for i, g := range lastHardware.GPUs {
+			vendors[i], pciIDs[i], vram[i] = g.Vendor, g.PCIID, g.VRAMGB
+		}
+		s := telemetry.New(telemetry.Config{GPUVendors: vendors, GPUPCIIDs: pciIDs, GPUVRAMGB: vram, Interval: 250 * time.Millisecond, PID: int(enginePID)})
+		if err := s.Start(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: telemetry disabled: %v\n", err)
+			return nil, func() *schema.TelemetrySummary { return nil }
+		}
+		var samples []telemetry.Sample
+		telemetrySamples = func() []telemetry.Sample { return samples }
+		return s, func() *schema.TelemetrySummary {
+			var sum schema.TelemetrySummary
+			samples, sum = s.Stop()
+			return &sum
+		}
+	}
+	extraPhases = phases.All
+}
+
+func fmtScores(m map[string]int) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, m[k]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// parseEngineFlags normalizes a launch command with the data catalog's flag map,
+// falling back to the adapter's own parser.
+func parseEngineFlags(a adapters.Adapter, name, cmd string) (map[string]any, map[string]any) {
+	id := strings.ReplaceAll(strings.ToLower(name), ".", "")
+	if spec, err := flags.SpecFor(id); err == nil {
+		return flags.Normalize(cmd, spec)
+	}
+	return a.ParseFlags(cmd)
+}
+
+// authTransport adds a bearer API key (INFEROMETER_API_KEY or --api-key) to engine requests.
+type authTransport struct {
+	key  string
+	base http.RoundTripper
+}
+
+func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	if r.Header.Get("Authorization") == "" {
+		r.Header.Set("Authorization", "Bearer "+t.key)
+	}
+	return t.base.RoundTrip(r)
+}
+
+var apiKey string
+
+func init() {
+	// Default stays empty so the key is never echoed in --help output.
+	rootCmd.PersistentFlags().StringVar(&apiKey, "api-key", "",
+		"bearer API key for the engine endpoint (or env INFEROMETER_API_KEY); never uploaded")
+	rootCmd.SilenceUsage = true // runtime errors should not dump usage
+}
+
+func engineHTTPClient() *http.Client {
+	if apiKey == "" {
+		apiKey = os.Getenv("INFEROMETER_API_KEY")
+	}
+	if apiKey == "" {
+		return &http.Client{}
+	}
+	return &http.Client{Transport: authTransport{key: apiKey, base: http.DefaultTransport}}
+}
+
+// upstreamRepo returns the catalog repo URL for an engine name (e.g. "llama.cpp" -> ggml-org/llama.cpp).
+func upstreamRepo(engine string) string {
+	cat, err := data.Load()
+	if err != nil {
+		return ""
+	}
+	id := strings.ReplaceAll(strings.ToLower(engine), ".", "")
+	for _, e := range cat.Engines {
+		if e.ID == id || strings.EqualFold(e.Engine, engine) || strings.EqualFold(e.Name, engine) {
+			return e.RepoURL
+		}
+	}
+	return ""
+}
+
+// enginePID is the local engine process (0 if unknown), set by run for telemetry RSS/CPU.
+var enginePID int32
+
+// engineRoots are the engine processes whose compute work is not "other GPU work" (set with enginePID when the
+// user opted into process inspection; empty = unknown).
+var engineRoots []int32
+
+// gpuWorkCheck counts other compute processes on the GPUs (BENCHMARK_SPEC §2.1). Only counts are recorded. It
+// needs the engine's own process (engineRoots, set only with process inspection) to tell other work apart; without
+// it nothing is read and the field stays unset.
+func gpuWorkCheck(ctx context.Context, hw *schema.Hardware, when string) {
+	var own hwinfo.OwnPIDFunc
+	if len(engineRoots) > 0 {
+		own = hwinfo.OwnPIDFunc(procinfo.OwnFunc(engineRoots...))
+	}
+	hwinfo.CheckOtherGPUWork(ctx, execx.Real{Timeout: 3 * time.Second}, runtime.GOOS, hw, own, when)
+}
+
+// processPatterns returns engine id -> process_match regexes from the data catalog.
+func processPatterns() map[string][]string {
+	cat, err := data.Load()
+	if err != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, e := range cat.Engines {
+		if len(e.ProcessMatch) > 0 {
+			out[e.ID] = e.ProcessMatch
+		}
+	}
+	return out
+}

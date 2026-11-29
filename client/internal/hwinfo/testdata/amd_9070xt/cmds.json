@@ -1,0 +1,1 @@
+{"amd-smi static --json":"cmd/amdsmi.json","uname -r":"cmd/uname.txt"}

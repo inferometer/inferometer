@@ -1,0 +1,626 @@
+package schema
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// Enum lists, exported for docs, JSON Schema and other modules.
+var (
+	ValidModes          = []Mode{ModeRun, ModeCompare}
+	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull}
+	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError}
+	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout}
+)
+
+const (
+	maxTokPerSec    = 1e7
+	maxDepth        = 2_000_000
+	maxLogTail      = 8192
+	maxForbidden    = 64
+	maxForbiddenLen = 128
+)
+
+var (
+	buildHashRe   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	challengeIDRe = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
+)
+
+var suiteVersionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+
+// FieldError is one validation problem at a JSON-style field path.
+type FieldError struct {
+	Field string `json:"field"`
+	Msg   string `json:"msg"`
+}
+
+// ValidationErrors is the error returned by Validate.
+type ValidationErrors []FieldError
+
+func (v ValidationErrors) Error() string {
+	parts := make([]string, len(v))
+	for i, e := range v {
+		parts[i] = e.Field + ": " + e.Msg
+	}
+	return "invalid run document: " + strings.Join(parts, "; ")
+}
+
+// Has reports whether any error is at exactly the given field path.
+func (v ValidationErrors) Has(field string) bool {
+	for _, e := range v {
+		if e.Field == field {
+			return true
+		}
+	}
+	return false
+}
+
+type validator struct{ errs ValidationErrors }
+
+func (v *validator) add(field, format string, a ...any) {
+	v.errs = append(v.errs, FieldError{Field: field, Msg: fmt.Sprintf(format, a...)})
+}
+
+func (v *validator) num(field string, x float64, max float64) {
+	switch {
+	case math.IsNaN(x) || math.IsInf(x, 0):
+		v.add(field, "must be a finite number")
+	case x < 0:
+		v.add(field, "must not be negative")
+	case max > 0 && x > max:
+		v.add(field, "must be <= %g", max)
+	}
+}
+
+func (v *validator) nump(field string, x *float64, max float64) {
+	if x != nil {
+		v.num(field, *x, max)
+	}
+}
+
+func (v *validator) nonNeg(field string, x int, max int) {
+	if x < 0 {
+		v.add(field, "must not be negative")
+	} else if max > 0 && x > max {
+		v.add(field, "must be <= %d", max)
+	}
+}
+
+func (v *validator) stat(field string, s *Stat) {
+	if s == nil {
+		return
+	}
+	v.num(field+".median", s.Median, maxTokPerSec)
+	v.num(field+".min", s.Min, maxTokPerSec)
+	v.num(field+".max", s.Max, maxTokPerSec)
+	v.num(field+".stdev", s.Stdev, maxTokPerSec)
+	v.nonNeg(field+".n", s.N, 0)
+}
+
+// pctl checks a suite 1.3 percentile value (BENCHMARK_SPEC §6.6).
+func (v *validator) pctl(field string, p *Pctl) {
+	if p == nil {
+		return
+	}
+	v.num(field+".value", p.Value, 0)
+	v.nonNeg(field+".n", p.N, 0)
+	v.nump(field+".ci_lo", p.CILo, 0)
+	v.nump(field+".ci_hi", p.CIHi, 0)
+	if (p.CILo == nil) != (p.CIHi == nil) {
+		v.add(field, "ci_lo and ci_hi must be set together")
+	} else if p.CILo != nil && *p.CILo > *p.CIHi {
+		v.add(field, "ci_lo must be <= ci_hi")
+	}
+}
+
+func (v *validator) unit(field string, x *float64) {
+	if x != nil && (math.IsNaN(*x) || *x < 0 || *x > 1) {
+		v.add(field, "must be within 0..1")
+	}
+}
+
+func (v *validator) contam(field, check string) {
+	switch check {
+	case "", ContamOK, ContamRemeasured, ContamContaminated, ContamUnavailable:
+	default:
+		v.add(field+".contamination_check", "must be ok, remeasured, contaminated or unavailable")
+	}
+}
+
+func (v *validator) skip(field string, s *string) {
+	if s != nil && !inStrings(ValidSkipReasons, *s) {
+		v.add(field, "unknown skip reason %q", *s)
+	}
+}
+
+func inStrings(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Validate checks the document against the schema rules in DATA_MODEL §1 and
+// BENCHMARK_SPEC §6-§8, §12. It returns ValidationErrors or nil.
+func (r *Run) Validate() error {
+	v := &validator{}
+
+	if r.SchemaVersion > SchemaVersion || r.SchemaVersion < SchemaVersion-1 || r.SchemaVersion < 1 {
+		v.add("schema_version", "unsupported version %d (supported: %d..%d)", r.SchemaVersion, max(SchemaVersion-1, 1), SchemaVersion)
+	}
+	if !suiteVersionRe.MatchString(r.SuiteVersion) {
+		v.add("suite_version", "must be MAJOR.MINOR, got %q", r.SuiteVersion)
+	}
+	if !containsMode(r.Mode) {
+		v.add("mode", "must be one of run|compare, got %q", r.Mode)
+	}
+	if !containsProfile(r.Profile) {
+		v.add("profile", "must be one of quick|standard|full, got %q", r.Profile)
+	}
+	if r.Mode == ModeCompare && (r.SessionID == nil || *r.SessionID == "") {
+		v.add("session_id", "required when mode is compare")
+	}
+	if r.Client.Version == "" {
+		v.add("client.version", "required")
+	}
+	if h := r.Client.BuildHash; h != "" && !buildHashRe.MatchString(h) {
+		v.add("client.build_hash", "must be 64 lowercase hex chars (sha256)")
+	}
+	if pk := r.Client.Pubkey; pk != "" {
+		if b, err := base64.StdEncoding.DecodeString(pk); err != nil || len(b) != 32 {
+			v.add("client.pubkey", "must be a base64 ed25519 public key (32 bytes)")
+		}
+	}
+	if c := r.Challenge; c != nil {
+		if !challengeIDRe.MatchString(c.ID) {
+			v.add("challenge.id", "must be 16-64 lowercase hex chars")
+		}
+		if c.Seed > MaxChallengeSeed {
+			v.add("challenge.seed", "must be <= 2^53-1")
+		}
+	}
+	r.Provenance.validate(v)
+	if r.StartedAt.IsZero() {
+		v.add("started_at", "required")
+	}
+	v.num("duration_s", r.DurationS, 0)
+
+	// Hardware
+	hw := "hardware"
+	switch r.Hardware.Source {
+	case "", HardwareLocal, HardwareImported, HardwareRemote:
+	default:
+		v.add(hw+".source", "must be local, imported or remote")
+	}
+	hwKnown := r.Hardware.Source != HardwareRemote
+	if hwKnown && r.Hardware.CPU.Model == "" {
+		v.add(hw+".cpu.model", "required")
+	}
+	v.nonNeg(hw+".cpu.cores", r.Hardware.CPU.Cores, 100000)
+	v.nonNeg(hw+".cpu.threads", r.Hardware.CPU.Threads, 100000)
+	v.num(hw+".ram.total_gb", r.Hardware.RAM.TotalGB, 1e6)
+	if hwKnown && len(r.Hardware.GPUs) == 0 && r.Engine.Backend != "cpu" {
+		v.add(hw+".gpus", "at least one gpu required unless engine.backend is cpu")
+	}
+	for i, g := range r.Hardware.GPUs {
+		p := fmt.Sprintf("%s.gpus[%d]", hw, i)
+		if g.Name == "" {
+			v.add(p+".name", "required")
+		}
+		v.num(p+".vram_gb", g.VRAMGB, 1e5)
+		v.num(p+".power_limit_w", g.PowerLimitW, 1e5)
+		if g.OtherComputeProcesses != nil {
+			v.nonNeg(p+".other_compute_processes", *g.OtherComputeProcesses, 100000)
+		}
+	}
+
+	if m := r.Microbench; m != nil {
+		for name, x := range map[string]*float64{
+			"ram_read_gbs": m.RAMReadGBs, "ram_write_gbs": m.RAMWriteGBs, "ram_copy_gbs": m.RAMCopyGBs,
+			"ram_latency_ns": m.RAMLatencyNs, "vram_read_gbs": m.VRAMReadGBs, "vram_copy_gbs": m.VRAMCopyGBs,
+			"h2d_gbs": m.H2DGBs, "d2h_gbs": m.D2HGBs, "fp16_tflops": m.FP16TFLOPS,
+		} {
+			v.nump("microbench."+name, x, 1e9)
+		}
+	}
+
+	// Engine
+	if r.Engine.Name == "" {
+		v.add("engine.name", "required")
+	}
+	if u := r.Engine.SourceURL; u != "" {
+		if msg := checkSourceURL(u); msg != "" {
+			v.add("engine.source_url", "%s", msg)
+		}
+	}
+	if b := r.Engine.SourceBranch; b != "" && !sourceRefRe.MatchString(b) {
+		v.add("engine.source_branch", "must be <= 100 chars of [A-Za-z0-9._/-]")
+	}
+	if tg := r.Engine.SourceTag; tg != "" && !sourceRefRe.MatchString(tg) {
+		v.add("engine.source_tag", "must be <= 100 chars of [A-Za-z0-9._/-]")
+	}
+	if ref := r.Engine.SourceRef; ref != "" && !sourceRefRe.MatchString(ref) {
+		v.add("engine.source_ref", "must be <= 100 chars of [A-Za-z0-9._/-]")
+	}
+	v.nonNeg("engine.n_ctx", r.Engine.NCtx, maxDepth*4)
+	v.nonNeg("engine.slots", r.Engine.Slots, 100000)
+
+	// Model
+	if strings.ContainsAny(r.Model.Evidence.FileName, `/\`) {
+		v.add("model.evidence.file_name", "must be a basename, not a path")
+	}
+	if g := r.Model.Evidence.GGUF; g != nil {
+		if g.WeightBytes < 0 {
+			v.add("model.evidence.gguf.weight_bytes", "must not be negative")
+		}
+		if g.ParamsTotal < 0 {
+			v.add("model.evidence.gguf.params_total", "must not be negative")
+		}
+		if g.ParamsActive < 0 || g.ParamsActive > g.ParamsTotal {
+			v.add("model.evidence.gguf.params_active", "must be within 0..params_total")
+		}
+	}
+
+	// Perf
+	for i, p := range r.Perf {
+		f := fmt.Sprintf("perf[%d]", i)
+		if p.Test == "" {
+			v.add(f+".test", "required")
+		}
+		v.nonNeg(f+".depth", p.Depth, maxDepth)
+		v.nonNeg(f+".prompt_tokens", p.PromptTokens, maxDepth*2)
+		v.nonNeg(f+".gen_tokens", p.GenTokens, maxDepth)
+		v.nonNeg(f+".concurrency", p.Concurrency, 100000)
+		v.stat(f+".pp", p.PP)
+		v.stat(f+".tg", p.TG)
+		v.stat(f+".ttft_ms", p.TTFTms)
+		v.nump(f+".itl_p50_ms", p.ITLp50ms, 0)
+		v.nump(f+".itl_p99_ms", p.ITLp99ms, 0)
+		if p.TimingSource != "native" && p.TimingSource != "client" {
+			if p.Skipped == nil {
+				v.add(f+".timing_source", "must be native or client")
+			}
+		}
+		v.skip(f+".skipped", p.Skipped)
+		v.pctl(f+".itl_p50", p.ITLp50)
+		v.pctl(f+".itl_p99", p.ITLp99)
+		v.pctl(f+".itl_chunk_p50", p.ITLChunkP50)
+		v.pctl(f+".itl_chunk_p99", p.ITLChunkP99)
+		if p.CachedTokens != nil {
+			v.nonNeg(f+".cached_tokens", *p.CachedTokens, maxDepth*2)
+		}
+		v.unit(f+".ignore_eos_honored", p.IgnoreEOSHonored)
+		v.nump(f+".cv", p.CV, 0)
+		switch p.Repeatability {
+		case "", RepStable, RepNoisy, RepUnstable:
+		default:
+			v.add(f+".repeatability", "must be stable, noisy or unstable")
+		}
+		v.contam(f, p.ContaminationCheck)
+		if p.Contaminated && p.ContaminationCheck != ContamContaminated {
+			v.add(f+".contaminated", "requires contamination_check %q", ContamContaminated)
+		}
+		for j, rep := range p.Reps {
+			rp := fmt.Sprintf("%s.reps[%d]", f, j)
+			v.nonNeg(rp+".prompt_tokens", rep.PromptTokens, maxDepth*2)
+			v.nonNeg(rp+".gen_tokens", rep.GenTokens, maxDepth)
+			v.num(rp+".ttft_ms", rep.TTFTms, 0)
+			v.num(rp+".e2e_ms", rep.E2Ems, 0)
+			v.num(rp+".pp_client", rep.PPClient, maxTokPerSec)
+			v.num(rp+".tg_client", rep.TGClient, maxTokPerSec)
+			v.nump(rp+".pp_native", rep.PPNative, maxTokPerSec)
+			v.nump(rp+".tg_native", rep.TGNative, maxTokPerSec)
+			v.num(rp+".itl_p50_ms", rep.ITLp50ms, 0)
+			v.num(rp+".itl_p99_ms", rep.ITLp99ms, 0)
+			v.nump(rp+".itl_chunk_p50_ms", rep.ITLChunkP50ms, 0)
+			v.nump(rp+".itl_chunk_p99_ms", rep.ITLChunkP99ms, 0)
+			if rep.CachedTokens != nil {
+				v.nonNeg(rp+".cached_tokens", *rep.CachedTokens, maxDepth*2)
+			}
+		}
+	}
+	if len(r.Perf) == 0 && r.Failure == nil {
+		v.add("perf", "must not be empty unless failure is set")
+	}
+
+	for i, c := range r.Concurrency {
+		f := fmt.Sprintf("concurrency[%d]", i)
+		v.nonNeg(f+".c", c.C, 100000)
+		v.num(f+".agg_tg", c.AggTG, maxTokPerSec)
+		v.num(f+".stream_tg_p50", c.StreamTGP50, maxTokPerSec)
+		v.num(f+".ttft_p50_ms", c.TTFTP50ms, 0)
+		v.num(f+".ttft_p99_ms", c.TTFTP99ms, 0)
+		v.skip(f+".skipped", c.Skipped)
+		v.pctl(f+".ttft_p50", c.TTFTP50)
+		v.pctl(f+".ttft_p99", c.TTFTP99)
+		if c.PeakInFlight != nil {
+			v.nonNeg(f+".peak_in_flight", *c.PeakInFlight, 100000)
+		}
+		if c.EnginePeakRunning != nil {
+			v.nonNeg(f+".engine_peak_running", *c.EnginePeakRunning, 100000)
+		}
+		v.contam(f, c.ContaminationCheck)
+		if c.Contaminated && c.ContaminationCheck != ContamContaminated {
+			v.add(f+".contaminated", "requires contamination_check %q", ContamContaminated)
+		}
+	}
+	for i, s := range r.Scenarios {
+		f := fmt.Sprintf("scenarios[%d]", i)
+		if s.ID == "" {
+			v.add(f+".id", "required")
+		}
+		for k, x := range s.Metrics {
+			v.num(f+".metrics."+k, x, 0)
+		}
+		for k, xs := range s.Series {
+			for j, x := range xs {
+				v.num(fmt.Sprintf("%s.series.%s[%d]", f, k, j), x, 0)
+			}
+		}
+		v.skip(f+".skipped", s.Skipped)
+	}
+
+	// Fidelity
+	if fd := r.Fidelity; fd != nil {
+		for i, o := range fd.Oracle {
+			f := fmt.Sprintf("fidelity.oracle[%d]", i)
+			if len(o.Text) > MaxOutputBytes {
+				v.add(f+".text", "exceeds %d bytes", MaxOutputBytes)
+			}
+			if o.Mode != "raw" && o.Mode != "chat" {
+				v.add(f+".mode", "must be raw or chat")
+			}
+			v.nonNeg(f+".completion_tokens", o.CompletionTokens, 0)
+			for j, pos := range o.TopLogprobs {
+				for k, t := range pos {
+					if math.IsNaN(t.LP) || t.LP > 0 {
+						v.add(fmt.Sprintf("%s.top_logprobs[%d][%d].lp", f, j, k), "must be a number <= 0")
+					}
+				}
+			}
+		}
+		for i, c := range fd.Canaries {
+			f := fmt.Sprintf("fidelity.canaries[%d]", i)
+			if c.Index < 0 || c.Index >= 300 {
+				v.add(f+".index", "must be within 0..299")
+			}
+			if len(c.Text) > MaxOutputBytes {
+				v.add(f+".text", "exceeds %d bytes", MaxOutputBytes)
+			}
+		}
+		if fd.SelfMatchRate != nil && (math.IsNaN(*fd.SelfMatchRate) || *fd.SelfMatchRate < 0 || *fd.SelfMatchRate > 1) {
+			v.add("fidelity.self_match_rate", "must be within 0..1")
+		}
+		if ref := fd.Reference; ref != nil {
+			v.num("fidelity.reference.kld_mean", ref.KLDMean, 0)
+			v.num("fidelity.reference.kld_p99", ref.KLDP99, 0)
+			for name, x := range map[string]float64{"top1_agree": ref.Top1Agree, "ref_in_top5": ref.RefInTop5, "coverage": ref.Coverage} {
+				if math.IsNaN(x) || x < 0 || x > 1 {
+					v.add("fidelity.reference."+name, "must be within 0..1")
+				}
+			}
+			v.nonNeg("fidelity.reference.positions_scored", ref.PositionsScored, 0)
+		}
+	}
+
+	// Tasks
+	if t := r.Tasks; t != nil {
+		for i, it := range t.Items {
+			f := fmt.Sprintf("tasks.items[%d]", i)
+			if len(it.Output) > MaxOutputBytes {
+				v.add(f+".output", "exceeds %d bytes", MaxOutputBytes)
+			}
+			v.nonNeg(f+".index", it.Index, 0)
+			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
+			if len(it.Forbidden) > maxForbidden || len(it.ForbiddenHit) > maxForbidden {
+				v.add(f+".forbidden", "at most %d strings", maxForbidden)
+			}
+			for _, x := range append(append([]string(nil), it.Forbidden...), it.ForbiddenHit...) {
+				if len(x) > maxForbiddenLen {
+					v.add(f+".forbidden", "strings must be <= %d bytes", maxForbiddenLen)
+					break
+				}
+			}
+		}
+		for k, s := range t.Summary {
+			f := "tasks.summary." + k
+			if s.N < 0 || s.Correct < 0 || s.Correct > s.N {
+				v.add(f, "need 0 <= correct <= n")
+			}
+			v.nonNeg(f+".errors", s.Errors, 0)
+			v.nonNeg(f+".answer_in_reasoning", s.AnswerInReasoning, 0)
+			if s.AnswerInReasoning > s.N {
+				v.add(f+".answer_in_reasoning", "must be <= n")
+			}
+			v.unit(f+".accuracy", s.Accuracy)
+			if s.Accuracy != nil && s.N == 0 {
+				v.add(f+".accuracy", "must be null when n is 0")
+			}
+		}
+		if len(t.ForbiddenTokens) > maxForbidden {
+			v.add("tasks.forbidden_tokens", "at most %d strings", maxForbidden)
+		}
+		for _, x := range t.ForbiddenTokens {
+			if len(x) > maxForbiddenLen {
+				v.add("tasks.forbidden_tokens", "strings must be <= %d bytes", maxForbiddenLen)
+				break
+			}
+		}
+		for i, tc := range t.TemplateChecks {
+			f := fmt.Sprintf("tasks.template_checks[%d]", i)
+			if tc.Structure == "" {
+				v.add(f+".structure", "required")
+			}
+			v.nonNeg(f+".n", tc.N, 0)
+			if tc.StructuredPass < 0 || tc.StructuredPass > tc.N || tc.PlainPass < 0 || tc.PlainPass > tc.N {
+				v.add(f, "need 0 <= structured_pass, plain_pass <= n")
+			}
+			v.nonNeg(f+".structured_leaks", tc.StructuredLeaks, 0)
+			v.nonNeg(f+".plain_leaks", tc.PlainLeaks, 0)
+			v.nonNeg(f+".errors", tc.Errors, 0)
+		}
+	}
+
+	if t := r.TelemetrySummary; t != nil {
+		v.num("telemetry_summary.sample_hz", t.SampleHz, 0)
+		for k, p := range t.Phases {
+			f := "telemetry_summary.phases." + k
+			v.num(f+".duration_s", p.DurationS, 0)
+			v.num(f+".cpu_util_avg", p.CPUUtilAvg, 0)
+			v.num(f+".ram_peak_gb", p.RAMPeakGB, 0)
+			v.nump(f+".energy_j", p.EnergyJ, 0)
+			v.nump(f+".j_per_token", p.JPerToken, 0)
+			for name, xs := range map[string][]float64{"gpu_util_avg": p.GPUUtilAvg, "gpu_util_p95": p.GPUUtilP95, "vram_peak_gb": p.VRAMPeakGB, "power_avg_w": p.PowerAvgW} {
+				for j, x := range xs {
+					v.num(fmt.Sprintf("%s.%s[%d]", f, name, j), x, 0)
+				}
+			}
+		}
+	}
+
+	for i, s := range r.Skips {
+		if !inStrings(ValidSkipReasons, s.Reason) {
+			v.add(fmt.Sprintf("skips[%d].reason", i), "unknown skip reason %q", s.Reason)
+		}
+	}
+	if r.Failure != nil {
+		if !inStrings(ValidFailureClasses, r.Failure.Class) {
+			v.add("failure.class", "unknown failure class %q", r.Failure.Class)
+		}
+		if len(r.Failure.LogTail) > maxLogTail {
+			v.add("failure.log_tail", "exceeds %d bytes", maxLogTail)
+		}
+	}
+
+	if len(v.errs) == 0 {
+		return nil
+	}
+	return v.errs
+}
+
+func containsMode(m Mode) bool {
+	for _, x := range ValidModes {
+		if x == m {
+			return true
+		}
+	}
+	return false
+}
+
+func containsProfile(p Profile) bool {
+	for _, x := range ValidProfiles {
+		if x == p {
+			return true
+		}
+	}
+	return false
+}
+
+// DecodeAndValidate reads one run document (at most MaxDocBytes), rejects
+// unknown fields and trailing data, then validates it.
+func DecodeAndValidate(rd io.Reader) (*Run, error) {
+	data, err := io.ReadAll(io.LimitReader(rd, MaxDocBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading run document: %w", err)
+	}
+	if len(data) > MaxDocBytes {
+		return nil, fmt.Errorf("run document exceeds %d bytes", MaxDocBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var run Run
+	if err := dec.Decode(&run); err != nil {
+		return nil, fmt.Errorf("decoding run document: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("decoding run document: trailing data after JSON value")
+	}
+	if err := run.Validate(); err != nil {
+		return &run, err
+	}
+	return &run, nil
+}
+
+var sourceRefRe = regexp.MustCompile(`^[A-Za-z0-9._/\-]{1,100}$`)
+
+// checkSourceURL accepts public https repository URLs only (no credentials, no local hosts).
+func checkSourceURL(raw string) string {
+	if len(raw) > 300 {
+		return "too long (max 300)"
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "must be an https URL"
+	}
+	if u.User != nil {
+		return "must not contain credentials"
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "localhost" || !strings.Contains(h, ".") || net.ParseIP(h) != nil {
+		return "must be a public host name"
+	}
+	return ""
+}
+
+var (
+	sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	keyIDRe     = regexp.MustCompile(`^[0-9a-f]{16}$`)
+)
+
+// validate checks the audit-only provenance section (nil is valid).
+func (p *Provenance) validate(v *validator) {
+	if p == nil {
+		return
+	}
+	if e := p.EngineProfile; e != nil {
+		if e.ID == "" {
+			v.add("provenance.engine_profile.id", "required")
+		}
+		if !sha256HexRe.MatchString(e.SHA256) {
+			v.add("provenance.engine_profile.sha256", "must be 64 lowercase hex chars (sha256)")
+		}
+	}
+	if m := p.Manifest; m != nil {
+		if !sha256HexRe.MatchString(m.SHA256) {
+			v.add("provenance.manifest.sha256", "must be 64 lowercase hex chars (sha256)")
+		}
+		if !keyIDRe.MatchString(m.KeyID) {
+			v.add("provenance.manifest.key_id", "must be 16 lowercase hex chars")
+		}
+		if m.SuiteVersion != "" && !suiteVersionRe.MatchString(m.SuiteVersion) {
+			v.add("provenance.manifest.suite_version", "must be MAJOR.MINOR, got %q", m.SuiteVersion)
+		}
+		if e := m.Engine; e != nil {
+			if e.ID == "" {
+				v.add("provenance.manifest.engine.id", "required")
+			}
+			for i, a := range e.Assets {
+				if a.Name == "" {
+					v.add(fmt.Sprintf("provenance.manifest.engine.assets[%d].name", i), "required")
+				}
+				if !sha256HexRe.MatchString(a.SHA256) {
+					v.add(fmt.Sprintf("provenance.manifest.engine.assets[%d].sha256", i), "must be 64 lowercase hex chars (sha256)")
+				}
+			}
+		}
+	}
+	if len(p.LaunchArgv) > MaxLaunchArgv {
+		v.add("provenance.launch_argv", "at most %d entries", MaxLaunchArgv)
+	}
+	for i, a := range p.LaunchArgv {
+		if len(a) > MaxLaunchArgvLen {
+			v.add(fmt.Sprintf("provenance.launch_argv[%d]", i), "longer than %d bytes", MaxLaunchArgvLen)
+		}
+	}
+}

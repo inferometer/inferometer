@@ -1,0 +1,2 @@
+{"system_profiler SPHardwareDataType":"cmd/hw.json","system_profiler SPDisplaysDataType":"cmd/gpu.json","system_profiler SPMemoryDataType":"cmd/mem.json",
+"sysctl -n hw.memsize":"cmd/memsize","sysctl -n hw.physicalcpu":"cmd/physcpu","sysctl -n hw.logicalcpu":"cmd/logcpu","sysctl -n machdep.cpu.brand_string":"cmd/brand","sw_vers":"cmd/swvers.txt","pmset -g batt":"cmd/pmset.txt"}

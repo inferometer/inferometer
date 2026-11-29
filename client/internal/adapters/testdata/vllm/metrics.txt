@@ -1,0 +1,6 @@
+# HELP vllm:cache_config_info Information of the LLMEngine CacheConfig
+# TYPE vllm:cache_config_info gauge
+vllm:cache_config_info{block_size="16",gpu_memory_utilization="0.9",num_gpu_blocks="12000"} 1.0
+# TYPE vllm:prompt_tokens_total counter
+vllm:prompt_tokens_total{model_name="Qwen/Qwen3-8B"} 1234.0
+vllm:generation_tokens_total{model_name="Qwen/Qwen3-8B"} 567.0

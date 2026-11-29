@@ -1,0 +1,62 @@
+# TabbyAPI launch args (start.py). verify flag spellings: tabby derives them from config.yml keys (underscores -> hyphens).
+id: "tabbyapi"
+engine: "tabbyapi"
+name: "TabbyAPI (ExLlamaV2/V3)"
+repo_url: "https://github.com/theroyallab/tabbyAPI"
+core_engine: ""
+backends: ["cuda", "rocm"]
+formats: ["exl2", "exl3"]
+probe: {detect: ["GET /v1/model"], native_timing: "", tokenize: "POST /v1/token/encode", notes: "client-side timing only; most settings live in config.yml, launch args override"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["python", "python3", "start.py", "main.py", "tabbyapi"]
+positional_model: false
+bool_style: "--flag true|false (argparse typed) or bare switch; verify per release"
+flag_map:
+  "--model-name": "model_file"
+  "--max-seq-len": "ctx_size"
+  "--cache-mode": "kv_cache_dtype"
+  "--tensor-parallel": "tensor_parallel"
+  "--gpu-split-auto": "gpu_split_auto"
+  "--gpu-split": "tensor_split"
+  "--chunk-size": "batch"
+  "--draft-model-name": "draft_model"
+  "--max-batch-size": "max_num_seqs"
+  "--cache-size": "cache_size"
+negations: {}
+fixed: {}
+value_types: {model_file: "path", ctx_size: "int", kv_cache_dtype: "string", tensor_parallel: "bool", gpu_split_auto: "bool", tensor_split: "string", batch: "int", draft_model: "path", max_num_seqs: "int", cache_size: "int"}
+repeatable: []
+ignore: ["--host", "--port", "--api-servers", "--disable-auth", "--model-dir", "--config"]
+env_map: {}
+implies: {draft_model: "spec_decoding"}
+
+# Declarative client profile (see README.md "api:").
+api:
+  detected_by: "GET /v1/model"
+  logprob_semantics: unknown
+  detect:
+    rules:
+      - {get: /v1/model, when: [{path: parameters, exists: true}, {path: id, nonempty: true}], score: 85}
+      - {get: /v1/model, when: [{path: id, nonempty: true}], score: 50}
+  probe:
+    set_model: true
+    sources:
+      - {name: model, get: /v1/model, required: true}
+    fields:
+      served_ids: [{from: model, path: id}]
+      n_ctx: [{from: model, path: parameters.max_seq_len}]
+      slots: [{from: model, path: parameters.max_batch_size}]
+      raw_copy:
+        - {from: model, path: parameters, keys: [cache_mode, chunk_size, rope_scale, rope_alpha, draft]}
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: true
+    tokenize:
+      path: /v1/token/encode
+      body: {text: "$text", add_bos_token: false, model: "$model"}
+      count_paths: [length, tokens]
+  knobs:
+    ignore_eos: {ban_eos_token: true}   # TabbyAPI's name for ignore_eos
+    min_tokens: {min_tokens: "$min_tokens"}
+  timings: {format: none}
+  caps: {logprobs: true, json_schema: true}

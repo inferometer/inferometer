@@ -1,0 +1,26 @@
+# Ollama: tuning is via env vars (OLLAMA_*) and Modelfile/API options, not CLI flags. kv_cache_type env expands to both kv_cache_type_k/_v.
+# The positional after run/pull/create is the model tag (kept as model_file, reduced to basename).
+id: "ollama"
+engine: "ollama"
+name: "Ollama"
+repo_url: "https://github.com/ollama/ollama"
+core_engine: "llamacpp"
+relation: "wrapper"
+backends: ["cuda", "rocm", "metal", "vulkan", "cpu"]
+formats: ["gguf"]
+probe: {detect: ["GET /api/version", "POST /api/show", "GET /api/ps"], native_timing: "native /api/generate|chat: prompt_eval_count/duration, eval_count/duration (ns)", tokenize: "", notes: "use native API for timing runs; /v1 for logprob features if supported; size_vram in /api/ps shows offload"}
+install: null  # the install/launch entries live in the signed manifest (BENCHMARK_SPEC §11; seed entries: client/internal/manifest/testdata/ollama.entries.json)
+binaries: ["ollama", "serve", "run", "pull", "create"]
+positional_model: true
+bool_style: "Env vars: 1/0 or true/false (OLLAMA_FLASH_ATTENTION=1); CLI has almost no tuning flags"
+flag_map:
+  "--verbose": "verbose"
+  "--keepalive": "keep_alive"
+  "--format": "format"
+negations: {}
+fixed: {}
+value_types: {verbose: "bool", keep_alive: "string", format: "string", flash_attn: "bool", ctx_size: "int", parallel: "int", gpu_layers: "int", kv_cache_type: "string", max_queue: "int", kv_cache_type_k: "string", kv_cache_type_v: "string"}
+repeatable: []
+ignore: ["--host"]
+env_map: {"OLLAMA_FLASH_ATTENTION": "flash_attn", "OLLAMA_KV_CACHE_TYPE": "kv_cache_type", "OLLAMA_NUM_PARALLEL": "parallel", "OLLAMA_CONTEXT_LENGTH": "ctx_size", "OLLAMA_NUM_GPU": "gpu_layers", "OLLAMA_MAX_QUEUE": "max_queue"}
+implies: {}

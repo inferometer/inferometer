@@ -1,0 +1,16 @@
+bin/
+node_modules/
+dist/
+.seed/
+*.log
+.env
+.env.*
+*.local
+coverage.out
+/tmp/
+*.test
+client/ui/dist/*
+!client/ui/dist/.keep
+/client/inferometer
+client/cmd/inferometer/inferometer
+go.work.sum

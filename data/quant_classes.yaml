@@ -1,0 +1,68 @@
+# Quant type strings -> quant_class + nominal bits per weight (bpw). Classes follow DATA_MODEL §2.1:
+# fp16/bf16, fp8, int8/q8 (q8), 6bit, 5bit, 4bit, 3bit, <=2bit (le2bit). Actual bpw per file is computed from the GGUF header;
+# these are nominal values. EXL2/EXL3 have continuous bpw (e.g. 4.0bpw): classify with bpw_classes.
+classes: [fp16, bf16, fp8, q8, 6bit, 5bit, 4bit, 3bit, le2bit]
+continuous_formats: [exl2, exl3]
+bpw_classes:
+  - {class: "le2bit", min: 0, max: 2.75}
+  - {class: "3bit", min: 2.75, max: 3.75}
+  - {class: "4bit", min: 3.75, max: 4.75}
+  - {class: "5bit", min: 4.75, max: 5.75}
+  - {class: "6bit", min: 5.75, max: 7.0}
+  - {class: "q8", min: 7.0, max: 9.0}
+quants:
+  - {format: "gguf", quant: "F32", class: "fp16", bpw: 32.0}
+  - {format: "gguf", quant: "F16", class: "fp16", bpw: 16.0}
+  - {format: "gguf", quant: "BF16", class: "bf16", bpw: 16.0}
+  - {format: "gguf", quant: "Q8_0", class: "q8", bpw: 8.5}
+  - {format: "gguf", quant: "Q8_1", class: "q8", bpw: 9.0}
+  - {format: "gguf", quant: "Q6_K", class: "6bit", bpw: 6.5625}
+  - {format: "gguf", quant: "Q5_K_M", class: "5bit", bpw: 5.69}
+  - {format: "gguf", quant: "Q5_K_S", class: "5bit", bpw: 5.54}
+  - {format: "gguf", quant: "Q5_0", class: "5bit", bpw: 5.5}
+  - {format: "gguf", quant: "Q5_1", class: "5bit", bpw: 6.0}
+  - {format: "gguf", quant: "Q4_K_M", class: "4bit", bpw: 4.85}
+  - {format: "gguf", quant: "Q4_K_S", class: "4bit", bpw: 4.58}
+  - {format: "gguf", quant: "Q4_0", class: "4bit", bpw: 4.5}
+  - {format: "gguf", quant: "Q4_1", class: "4bit", bpw: 5.0}
+  - {format: "gguf", quant: "IQ4_NL", class: "4bit", bpw: 4.5}
+  - {format: "gguf", quant: "IQ4_XS", class: "4bit", bpw: 4.25}
+  - {format: "gguf", quant: "MXFP4", class: "4bit", bpw: 4.25}
+  - {format: "gguf", quant: "MXFP4_MOE", class: "4bit", bpw: 4.25}
+  - {format: "gguf", quant: "Q3_K_L", class: "3bit", bpw: 4.27, note: "nominal class by name; bpw approximate"}
+  - {format: "gguf", quant: "Q3_K_M", class: "3bit", bpw: 3.91, note: "nominal class by name; bpw approximate"}
+  - {format: "gguf", quant: "Q3_K_S", class: "3bit", bpw: 3.44, note: "nominal class by name; bpw approximate"}
+  - {format: "gguf", quant: "IQ3_M", class: "3bit", bpw: 3.66}
+  - {format: "gguf", quant: "IQ3_S", class: "3bit", bpw: 3.44}
+  - {format: "gguf", quant: "IQ3_XS", class: "3bit", bpw: 3.3}
+  - {format: "gguf", quant: "IQ3_XXS", class: "3bit", bpw: 3.06}
+  - {format: "gguf", quant: "Q2_K", class: "le2bit", bpw: 2.63, note: "nominal class by name; bpw approximate"}
+  - {format: "gguf", quant: "Q2_K_S", class: "le2bit", bpw: 2.5, note: "nominal class by name; bpw approximate"}
+  - {format: "gguf", quant: "IQ2_M", class: "le2bit", bpw: 2.7}
+  - {format: "gguf", quant: "IQ2_S", class: "le2bit", bpw: 2.5}
+  - {format: "gguf", quant: "IQ2_XS", class: "le2bit", bpw: 2.31}
+  - {format: "gguf", quant: "IQ2_XXS", class: "le2bit", bpw: 2.06}
+  - {format: "gguf", quant: "IQ1_M", class: "le2bit", bpw: 1.75}
+  - {format: "gguf", quant: "IQ1_S", class: "le2bit", bpw: 1.56}
+  - {format: "gguf", quant: "TQ2_0", class: "le2bit", bpw: 2.06, note: "ternary (BitNet-style 1.58-bit)"}
+  - {format: "gguf", quant: "TQ1_0", class: "le2bit", bpw: 1.69, note: "ternary (BitNet-style 1.58-bit)"}
+  - {format: "safetensors", quant: "BF16", class: "bf16", bpw: 16.0}
+  - {format: "safetensors", quant: "FP16", class: "fp16", bpw: 16.0}
+  - {format: "safetensors", quant: "FP8", class: "fp8", bpw: 8.0}
+  - {format: "safetensors", quant: "FP8_E4M3", class: "fp8", bpw: 8.0}
+  - {format: "safetensors", quant: "INT8", class: "q8", bpw: 8.0}
+  - {format: "safetensors", quant: "MXFP4", class: "4bit", bpw: 4.25}
+  - {format: "safetensors", quant: "NVFP4", class: "4bit", bpw: 4.5, note: "verify bpw incl. scales"}
+  - {format: "safetensors", quant: "AWQ-INT4", class: "4bit", bpw: 4.5, note: "4-bit + group scales; verify"}
+  - {format: "safetensors", quant: "GPTQ-INT4", class: "4bit", bpw: 4.5, note: "verify"}
+  - {format: "safetensors", quant: "GPTQ-INT8", class: "q8", bpw: 8.5, note: "verify"}
+  - {format: "safetensors", quant: "AWQ", class: "4bit", bpw: 4.5, note: "alias of AWQ-INT4"}
+  - {format: "safetensors", quant: "GPTQ", class: "4bit", bpw: 4.5, note: "alias of GPTQ-INT4 (most common)"}
+  - {format: "mlx", quant: "2bit", class: "le2bit", bpw: 2.5, note: "group size 64 overhead; verify"}
+  - {format: "mlx", quant: "3bit", class: "3bit", bpw: 3.5, note: "group size 64 overhead; verify"}
+  - {format: "mlx", quant: "4bit", class: "4bit", bpw: 4.5, note: "group size 64 overhead; verify"}
+  - {format: "mlx", quant: "5bit", class: "5bit", bpw: 5.5, note: "group size 64 overhead; verify"}
+  - {format: "mlx", quant: "6bit", class: "6bit", bpw: 6.5, note: "group size 64 overhead; verify"}
+  - {format: "mlx", quant: "8bit", class: "q8", bpw: 8.5, note: "group size 64 overhead; verify"}
+  - {format: "mlx", quant: "bf16", class: "bf16", bpw: 16.0}
+  - {format: "mlx", quant: "fp16", class: "fp16", bpw: 16.0}

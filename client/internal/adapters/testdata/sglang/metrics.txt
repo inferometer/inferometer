@@ -1,0 +1,12 @@
+# HELP sglang:num_running_reqs The number of running requests.
+# TYPE sglang:num_running_reqs gauge
+sglang:num_running_reqs{model_name="Qwen/Qwen3-8B",tp_rank="0"} 0.0
+# TYPE sglang:num_queue_reqs gauge
+sglang:num_queue_reqs{model_name="Qwen/Qwen3-8B",tp_rank="0"} 0.0
+# TYPE sglang:generation_tokens_total counter
+sglang:generation_tokens_total{model_name="Qwen/Qwen3-8B"} 900.0
+# TYPE sglang:e2e_request_latency_seconds histogram
+sglang:e2e_request_latency_seconds_bucket{le="1.0",model_name="Qwen/Qwen3-8B"} 3.0
+sglang:e2e_request_latency_seconds_bucket{le="+Inf",model_name="Qwen/Qwen3-8B"} 7.0
+sglang:e2e_request_latency_seconds_sum{model_name="Qwen/Qwen3-8B"} 9.5
+sglang:e2e_request_latency_seconds_count{model_name="Qwen/Qwen3-8B"} 7.0

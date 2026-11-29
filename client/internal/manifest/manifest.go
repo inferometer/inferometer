@@ -1,0 +1,229 @@
+// Package manifest defines the signed engine manifest (ARCHITECTURE §6, BENCHMARK_SPEC §11):
+// a JSON document plus a detached ed25519 signature. The public key is compiled in.
+package manifest
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Manifest is the signed document. The signature covers the exact bytes served.
+type Manifest struct {
+	Version          int       `json:"version"`
+	MinClientVersion string    `json:"min_client_version"`
+	SuiteVersion     string    `json:"suite_version"`
+	Engines          []Engine  `json:"engines"`
+	RefPacks         []RefPack `json:"refpacks,omitempty"`
+
+	// Set by Verify (never part of the signed document): sha256 of the verified bytes and the short
+	// fingerprint of the public key that verified them. Used for the run's audit trail.
+	SHA256 string `json:"-"`
+	KeyID  string `json:"-"`
+}
+
+// RefPack points to a reference pack (BENCHMARK_SPEC §7.2); downloads are sha256 pinned.
+type RefPack struct {
+	ID        string `json:"id"`
+	BaseModel string `json:"base_model"`
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+}
+
+// Engine is one installable, launchable engine configuration (one backend build).
+type Engine struct {
+	ID        string   `json:"id"`
+	Engine    string   `json:"engine"`
+	Backend   string   `json:"backend,omitempty"`
+	Platforms []string `json:"platforms,omitempty"` // "linux-amd64", "windows-amd64", "darwin-arm64"; empty = any
+	Requires  Requires `json:"requires"`
+	Install   Install  `json:"install"`
+	// Launch is a command template. Tokens: {bin} (install dir), {exe} (user binary for kind=system),
+	// {model}, {port}, {ctx}. Quotes group arguments; substitution happens per argument.
+	Launch string `json:"launch"`
+	// Env is extra environment for the launched process. Values take the same tokens as Launch plus {store}, the engine's
+	// private model store directory (<cache>/engines/<engine id>/_store). Used by engines configured by environment, e.g.
+	// Ollama's OLLAMA_HOST / OLLAMA_MODELS / OLLAMA_CONTEXT_LENGTH. For docker engines each entry becomes `-e KEY=VALUE`.
+	Env map[string]string `json:"env,omitempty"`
+	// Setup is an optional step between readiness and benchmarking, for engines that cannot take a model on their command
+	// line (Ollama). It decides the served model id the benchmark uses. See SetupOllamaImport.
+	Setup   *Setup            `json:"setup,omitempty"`
+	Ready   Ready             `json:"ready"`
+	Formats []string          `json:"formats"` // gguf | safetensors | exl2 | exl3
+	FlagMap map[string]string `json:"flag_map,omitempty"`
+	Grid    []Axis            `json:"grid,omitempty"` // --sweep flag grid (llama.cpp family)
+}
+
+// Setup kinds. A client that does not know a kind fails that engine (install_failed) instead of rejecting the manifest.
+const SetupOllamaImport = "ollama_import" // upload the GGUF as a blob, POST /api/create, serve it under a derived name
+
+// Setup is a post-launch, pre-benchmark step. Only Kind exists today; the shape leaves room for per-kind options.
+type Setup struct {
+	Kind string `json:"kind"`
+}
+
+type Requires struct {
+	GPUVendor string `json:"gpu_vendor,omitempty"` // nvidia | amd | intel | apple | "" (any)
+	MinDriver string `json:"min_driver,omitempty"`
+}
+
+// Install kinds.
+const (
+	KindGitHubRelease = "github_release"
+	KindDocker        = "docker"
+	KindPipVenv       = "pip_venv"
+	KindSystem        = "system"
+)
+
+type Install struct {
+	Kind string `json:"kind"`
+	// github_release
+	Repo   string  `json:"repo,omitempty"`
+	Pin    string  `json:"pin,omitempty"` // release tag / image tag / pip version; names the cache dir
+	Assets []Asset `json:"assets,omitempty"`
+	// BinPath is the sub directory that is {bin}, for archives whose layout must be kept as is (e.g. "build/bin"). Without it
+	// every archive is flattened: a single top-level folder (llama.cpp's "llama-b12833/", named after each release) is
+	// removed, so the engine always lives directly in the fixed directory <cache>/engines/<engine id>/<pin>/.
+	BinPath string `json:"bin_path,omitempty"`
+	// docker
+	Image       string   `json:"image,omitempty"`
+	ImageDigest string   `json:"image_digest,omitempty"` // sha256:... pinned; preferred over tag
+	DockerArgs  []string `json:"docker_args,omitempty"`
+	ModelMount  string   `json:"model_mount,omitempty"` // container path the model is mounted at (default /models)
+	// pip_venv
+	Python   string   `json:"python,omitempty"`   // interpreter (default python3)
+	Packages []string `json:"packages,omitempty"` // each "name==version"; must be pinned
+}
+
+// Asset is one downloadable file pinned by sha256.
+type Asset struct {
+	Platform string `json:"platform"` // "linux-amd64"; empty = any
+	Name     string `json:"name"`
+	URL      string `json:"url,omitempty"` // default https://github.com/<repo>/releases/download/<pin>/<name>
+	SHA256   string `json:"sha256"`
+	// Several assets for one platform are all installed into the same directory, in order (e.g. llama.cpp's CUDA build
+	// plus its separate cudart runtime archive). Into is an optional sub directory of the install dir to extract into.
+	Into string `json:"into,omitempty"`
+}
+
+type Ready struct {
+	HTTPGet      string `json:"http_get"`
+	ExpectStatus int    `json:"expect_status"`
+	TimeoutS     int    `json:"timeout_s"`
+}
+
+// Axis is one sweep dimension. Values[0] is the baseline; the sweep runs the baseline plus each
+// other value one at a time (not the cartesian product).
+type Axis struct {
+	Name   string      `json:"name"`
+	When   string      `json:"when,omitempty"` // "" | "low_vram"
+	Values []AxisValue `json:"values"`
+}
+
+type AxisValue struct {
+	Label string `json:"label"`
+	Args  string `json:"args"` // appended to the launch command
+}
+
+// Find returns the engine with id.
+func (m *Manifest) Find(id string) (*Engine, bool) {
+	for i := range m.Engines {
+		if m.Engines[i].ID == id {
+			return &m.Engines[i], true
+		}
+	}
+	return nil, false
+}
+
+// Validate checks structural invariants (not signatures).
+func (m *Manifest) Validate() error {
+	if m.Version < 1 {
+		return fmt.Errorf("manifest version %d invalid", m.Version)
+	}
+	seen := map[string]bool{}
+	for _, e := range m.Engines {
+		if e.ID == "" || seen[e.ID] {
+			return fmt.Errorf("engine id %q empty or duplicate", e.ID)
+		}
+		seen[e.ID] = true
+		if h := e.Ready.HTTPGet; h != "" && !strings.HasPrefix(h, "/") {
+			return fmt.Errorf("engine %s: ready.http_get must be a path such as \"/health\", got %q", e.ID, h)
+		}
+		switch e.Install.Kind {
+		case KindGitHubRelease:
+			if len(e.Install.Assets) == 0 {
+				return fmt.Errorf("engine %s: github_release needs assets", e.ID)
+			}
+			for _, a := range e.Install.Assets {
+				if len(a.SHA256) != 64 {
+					return fmt.Errorf("engine %s: asset %s lacks a sha256 pin", e.ID, a.Name)
+				}
+			}
+			if e.Install.Pin == "" {
+				return fmt.Errorf("engine %s: missing pin", e.ID)
+			}
+		case KindDocker:
+			if e.Install.Image == "" {
+				return fmt.Errorf("engine %s: docker needs image", e.ID)
+			}
+			if e.Install.ImageDigest == "" && e.Install.Pin == "" {
+				return fmt.Errorf("engine %s: docker image must be pinned", e.ID)
+			}
+		case KindPipVenv:
+			if len(e.Install.Packages) == 0 {
+				return fmt.Errorf("engine %s: pip_venv needs packages", e.ID)
+			}
+			for _, p := range e.Install.Packages {
+				if !strings.Contains(p, "==") {
+					return fmt.Errorf("engine %s: package %q is not pinned (name==version)", e.ID, p)
+				}
+			}
+		case KindSystem:
+		default:
+			return fmt.Errorf("engine %s: unknown install kind %q", e.ID, e.Install.Kind)
+		}
+		if e.Setup != nil && e.Setup.Kind == "" {
+			return fmt.Errorf("engine %s: setup needs a kind", e.ID)
+		}
+		if e.Launch == "" {
+			return fmt.Errorf("engine %s: empty launch template", e.ID)
+		}
+	}
+	return nil
+}
+
+// CheckClientVersion errors when clientVersion is older than min_client_version.
+// "0.0.0-dev" style versions compare on their numeric prefix.
+func (m *Manifest) CheckClientVersion(clientVersion string) error {
+	if m.MinClientVersion == "" || CompareVersions(clientVersion, m.MinClientVersion) >= 0 {
+		return nil
+	}
+	return fmt.Errorf("manifest requires client >= %s (this is %s); please update inferometer", m.MinClientVersion, clientVersion)
+}
+
+// CompareVersions compares dotted numeric versions ("v1.2.3-rc1" -> 1.2.3).
+func CompareVersions(a, b string) int {
+	pa, pb := parseVer(a), parseVer(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+func parseVer(s string) [3]int {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+	if i := strings.IndexAny(s, "-+"); i >= 0 {
+		s = s[:i]
+	}
+	var out [3]int
+	for i, p := range strings.SplitN(s, ".", 3) {
+		out[i], _ = strconv.Atoi(p)
+	}
+	return out
+}

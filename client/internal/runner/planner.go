@@ -1,0 +1,267 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/inferometer/inferometer/schema"
+)
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// ErrCap is returned when the hard wall-clock cap is reached; the run is partial (complete:false).
+var ErrCap = errors.New("runner: hard time cap reached")
+
+// errCapPartial means the item recorded partial reps before the cap hit (so it is not also skipped).
+var errCapPartial = fmt.Errorf("%w (after partial item)", ErrCap)
+
+// ErrEngineDead is returned after repeated consecutive request failures.
+var ErrEngineDead = errors.New("runner: engine failing repeatedly")
+
+// Item is one schedulable unit of work (BENCHMARK_SPEC §10): a test with required/optional + priority.
+type Item struct {
+	ID    string
+	Tests []string // result ids this item produces (a depth pair produces two)
+	Kind  string   // "pp" | "tg" | "pair" | "conc" | "scenario"
+
+	PromptTokens, GenTokens int
+	Depth, Conc             int
+
+	Reps, MinReps int
+	Required      bool
+	Priority      int           // lower runs first
+	Cost          time.Duration // per-rep override; 0 = derive from pp/tg model
+}
+
+// Planner implements the budget planner of BENCHMARK_SPEC §10.
+type Planner struct {
+	clk     Clock
+	start   time.Time
+	capD    time.Duration
+	budgets map[string]time.Duration
+
+	carry     time.Duration
+	cur       string
+	curStart  time.Time
+	curBudget time.Duration
+
+	pp0, tg0 float64 // rate at depth 0, tokens/s
+	sPP, sTG float64 // linear decay per token of depth
+	overhead time.Duration
+}
+
+const rateFloor = 0.05
+
+func NewPlanner(clk Clock, def ProfileDef) *Planner {
+	return &Planner{
+		clk: clk, start: clk.Now(), capD: def.Cap, budgets: def.Budgets,
+		pp0: 100, tg0: 10, sPP: 1.0e-5, sTG: 1.5e-5, overhead: 300 * time.Millisecond,
+	}
+}
+
+func (p *Planner) Elapsed() time.Duration { return p.clk.Now().Sub(p.start) }
+
+// BeginPhase opens a phase; its budget is the nominal budget plus rollover.
+func (p *Planner) BeginPhase(id string) {
+	p.cur, p.curStart = id, p.clk.Now()
+	p.curBudget = p.budgets[id] + p.carry
+	p.carry = 0
+}
+
+// EndPhase rolls unused budget into the next phase.
+func (p *Planner) EndPhase() {
+	if left := p.curBudget - p.clk.Now().Sub(p.curStart); left > 0 {
+		p.carry = left
+	}
+}
+
+func (p *Planner) PhaseBudget() time.Duration { return p.curBudget }
+func (p *Planner) Remaining() time.Duration {
+	return p.curBudget - p.clk.Now().Sub(p.curStart)
+}
+
+// CapReached reports whether the hard cap leaves no room for more work.
+func (p *Planner) CapReached() bool { return p.Elapsed() >= p.capD }
+
+// SetBaseline sets pp/tg at depth 0 (after warmup).
+func (p *Planner) SetBaseline(pp, tg float64) {
+	if pp > 0 {
+		p.pp0 = pp
+	}
+	if tg > 0 {
+		p.tg0 = tg
+	}
+}
+
+func rate(r0, s float64, depth int) float64 {
+	f := 1 - s*float64(depth)
+	if f < rateFloor {
+		f = rateFloor
+	}
+	return r0 * f
+}
+
+func (p *Planner) PPRate(depth int) float64 { return rate(p.pp0, p.sPP, depth) }
+func (p *Planner) TGRate(depth int) float64 { return rate(p.tg0, p.sTG, depth) }
+
+func refine(r0, s *float64, depth int, measured float64) {
+	if measured <= 0 {
+		return
+	}
+	if depth < 1024 {
+		f := 1 - *s*float64(depth)
+		if f < rateFloor {
+			f = rateFloor
+		}
+		*r0 = measured / f
+		return
+	}
+	ns := (1 - measured / *r0) / float64(depth)
+	if ns < 0 {
+		ns = 0
+	}
+	*s = ns
+}
+
+// ObservePP / ObserveTG refine the linear depth-decay model after a measurement.
+func (p *Planner) ObservePP(depth int, rate float64) { refine(&p.pp0, &p.sPP, depth, rate) }
+func (p *Planner) ObserveTG(depth int, rate float64) { refine(&p.tg0, &p.sTG, depth, rate) }
+
+// ReqCost predicts the duration of one request: prompt/pp(depth) + gen/tg(depth) + overhead.
+// Prefill runs over depths 0..prompt, so pp is evaluated at the midpoint.
+func (p *Planner) ReqCost(prompt, gen int) time.Duration {
+	s := float64(prompt) / p.PPRate(prompt/2)
+	if gen > 0 {
+		s += float64(gen) / p.TGRate(prompt)
+	}
+	return time.Duration(s*float64(time.Second)) + p.overhead
+}
+
+// RepCost is the predicted cost of one rep of an item.
+func (p *Planner) RepCost(it Item) time.Duration {
+	if it.Cost > 0 {
+		return it.Cost
+	}
+	return p.ReqCost(it.PromptTokens, it.GenTokens)
+}
+
+// Decision is the planner's verdict for one item.
+type Decision struct {
+	Run    bool
+	Reps   int
+	Reason string // schema.Skip* when !Run
+}
+
+func minReps(it Item) int {
+	if it.MinReps > 0 {
+		return it.MinReps
+	}
+	return 1
+}
+
+// Plan decides whether and with how many reps to run it, leaving `reserve` of the phase
+// budget for required items still to come (BENCHMARK_SPEC §10 rules 2-3, 5).
+func (p *Planner) Plan(it Item, reserve time.Duration) Decision {
+	per := p.RepCost(it)
+	el := p.Elapsed()
+	if el >= p.capD || el+per > p.capD {
+		return Decision{Reason: schema.SkipBudget}
+	}
+	room := p.Remaining()
+	if !it.Required {
+		room -= reserve
+	}
+	capRoom := p.capD - el
+	reps := it.Reps
+	if reps < 1 {
+		reps = 1
+	}
+	for reps >= minReps(it) {
+		c := time.Duration(reps) * per
+		if c <= room && c <= capRoom {
+			return Decision{Run: true, Reps: reps}
+		}
+		reps--
+	}
+	if it.Required {
+		mr := minReps(it)
+		c := time.Duration(mr) * per
+		if c <= 2*p.curBudget && c <= capRoom {
+			return Decision{Run: true, Reps: mr}
+		}
+	}
+	return Decision{Reason: schema.SkipBudget}
+}
+
+// ItemsPerFamily is §10 rule 4: clamp(floor(budget / mean_item_cost / n_families), 8, 40).
+func ItemsPerFamily(budget, meanItemCost time.Duration, nFamilies int) int {
+	if meanItemCost <= 0 || nFamilies <= 0 {
+		return 8
+	}
+	n := int(budget / meanItemCost / time.Duration(nFamilies))
+	if n < 8 {
+		return 8
+	}
+	if n > 40 {
+		return 40
+	}
+	return n
+}
+
+// Schedule runs items in priority order. run executes an item with the granted reps; skip records a skip.
+// A run error that is not ErrCap/context is recorded as a skip with reason "error"; three in a row abort.
+func (p *Planner) Schedule(ctx context.Context, items []Item,
+	run func(it Item, reps int) error, skip func(it Item, reason string)) error {
+
+	items = append([]Item(nil), items...)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Priority < items[j].Priority })
+	consecutive := 0
+	for i, it := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var reserve time.Duration
+		for _, later := range items[i+1:] {
+			if later.Required {
+				reserve += time.Duration(minReps(later)) * p.RepCost(later)
+			}
+		}
+		d := p.Plan(it, reserve)
+		if !d.Run {
+			skip(it, d.Reason)
+			continue
+		}
+		err := run(it, d.Reps)
+		switch {
+		case err == nil:
+			consecutive = 0
+		case errors.Is(err, errCapPartial):
+			for _, rest := range items[i+1:] {
+				skip(rest, schema.SkipBudget)
+			}
+			return ErrCap
+		case errors.Is(err, ErrCap):
+			skip(it, schema.SkipBudget)
+			for _, rest := range items[i+1:] {
+				skip(rest, schema.SkipBudget)
+			}
+			return ErrCap
+		case ctx.Err() != nil:
+			return ctx.Err()
+		default:
+			skip(it, schema.SkipError)
+			consecutive++
+			if consecutive >= 3 {
+				for _, rest := range items[i+1:] {
+					skip(rest, schema.SkipError)
+				}
+				return ErrEngineDead
+			}
+		}
+	}
+	return nil
+}

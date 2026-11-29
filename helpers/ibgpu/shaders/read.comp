@@ -1,0 +1,13 @@
+#version 450
+// VRAM read bandwidth: grid-stride, 16-byte vector loads, XOR reduction.
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer Src { uvec4 src[]; };
+layout(std430, binding = 1) buffer Sink { uint sink[]; };
+layout(push_constant) uniform PC { uint n; uint stride; } pc; // n = uvec4 count, stride = total threads
+void main() {
+    uvec4 acc = uvec4(0);
+    for (uint i = gl_GlobalInvocationID.x; i < pc.n; i += pc.stride) acc ^= src[i];
+    uint r = acc.x ^ acc.y ^ acc.z ^ acc.w;
+    // Data-dependent write so the loads cannot be eliminated. (Rarely taken; the sink is zeroed.)
+    if (r == 0x9E3779B9u) sink[gl_GlobalInvocationID.x & 255u] = r;
+}

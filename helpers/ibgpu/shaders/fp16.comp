@@ -1,0 +1,19 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+// FP16 FMA throughput: 8 independent f16vec2 FMA chains (packed math), ITERS iterations.
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer Sink { float sink[]; };
+layout(push_constant) uniform PC { uint iters; float seed; } pc;
+void main() {
+    float16_t s = float16_t(pc.seed);
+    f16vec2 a0 = f16vec2(s, s + 1.0hf), a1 = a0 + 0.5hf, a2 = a0 + 0.25hf, a3 = a0 + 0.125hf;
+    f16vec2 a4 = a0 + 2.0hf, a5 = a0 + 3.0hf, a6 = a0 + 4.0hf, a7 = a0 + 5.0hf;
+    const f16vec2 m = f16vec2(0.999hf), c = f16vec2(0.001hf);
+    for (uint i = 0u; i < pc.iters; i++) {
+        a0 = fma(a0, m, c); a1 = fma(a1, m, c); a2 = fma(a2, m, c); a3 = fma(a3, m, c);
+        a4 = fma(a4, m, c); a5 = fma(a5, m, c); a6 = fma(a6, m, c); a7 = fma(a7, m, c);
+    }
+    f16vec2 t = a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7;
+    float r = float(t.x) + float(t.y);
+    if (r == 12345.678) sink[gl_GlobalInvocationID.x] = r; // practically never; defeats DCE
+}

@@ -1,0 +1,8 @@
+data: {"id":"cmpl-1","object":"text_completion","created":1730000001,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"text":" a","logprobs":{"text_offset":[0],"token_logprobs":[-0.5],"tokens":[" a"],"top_logprobs":[{" a":-0.5," the":-1.5}]},"finish_reason":null,"prompt_logprobs":[null,{"101":{"logprob":-2.0,"rank":1,"decoded_token":"The"}},{"202":{"logprob":-0.1,"rank":1,"decoded_token":" cat"},"303":{"logprob":-3.2,"rank":2,"decoded_token":" dog"}}]}]}
+
+data: {"id":"cmpl-1","object":"text_completion","created":1730000001,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"text":" b","logprobs":{"text_offset":[2],"token_logprobs":[-0.7],"tokens":[" b"],"top_logprobs":[{" b":-0.7," c":-1.0}]},"finish_reason":"length"}]}
+
+data: {"id":"cmpl-1","object":"text_completion","created":1730000001,"model":"Qwen/Qwen3-8B","choices":[],"usage":{"prompt_tokens":3,"total_tokens":5,"completion_tokens":2}}
+
+data: [DONE]
+

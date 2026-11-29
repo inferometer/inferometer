@@ -1,0 +1,121 @@
+package upload
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/inferometer/inferometer/schema"
+)
+
+func TestValidityLinesAndPreview(t *testing.T) {
+	yes, no := true, false
+	one := 1
+	run := &schema.Run{
+		Hardware: schema.Hardware{GPUs: []schema.GPU{{Name: "g", OtherComputeProcesses: &one}}},
+		Perf: []schema.PerfResult{
+			{Test: "pp512", Reps: []schema.Rep{{}}, CacheHit: &yes, ContaminationCheck: schema.ContamContaminated, Contaminated: true},
+			{Test: "tg128", Reps: []schema.Rep{{}}, CacheHit: &no, Repeatability: schema.RepUnstable,
+				ITLp99: &schema.Pctl{Valid: false}, ContaminationCheck: schema.ContamRemeasured},
+			{Test: "pp2048", Reps: []schema.Rep{{}}, ContaminationCheck: schema.ContamUnavailable},
+			{Test: "skipped", Skipped: new(string)},
+		},
+		Concurrency: []schema.ConcurrencyResult{{C: 4, ConcurrencyNotReached: true, ContaminationCheck: schema.ContamOK}},
+	}
+	got := strings.Join(ValidityLines(run), "\n")
+	for _, want := range []string{
+		"1 of 3 perf tests marked cache hit, 1 unverified",
+		"1 points contaminated, 1 re-measured clean, 1 unchecked",
+		"1 low-confidence ITL percentiles", "1 tests unstable",
+		"1 levels did not reach", "GPU 0: 1",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if pv := Preview(run, -1); !strings.Contains(pv, "Validity:") {
+		t.Errorf("preview must show the validity summary:\n%s", pv)
+	}
+	if lines := ValidityLines(&schema.Run{}); len(lines) != 0 {
+		t.Errorf("empty run: %v", lines)
+	}
+}
+
+func TestEncodeCarriesSuite13Fields(t *testing.T) {
+	// The preview shows exactly Encode's output: new fields must be in it, nothing is dropped.
+	one := 1
+	run := &schema.Run{Hardware: schema.Hardware{GPUs: []schema.GPU{{OtherComputeProcesses: &one}}},
+		Perf: []schema.PerfResult{{Test: "tg128", Repeatability: schema.RepStable, ITLChunkP50: &schema.Pctl{Value: 3, Valid: true, N: 40}}}}
+	b, err := Encode(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"other_compute_processes": 1`, `"repeatability": "stable"`, `"itl_chunk_p50"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("encoded document lacks %s", want)
+		}
+	}
+}
+
+func TestTaskLines(t *testing.T) {
+	if len(TaskLines(&schema.Run{})) != 0 {
+		t.Fatal("no tasks, no lines")
+	}
+	run := &schema.Run{Tasks: &schema.Tasks{
+		Summary:         map[string]schema.TaskSummary{"trace": {N: 8, Correct: 5, Errors: 2, AnswerInReasoning: 1}, "strings": {N: 4, Correct: 4}},
+		ForbiddenTokens: []string{"<|im_end|>", "</s>"},
+		TemplateChecks: []schema.TemplateCheck{
+			{Structure: "system", N: 2, StructuredPass: 1, PlainPass: 2, StructuredLeaks: 1},
+			{Structure: "tool_call"},
+		}}}
+	got := strings.Join(TaskLines(run), "\n")
+	for _, want := range []string{"12 items scored, 2 harness errors", "1 answers left in the reasoning field", "2 chat-template control tokens",
+		"system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(Preview(run, -1), "Tasks:     12 items scored") {
+		t.Error("preview must include the task lines")
+	}
+}
+
+func TestPreviewProvenanceBlock(t *testing.T) {
+	h := strings.Repeat("ab", 32)
+	full := &schema.Provenance{
+		EngineProfile: &schema.ProfileProvenance{ID: "llamacpp", SHA256: h},
+		Manifest: &schema.ManifestProvenance{SHA256: strings.Repeat("cd", 32), KeyID: "0123456789abcdef", SuiteVersion: "1.3",
+			Engine: &schema.ManifestEngineProvenance{ID: "llamacpp-cuda", Pin: "b7012",
+				Assets: []schema.ManifestAssetProvenance{{Name: "a.zip", SHA256: h}, {Name: "b.zip", SHA256: h}}}},
+		LaunchArgv: []string{"llama-server", "-m", "q.gguf"},
+	}
+	for _, c := range []struct {
+		name string
+		prov *schema.Provenance
+		want []string
+		none []string
+	}{
+		{"full", full, []string{"Provenance", "llamacpp  sha256 " + h[:12], "manifest        sha256 " + strings.Repeat("cd", 6),
+			"engine llamacpp-cuda@b7012, 2 assets", "3 arguments"}, []string{h}},
+		{"profile only", &schema.Provenance{EngineProfile: full.EngineProfile}, []string{"engine profile  llamacpp"}, []string{"manifest ", "launch argv"}},
+		{"none", nil, nil, []string{"Provenance"}},
+		{"empty section", &schema.Provenance{}, nil, []string{"Provenance"}},
+	} {
+		run := &schema.Run{Provenance: c.prov}
+		got := Preview(run, -1)
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: preview lacks %q:\n%s", c.name, w, got)
+			}
+		}
+		for _, w := range c.none {
+			if strings.Contains(got, w) {
+				t.Errorf("%s: preview must not contain %q", c.name, w)
+			}
+		}
+		// what is shown is what is sent: the section is in the encoded document and in the section list
+		enc, _ := Encode(run)
+		if has := strings.Contains(string(enc), `"provenance"`); has != (c.prov != nil) {
+			t.Errorf("%s: encoded provenance present=%v", c.name, has)
+		}
+	}
+}

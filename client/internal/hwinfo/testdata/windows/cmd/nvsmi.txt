@@ -1,0 +1,1 @@
+| NVIDIA-SMI 576.02   Driver Version: 576.02   CUDA Version: 12.9 |

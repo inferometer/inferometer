@@ -1,0 +1,373 @@
+// Package phases implements the runner phases that bridge to other packages:
+// P1 microbench (BENCHMARK_SPEC §3), P6 oracle fidelity (§7.1) and P7 task suite (§8).
+package phases
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/execx"
+	"github.com/inferometer/inferometer/client/internal/kld"
+	"github.com/inferometer/inferometer/client/internal/microbench"
+	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/oracle"
+	"github.com/inferometer/inferometer/suite/tasks"
+)
+
+// All returns the bridge phases keyed by id.
+func All() map[string]runner.Phase {
+	return map[string]runner.Phase{
+		"P1": Microbench{},
+		"P6": Oracle{},
+		"P7": Tasks{},
+	}
+}
+
+// ---------- P1 ----------
+
+type Microbench struct{}
+
+func (Microbench) ID() string { return "P1" }
+
+func (Microbench) Run(ctx context.Context, env *runner.Env) error {
+	env.Emit("item", "ram", "measuring RAM bandwidth", 0, 2)
+	opts := microbench.RAMOptions{Latency: env.Run.Profile == schema.ProfileFull}
+	if l3 := env.Run.Hardware.CPU.L3MB; l3 > 0 {
+		opts.L3Bytes = uint64(l3 * (1 << 20))
+	}
+	mb, err := microbench.RAM(ctx, opts)
+	if mb == nil {
+		mb = &schema.Microbench{}
+	}
+	env.Emit("item", "gpu", "measuring GPU bandwidth (ibgpu helper, if installed)", 1, 2)
+	if g, gerr := microbench.GPU(ctx, execx.Real{Timeout: 60 * time.Second}); gerr == nil && g != nil {
+		microbench.Merge(mb, g)
+	}
+	env.Run.Microbench = mb
+	return err
+}
+
+// ---------- P6 ----------
+
+type Oracle struct{}
+
+func (Oracle) ID() string { return "P6" }
+
+func greedy(req *adapters.GenRequest, caps adapters.Caps) {
+	seed := oracle.Seed
+	req.Temperature, req.TopK, req.TopP, req.Seed = oracle.Temperature, oracle.TopK, oracle.TopP, &seed
+	req.MaxTokens = oracle.MaxTokens
+	if caps.Logprobs {
+		req.Logprobs, req.TopLogprobs = true, 5
+	}
+}
+
+func chatReq(p oracle.Prompt) adapters.GenRequest {
+	msgs := make([]adapters.Message, len(p.Chat))
+	for i, m := range p.Chat {
+		msgs[i] = adapters.Message{Role: m.Role, Content: m.Content}
+	}
+	return adapters.GenRequest{Messages: msgs, DisableThinking: true}
+}
+
+func toOutput(id, mode string, r adapters.GenResult) schema.OracleOutput {
+	sum := sha256.Sum256([]byte(r.Text))
+	out := schema.OracleOutput{PromptID: id, Mode: mode, Text: capUTF8(r.Text, schema.MaxOutputBytes),
+		SHA256: hex.EncodeToString(sum[:]), CompletionTokens: r.CompletionTokens}
+	for _, t := range r.Logprobs {
+		tops := t.Top
+		if len(tops) == 0 {
+			tops = []schema.TokenLogprob{{T: t.Token, LP: t.Logprob}}
+		}
+		if len(tops) > 5 {
+			tops = tops[:5]
+		}
+		out.TopLogprobs = append(out.TopLogprobs, tops)
+	}
+	return out
+}
+
+func (Oracle) Run(ctx context.Context, env *runner.Env) error {
+	caps := env.Adapter.Capabilities()
+	ps := oracle.Prompts()
+	fid := &schema.Fidelity{}
+	env.Run.Fidelity = fid
+	total := len(ps)
+	if caps.RawCompletions {
+		total *= 2
+	}
+	total += len(oracle.SelfDeterminismIDs)
+	done := 0
+	first := map[string]string{} // chat-mode sha by id
+	var errs []string
+	for _, p := range ps {
+		if caps.RawCompletions {
+			req := adapters.GenRequest{Raw: true, Prompt: p.Raw}
+			greedy(&req, caps)
+			if r, err := completeWithAllowance(ctx, env, req); err == nil {
+				fid.Oracle = append(fid.Oracle, toOutput(p.ID, "raw", r))
+			} else {
+				errs = append(errs, fmt.Sprintf("%s/raw: %v", p.ID, err))
+			}
+			done++
+			env.Emit("item", p.ID+" raw", "", done, total)
+		}
+		req := chatReq(p)
+		greedy(&req, caps)
+		if r, err := completeWithAllowance(ctx, env, req); err == nil {
+			o := toOutput(p.ID, "chat", r)
+			fid.Oracle = append(fid.Oracle, o)
+			first[p.ID] = o.SHA256
+		} else {
+			errs = append(errs, fmt.Sprintf("%s/chat: %v", p.ID, err))
+		}
+		done++
+		env.Emit("item", p.ID+" chat", "", done, total)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	// Self-determinism: re-run a subset in chat mode and compare output hashes.
+	match, n := 0, 0
+	for _, id := range oracle.SelfDeterminismIDs {
+		p, ok := oracle.ByID(id)
+		prev, had := first[id]
+		if !ok || !had {
+			continue
+		}
+		req := chatReq(p)
+		greedy(&req, caps)
+		r, err := completeWithAllowance(ctx, env, req)
+		done++
+		env.Emit("item", id+" repeat", "", done, total)
+		if err != nil {
+			continue
+		}
+		n++
+		sum := sha256.Sum256([]byte(r.Text))
+		if hex.EncodeToString(sum[:]) == prev {
+			match++
+		}
+	}
+	if n > 0 {
+		rate := float64(match) / float64(n)
+		fid.SelfMatchRate = &rate
+	}
+	if ch := env.Run.Challenge; ch != nil && ctx.Err() == nil {
+		for _, idx := range oracle.CanaryIndexes(ch.Seed, oracle.CanaryCount) {
+			cp := oracle.CanaryFor(suiteMajor(), idx)
+			req := chatReq(cp.Prompt)
+			greedy(&req, caps)
+			req.MaxTokens, req.Logprobs, req.TopLogprobs = oracle.CanaryMaxTokens, false, 0
+			r, err := completeWithAllowance(ctx, env, req)
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", cp.ID, err))
+				continue
+			}
+			sum := sha256.Sum256([]byte(r.Text))
+			fid.Canaries = append(fid.Canaries, schema.CanaryOutput{Index: idx, Text: capUTF8(r.Text, schema.MaxOutputBytes), SHA256: hex.EncodeToString(sum[:]), CompletionTokens: r.CompletionTokens})
+		}
+	}
+	if (ReferencePack != "" || ReferenceFilePack != "") && ctx.Err() == nil {
+		scoreReference(ctx, env, fid)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("oracle: %d requests failed (first: %s)", len(errs), errs[0])
+	}
+	return nil
+}
+
+// ReferencePack is a local path or http(s) URL of a reference pack (refpacks/FORMAT.md) for the base
+// model under test. The CLI sets it; empty disables reference KLD (SPEC §7.2).
+var ReferencePack string
+
+// ReferenceFilePack is an optional file pack (kind=file, keyed by the quantized file's sha256). It is used
+// instead of ReferencePack only when its file_sha256 equals the local model file's hash (kld.SelectPack).
+var ReferenceFilePack, ReferenceFilePackSHA256 string
+
+// ReferencePackSHA256 optionally pins the pack file hash (from the manifest).
+var ReferencePackSHA256 string
+
+// scoreReference runs teacher-forced reference KLD scoring and stores it in fid.Reference. It stops when
+// the phase budget or hard cap is exhausted and reports positions_scored honestly. Failures are soft:
+// the oracle result stands without a Reference block.
+func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) {
+	cache := ""
+	if d, err := os.UserCacheDir(); err == nil {
+		cache = filepath.Join(d, "inferometer", "packs")
+	}
+	var cands []*kld.Pack
+	for _, c := range [][2]string{{ReferenceFilePack, ReferenceFilePackSHA256}, {ReferencePack, ReferencePackSHA256}} {
+		if c[0] == "" {
+			continue
+		}
+		p, err := kld.Load(ctx, c[0], cache, c[1])
+		if err != nil {
+			slog.Warn("reference pack unavailable", "err", err)
+			continue
+		}
+		cands = append(cands, p)
+	}
+	pack := kld.SelectPack(cands, env.Run.Model.Evidence.FileSHA256)
+	if pack == nil {
+		return
+	}
+	res, err := kld.Score(ctx, env.Adapter, pack, kld.Options{
+		Stop:     func() bool { return env.Planner.Remaining() <= 0 || env.Planner.CapReached() },
+		Progress: func(done, total int) { env.Emit("item", "reference kld", "", done, total) },
+	})
+	if err != nil {
+		slog.Warn("reference kld failed", "err", err)
+		return
+	}
+	if res.Unsupported != "" {
+		slog.Info("reference kld unsupported", "reason", res.Unsupported)
+		return
+	}
+	if res.Ref.PositionsScored > 0 {
+		ref := res.Ref
+		fid.Reference = &ref
+	}
+}
+
+// ---------- P7 ----------
+
+type Tasks struct{}
+
+func (Tasks) ID() string { return "P7" }
+
+// minPerFamily / maxPerFamily bound items per family (SPEC §8.3, §10 step 4).
+const (
+	minPerFamily = 8
+	maxPerFamily = 40
+)
+
+func (Tasks) Run(ctx context.Context, env *runner.Env) error {
+	major := suiteMajor()
+	fams := tasks.Names()
+	slots := env.Slots
+	if slots < 1 {
+		slots = 1
+	}
+	out := &schema.Tasks{Summary: map[string]schema.TaskSummary{}}
+	out.ForbiddenTokens = controlTokens(ctx, env.Adapter)
+
+	// Chat-template checks (SPEC §8.4) run first: they are small and outside the task score. Their predicted
+	// cost is logged so the budget the families get below is the remainder.
+	slog.Info("template checks", "predicted", templateCost(env, slots))
+	out.TemplateChecks = runTemplateChecks(ctx, env, slots, out.ForbiddenTokens)
+
+	// Estimate mean item cost from a probe set, then size the run to what is left of the phase budget.
+	var meanCost time.Duration
+	for _, f := range fams {
+		it := tasks.Items(major, f, 1)[0]
+		meanCost += env.Planner.ReqCost(len(it.Prompt)/4, it.MaxTokens/2)
+	}
+	meanCost /= time.Duration(len(fams))
+	budget := env.Planner.Remaining()
+	per := maxPerFamily
+	if meanCost > 0 {
+		per = int(budget * time.Duration(slots) / meanCost / time.Duration(len(fams)))
+	}
+	per = max(minPerFamily, min(maxPerFamily, per))
+	if env.Run.Profile == schema.ProfileFull {
+		per = maxPerFamily
+	}
+
+	var items []tasks.Item
+	for _, f := range fams {
+		items = append(items, tasks.Items(major, f, per)...)
+	}
+	// Challenge-seeded extras: indexes beyond the fixed range, chosen by the server's seed so
+	// outputs cannot be copied from another submission (suite/tasks SeededItems).
+	if ch := env.Run.Challenge; ch != nil {
+		items = append(items, tasks.SeededItems(major, ch.Seed, tasks.SeededCount)...)
+	}
+	results := make([]schema.TaskItem, len(items))
+	ok := make([]bool, len(items))
+	var mu sync.Mutex
+	done := 0
+	sem := make(chan struct{}, slots)
+	var wg sync.WaitGroup
+	for i, it := range items {
+		if ctx.Err() != nil || env.Planner.CapReached() {
+			break
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int, it tasks.Item) {
+			defer func() { <-sem; wg.Done() }()
+			seed := 1234
+			req := adapters.GenRequest{
+				Messages:        []adapters.Message{{Role: "user", Content: it.Prompt}},
+				MaxTokens:       it.MaxTokens,
+				Temperature:     0,
+				TopK:            1,
+				Seed:            &seed,
+				DisableThinking: true,
+			}
+			rctx, cancel := context.WithTimeout(ctx, itemTimeout)
+			defer cancel()
+			r, err := completeWithAllowance(rctx, env, req)
+			mu.Lock()
+			defer mu.Unlock()
+			done++
+			env.Emit("item", it.Family, "", done, len(items))
+			if err != nil {
+				if ctx.Err() != nil {
+					return // the whole run was stopped: not a harness error, the item simply did not run
+				}
+				// Harness error (SPEC §8.3): recorded and excluded from the denominator, never scored wrong.
+				results[i], ok[i] = erroredTask(it, err), true
+				return
+			}
+			results[i], ok[i] = gradeTask(it, r, out.ForbiddenTokens), true
+		}(i, it)
+	}
+	wg.Wait()
+
+	for i, r := range results {
+		if ok[i] {
+			out.Items = append(out.Items, r)
+		}
+	}
+	out.Summary = summarize(out.Items)
+	sort.SliceStable(out.Items, func(a, b int) bool {
+		if out.Items[a].Family != out.Items[b].Family {
+			return out.Items[a].Family < out.Items[b].Family
+		}
+		return out.Items[a].Index < out.Items[b].Index
+	})
+	env.Run.Tasks = out
+	return ctx.Err()
+}
+
+func suiteMajor() int {
+	var maj, minr int
+	if _, err := fmt.Sscanf(schema.SuiteVersion, "%d.%d", &maj, &minr); err != nil || maj < 1 {
+		return 1
+	}
+	return maj
+}
+
+func capUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for !utf8.ValidString(s) && len(s) > 0 {
+		s = s[:len(s)-1]
+	}
+	return s
+}

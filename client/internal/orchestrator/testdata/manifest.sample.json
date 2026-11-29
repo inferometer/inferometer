@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "min_client_version": "0.0.0",
+  "suite_version": "1.0.0",
+  "engines": [
+    {
+      "id": "llamacpp-cuda",
+      "engine": "llama.cpp",
+      "backend": "cuda",
+      "platforms": ["linux-amd64", "windows-amd64"],
+      "requires": {"gpu_vendor": "nvidia", "min_driver": "550"},
+      "install": {
+        "kind": "github_release",
+        "repo": "ggml-org/llama.cpp",
+        "pin": "b0000",
+        "bin_path": "build/bin",
+        "assets": [
+          {"platform": "linux-amd64", "name": "llama-b0000-bin-ubuntu-cuda-x64.zip", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+        ]
+      },
+      "launch": "{bin}/llama-server -m {model} --port {port} -c {ctx} -ngl 999 -fa on",
+      "ready": {"http_get": "/health", "expect_status": 200, "timeout_s": 300},
+      "formats": ["gguf"],
+      "flag_map": {"-ngl": "gpu_layers", "-fa": "flash_attn", "-ctk": "kv_cache_type_k"},
+      "grid": [
+        {"name": "flash_attn", "values": [{"label": "on", "args": ""}, {"label": "off", "args": "-fa off"}]},
+        {"name": "kv_cache", "values": [{"label": "f16", "args": ""}, {"label": "q8_0", "args": "-ctk q8_0 -ctv q8_0"}]},
+        {"name": "ubatch", "values": [{"label": "512", "args": ""}, {"label": "2048", "args": "-ub 2048"}]},
+        {"name": "moe", "when": "low_vram", "values": [{"label": "full_offload", "args": ""}, {"label": "experts_cpu", "args": "--cpu-moe"}]}
+      ]
+    },
+    {
+      "id": "llamacpp-system",
+      "engine": "llama.cpp",
+      "install": {"kind": "system"},
+      "launch": "{exe} -m {model} --port {port} -c {ctx}",
+      "ready": {"http_get": "/health", "expect_status": 200, "timeout_s": 300},
+      "formats": ["gguf"]
+    },
+    {
+      "id": "vllm-docker",
+      "engine": "vllm",
+      "backend": "cuda",
+      "platforms": ["linux-amd64"],
+      "requires": {"gpu_vendor": "nvidia"},
+      "install": {"kind": "docker", "image": "vllm/vllm-openai", "pin": "v0.0.0", "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
+      "launch": "--model {model} --port {port} --max-model-len {ctx} --host 0.0.0.0",
+      "ready": {"http_get": "/health", "expect_status": 200, "timeout_s": 600},
+      "formats": ["safetensors"]
+    },
+    {
+      "id": "sglang-venv",
+      "engine": "sglang",
+      "backend": "cuda",
+      "platforms": ["linux-amd64"],
+      "install": {"kind": "pip_venv", "pin": "0.0.0", "packages": ["sglang==0.0.0"]},
+      "launch": "{bin}/python -m sglang.launch_server --model-path {model} --port {port} --context-length {ctx}",
+      "ready": {"http_get": "/health", "expect_status": 200, "timeout_s": 600},
+      "formats": ["safetensors"]
+    }
+  ]
+}

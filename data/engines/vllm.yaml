@@ -1,0 +1,48 @@
+# vLLM (vllm serve <model> / python -m vllm.entrypoints.openai.api_server). Prefix caching default differs by version; only explicit flags are recorded.
+id: "vllm"
+engine: "vllm"
+name: "vLLM"
+repo_url: "https://github.com/vllm-project/vllm"
+core_engine: ""
+backends: ["cuda", "rocm", "cpu", "sycl"]
+formats: ["safetensors"]
+probe: {detect: ["GET /version", "GET /v1/models"], native_timing: "/metrics (Prometheus) deltas", tokenize: "POST /tokenize", notes: "ignore_eos, min_tokens, prompt_logprobs extra params; support for Turing (sm_75) and RDNA4 (gfx1201) must be verified"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["vllm", "serve", "python", "python3"]
+positional_model: true
+bool_style: "argparse BooleanOptionalAction: --enable-prefix-caching / --no-enable-prefix-caching; value form --flag=true also accepted"
+flag_map:
+  "--model": "model_file"
+  "--tensor-parallel-size": "tensor_parallel"
+  "-tp": "tensor_parallel"
+  "--pipeline-parallel-size": "pipeline_parallel"
+  "-pp": "pipeline_parallel"
+  "--quantization": "quantization"
+  "-q": "quantization"
+  "--kv-cache-dtype": "kv_cache_dtype"
+  "--max-num-seqs": "max_num_seqs"
+  "--enable-prefix-caching": "prefix_caching"
+  "--max-model-len": "ctx_size"
+  "--gpu-memory-utilization": "gpu_memory_utilization"
+  "--dtype": "dtype"
+  "--speculative-model": "draft_model"
+  "--speculative-config": "speculative_config"
+  "--enforce-eager": "enforce_eager"
+  "--max-num-batched-tokens": "max_num_batched_tokens"
+  "--enable-chunked-prefill": "chunked_prefill"
+  "--data-parallel-size": "data_parallel"
+  "-dp": "data_parallel"
+  "--enable-expert-parallel": "enable_expert_parallel"
+  "--cpu-offload-gb": "cpu_offload_gb"
+  "--block-size": "block_size"
+  "--swap-space": "swap_space"
+  "--seed": "seed"
+negations:
+  "--no-enable-prefix-caching": "prefix_caching"
+  "--no-enable-chunked-prefill": "chunked_prefill"
+fixed: {}
+value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", gpu_memory_utilization: "float", dtype: "string", draft_model: "path", speculative_config: "string", enforce_eager: "bool", max_num_batched_tokens: "int", chunked_prefill: "bool", data_parallel: "int", enable_expert_parallel: "bool", cpu_offload_gb: "float", attention_backend: "string", block_size: "int", swap_space: "float", num_gpu_blocks_override: "int", seed: "int"}
+repeatable: []
+ignore: ["--host", "--port", "--api-key", "--ssl-keyfile", "--ssl-certfile", "--served-model-name", "--chat-template", "--uds"]
+env_map: {"VLLM_ATTENTION_BACKEND": "attention_backend"}
+implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding"}

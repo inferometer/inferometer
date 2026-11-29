@@ -1,0 +1,93 @@
+package adapters
+
+import "encoding/json"
+
+// Native timing formats selectable via `timings.format` in an engine profile.
+// Add a format: write a parser here and add it to the enum in data/validate.go.
+
+// parseLlamaTimings reads llama.cpp's `timings` object (same shape in native /completion and OAI responses).
+func parseLlamaTimings(raw json.RawMessage) *NativeTimings {
+	var t struct {
+		PromptN       int     `json:"prompt_n"`
+		PromptMs      float64 `json:"prompt_ms"`
+		PromptPerSec  float64 `json:"prompt_per_second"`
+		PredictedN    int     `json:"predicted_n"`
+		PredictedMs   float64 `json:"predicted_ms"`
+		PredictedPerS float64 `json:"predicted_per_second"`
+	}
+	if json.Unmarshal(raw, &t) != nil || (t.PredictedN == 0 && t.PromptN == 0) {
+		return nil
+	}
+	// Note: prompt_n counts only tokens actually evaluated (excludes cache_n reused from the KV cache).
+	return &NativeTimings{PromptTokens: t.PromptN, GenTokens: t.PredictedN, PromptMs: t.PromptMs, GenMs: t.PredictedMs,
+		PPTokPerSec: t.PromptPerSec, TGTokPerSec: t.PredictedPerS}
+}
+
+// parseLMStudioStats reads LM Studio's `stats` object; tokens are filled from usage by completeLMStudioStats.
+func parseLMStudioStats(raw json.RawMessage) *NativeTimings {
+	var st struct {
+		TPS  float64 `json:"tokens_per_second"`
+		TTFT float64 `json:"time_to_first_token"` // seconds
+		Gen  float64 `json:"generation_time"`     // seconds
+	}
+	if json.Unmarshal(raw, &st) != nil || (st.TPS <= 0 && st.TTFT <= 0) {
+		return nil
+	}
+	return &NativeTimings{TGTokPerSec: st.TPS, PromptMs: st.TTFT * 1000, GenMs: st.Gen * 1000}
+}
+
+func completeLMStudioStats(res *GenResult) {
+	nt := res.Native
+	if nt == nil {
+		return
+	}
+	nt.PromptTokens, nt.GenTokens = res.PromptTokens, res.CompletionTokens
+	if nt.PromptMs > 0 { // time_to_first_token approximates prompt processing time
+		nt.PPTokPerSec = float64(nt.PromptTokens) / (nt.PromptMs / 1000)
+	}
+}
+
+// koboldPerf is /api/extra/perf: global last-request timings (racy under concurrency), so it is only
+// attributed to a request whose completion-token count matches. KoboldCpp reports last_process / last_eval as
+// MILLISECONDS PER TOKEN (its own code: total seconds = last_process * last_input_count * 0.001) and, in current
+// versions, the totals in seconds as last_process_time / last_eval_time; the totals are preferred.
+type koboldPerf struct {
+	LastProcess     float64 `json:"last_process"`      // ms per prompt token
+	LastEval        float64 `json:"last_eval"`         // ms per generated token
+	LastProcessTime float64 `json:"last_process_time"` // seconds of prompt processing (total)
+	LastEvalTime    float64 `json:"last_eval_time"`    // seconds of generation (total)
+	LastTokenCount  int     `json:"last_token_count"`
+	LastInputCount  int     `json:"last_input_count"`
+}
+
+func (p koboldPerf) timings(res GenResult) *NativeTimings {
+	if p.LastTokenCount <= 0 || (res.CompletionTokens != 0 && p.LastTokenCount != res.CompletionTokens) {
+		return nil
+	}
+	pp, tg := p.LastProcessTime, p.LastEvalTime // seconds
+	if pp <= 0 && p.LastProcess > 0 {
+		pp = p.LastProcess * float64(p.LastInputCount) / 1000
+	}
+	if tg <= 0 && p.LastEval > 0 {
+		tg = p.LastEval * float64(p.LastTokenCount) / 1000
+	}
+	nt := &NativeTimings{PromptTokens: p.LastInputCount, GenTokens: p.LastTokenCount, PromptMs: pp * 1000, GenMs: tg * 1000}
+	if pp > 0 {
+		nt.PPTokPerSec = float64(p.LastInputCount) / pp
+	}
+	if tg > 0 {
+		nt.TGTokPerSec = float64(p.LastTokenCount) / tg
+	}
+	return nt
+}
+
+// llamaCacheN reads timings.cache_n (prompt tokens reused from the KV cache); nil when the field is absent.
+func llamaCacheN(raw json.RawMessage) *int {
+	var t struct {
+		CacheN *int `json:"cache_n"`
+	}
+	if json.Unmarshal(raw, &t) != nil || t.CacheN == nil || *t.CacheN < 0 {
+		return nil
+	}
+	return t.CacheN
+}

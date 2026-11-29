@@ -1,0 +1,55 @@
+# Release pipeline for the inferometer client (docs/ARCHITECTURE.md §6 "Release signing").
+# Reproducible: -trimpath, empty buildid, commit-time mtimes. Anyone can rebuild a tag and compare hashes.
+version: 2
+project_name: inferometer
+
+before:
+  hooks:
+    - sh -c "cd client && go mod download"
+
+builds:
+  - id: inferometer
+    dir: client
+    main: ./cmd/inferometer
+    binary: inferometer
+    env: [CGO_ENABLED=0]
+    goos: [linux, windows, darwin]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w -buildid=
+      - -X main.version={{ .Version }}
+      - -X github.com/inferometer/inferometer/client/internal/manifest.PublicKeyB64={{ .Env.MANIFEST_PUBKEY_B64 }}
+
+archives:
+  - id: inferometer
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "inferometer_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# Keyless Sigstore signing of the checksum file (GitHub OIDC identity of the release workflow).
+# Verify: cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+#   --certificate-identity-regexp 'https://github.com/.+/inferometer/.github/workflows/release.yml@refs/tags/.+' \
+#   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    certificate: "${artifact}.pem"
+    signature: "${artifact}.sig"
+    args: ["sign-blob", "--yes", "--output-certificate=${certificate}", "--output-signature=${signature}", "${artifact}"]
+
+release:
+  draft: true
+  footer: |
+    Verify downloads: see https://github.com/{{ .Env.GITHUB_REPOSITORY }}#verifying-releases

@@ -1,0 +1,52 @@
+# PolyStrata (VecSzn): MoE installer/engine for consumer GPUs, built on Strata with llama.cpp CUDA kernels; OpenAI-compatible (verify).
+id: "polystrata"
+engine: "polystrata"
+name: "PolyStrata"
+repo_url: "https://github.com/VecSzn/PolyStrata"   # verify URL
+core_engine: "strata"
+relation: "fork"
+backends: ["cuda"]   # verify
+formats: ["gguf"]   # verify
+probe: {detect: ["GET /health service"], native_timing: "verify: llama.cpp-style timings assumed (Strata base)", tokenize: "", notes: "built on Strata; /health service expected to differ from strata"}
+install: null
+# Verified 2026-11-28: PolyStrata serves via serve/server.py --engine strata and runs engine-poly/strata-poly;
+# its /health reports service "strata", so identification relies on the local process.
+process_match: ["(?i)polystrata", "strata-poly"]
+binaries: []
+positional_model: false
+bool_style: ""
+flag_map: {}
+negations: {}
+fixed: {}
+value_types: {}
+repeatable: []
+ignore: []
+env_map: {}
+implies: {}
+
+# UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
+# Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
+api:
+  detected_by: "GET /health service"
+  logprob_semantics: unknown   # verify
+  anthropic_messages_path: /v1/messages   # verify
+  detect:
+    rules:
+      - {get: /health, when: [{path: service, regex: '(?i)poly'}], score: 90}   # verify service string
+      - {get: /health, when: [{path: service, regex: '(?i)strata'}], score: 30}
+  probe:
+    set_model: true
+    sources:
+      - {name: health, get: /health}   # verify
+      - {name: models, get: /v1/models}
+    fields:
+      served_ids: [{from: models, path: "data[*].id"}]
+      n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: false   # verify
+  knobs:
+    disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
+    thinking_always_on: possible
+  timings: {format: llama_cpp_timings}   # verify
+  caps: {max_slots: 0}

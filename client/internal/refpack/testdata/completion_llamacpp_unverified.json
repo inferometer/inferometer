@@ -1,0 +1,882 @@
+{
+ "_note": "UNVERIFIED: hand-written to match the llama.cpp server README /completion shape (completion_probabilities with top_logprobs, post_sampling_probs=false); not captured from a real build.",
+ "content": " theé",
+ "stop_type": "eos",
+ "tokens_predicted": 4,
+ "completion_probabilities": [
+  {
+   "id": 11,
+   "token": " the",
+   "logprob": -0.31,
+   "bytes": [
+    32,
+    116,
+    104,
+    101
+   ],
+   "top_logprobs": [
+    {
+     "id": 11,
+     "token": " the",
+     "logprob": -0.31,
+     "bytes": [
+      32,
+      116,
+      104,
+      101
+     ]
+    },
+    {
+     "id": 1001,
+     "token": " w1",
+     "logprob": -0.81,
+     "bytes": [
+      32,
+      119,
+      49
+     ]
+    },
+    {
+     "id": 1002,
+     "token": " w2",
+     "logprob": -1.31,
+     "bytes": [
+      32,
+      119,
+      50
+     ]
+    },
+    {
+     "id": 1003,
+     "token": " w3",
+     "logprob": -1.81,
+     "bytes": [
+      32,
+      119,
+      51
+     ]
+    },
+    {
+     "id": 1004,
+     "token": " w4",
+     "logprob": -2.31,
+     "bytes": [
+      32,
+      119,
+      52
+     ]
+    },
+    {
+     "id": 1005,
+     "token": " w5",
+     "logprob": -2.81,
+     "bytes": [
+      32,
+      119,
+      53
+     ]
+    },
+    {
+     "id": 1006,
+     "token": " w6",
+     "logprob": -3.31,
+     "bytes": [
+      32,
+      119,
+      54
+     ]
+    },
+    {
+     "id": 1007,
+     "token": " w7",
+     "logprob": -3.81,
+     "bytes": [
+      32,
+      119,
+      55
+     ]
+    },
+    {
+     "id": 1008,
+     "token": " w8",
+     "logprob": -4.31,
+     "bytes": [
+      32,
+      119,
+      56
+     ]
+    },
+    {
+     "id": 1009,
+     "token": " w9",
+     "logprob": -4.81,
+     "bytes": [
+      32,
+      119,
+      57
+     ]
+    },
+    {
+     "id": 1010,
+     "token": " w10",
+     "logprob": -5.31,
+     "bytes": [
+      32,
+      119,
+      49,
+      48
+     ]
+    },
+    {
+     "id": 1011,
+     "token": " w11",
+     "logprob": -5.81,
+     "bytes": [
+      32,
+      119,
+      49,
+      49
+     ]
+    },
+    {
+     "id": 1012,
+     "token": " w12",
+     "logprob": -6.31,
+     "bytes": [
+      32,
+      119,
+      49,
+      50
+     ]
+    },
+    {
+     "id": 1013,
+     "token": " w13",
+     "logprob": -6.81,
+     "bytes": [
+      32,
+      119,
+      49,
+      51
+     ]
+    },
+    {
+     "id": 1014,
+     "token": " w14",
+     "logprob": -7.31,
+     "bytes": [
+      32,
+      119,
+      49,
+      52
+     ]
+    },
+    {
+     "id": 1015,
+     "token": " w15",
+     "logprob": -7.81,
+     "bytes": [
+      32,
+      119,
+      49,
+      53
+     ]
+    },
+    {
+     "id": 1016,
+     "token": " w16",
+     "logprob": -8.31,
+     "bytes": [
+      32,
+      119,
+      49,
+      54
+     ]
+    },
+    {
+     "id": 1017,
+     "token": " w17",
+     "logprob": -8.81,
+     "bytes": [
+      32,
+      119,
+      49,
+      55
+     ]
+    },
+    {
+     "id": 1018,
+     "token": " w18",
+     "logprob": -9.31,
+     "bytes": [
+      32,
+      119,
+      49,
+      56
+     ]
+    },
+    {
+     "id": 1019,
+     "token": " w19",
+     "logprob": -9.81,
+     "bytes": [
+      32,
+      119,
+      49,
+      57
+     ]
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "token": "�",
+   "logprob": -0.9,
+   "bytes": [
+    195
+   ],
+   "top_logprobs": [
+    {
+     "id": 12,
+     "token": "�",
+     "logprob": -0.9,
+     "bytes": [
+      195
+     ]
+    },
+    {
+     "id": 1001,
+     "token": " w1",
+     "logprob": -1.4,
+     "bytes": [
+      32,
+      119,
+      49
+     ]
+    },
+    {
+     "id": 1002,
+     "token": " w2",
+     "logprob": -1.9,
+     "bytes": [
+      32,
+      119,
+      50
+     ]
+    },
+    {
+     "id": 1003,
+     "token": " w3",
+     "logprob": -2.4,
+     "bytes": [
+      32,
+      119,
+      51
+     ]
+    },
+    {
+     "id": 1004,
+     "token": " w4",
+     "logprob": -2.9,
+     "bytes": [
+      32,
+      119,
+      52
+     ]
+    },
+    {
+     "id": 1005,
+     "token": " w5",
+     "logprob": -3.4,
+     "bytes": [
+      32,
+      119,
+      53
+     ]
+    },
+    {
+     "id": 1006,
+     "token": " w6",
+     "logprob": -3.9,
+     "bytes": [
+      32,
+      119,
+      54
+     ]
+    },
+    {
+     "id": 1007,
+     "token": " w7",
+     "logprob": -4.4,
+     "bytes": [
+      32,
+      119,
+      55
+     ]
+    },
+    {
+     "id": 1008,
+     "token": " w8",
+     "logprob": -4.9,
+     "bytes": [
+      32,
+      119,
+      56
+     ]
+    },
+    {
+     "id": 1009,
+     "token": " w9",
+     "logprob": -5.4,
+     "bytes": [
+      32,
+      119,
+      57
+     ]
+    },
+    {
+     "id": 1010,
+     "token": " w10",
+     "logprob": -5.9,
+     "bytes": [
+      32,
+      119,
+      49,
+      48
+     ]
+    },
+    {
+     "id": 1011,
+     "token": " w11",
+     "logprob": -6.4,
+     "bytes": [
+      32,
+      119,
+      49,
+      49
+     ]
+    },
+    {
+     "id": 1012,
+     "token": " w12",
+     "logprob": -6.9,
+     "bytes": [
+      32,
+      119,
+      49,
+      50
+     ]
+    },
+    {
+     "id": 1013,
+     "token": " w13",
+     "logprob": -7.4,
+     "bytes": [
+      32,
+      119,
+      49,
+      51
+     ]
+    },
+    {
+     "id": 1014,
+     "token": " w14",
+     "logprob": -7.9,
+     "bytes": [
+      32,
+      119,
+      49,
+      52
+     ]
+    },
+    {
+     "id": 1015,
+     "token": " w15",
+     "logprob": -8.4,
+     "bytes": [
+      32,
+      119,
+      49,
+      53
+     ]
+    },
+    {
+     "id": 1016,
+     "token": " w16",
+     "logprob": -8.9,
+     "bytes": [
+      32,
+      119,
+      49,
+      54
+     ]
+    },
+    {
+     "id": 1017,
+     "token": " w17",
+     "logprob": -9.4,
+     "bytes": [
+      32,
+      119,
+      49,
+      55
+     ]
+    },
+    {
+     "id": 1018,
+     "token": " w18",
+     "logprob": -9.9,
+     "bytes": [
+      32,
+      119,
+      49,
+      56
+     ]
+    },
+    {
+     "id": 1019,
+     "token": " w19",
+     "logprob": -10.4,
+     "bytes": [
+      32,
+      119,
+      49,
+      57
+     ]
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "token": "�",
+   "logprob": -1.1,
+   "bytes": [
+    169
+   ],
+   "top_logprobs": [
+    {
+     "id": 13,
+     "token": "�",
+     "logprob": -1.1,
+     "bytes": [
+      169
+     ]
+    },
+    {
+     "id": 1001,
+     "token": " w1",
+     "logprob": -1.6,
+     "bytes": [
+      32,
+      119,
+      49
+     ]
+    },
+    {
+     "id": 1002,
+     "token": " w2",
+     "logprob": -2.1,
+     "bytes": [
+      32,
+      119,
+      50
+     ]
+    },
+    {
+     "id": 1003,
+     "token": " w3",
+     "logprob": -2.6,
+     "bytes": [
+      32,
+      119,
+      51
+     ]
+    },
+    {
+     "id": 1004,
+     "token": " w4",
+     "logprob": -3.1,
+     "bytes": [
+      32,
+      119,
+      52
+     ]
+    },
+    {
+     "id": 1005,
+     "token": " w5",
+     "logprob": -3.6,
+     "bytes": [
+      32,
+      119,
+      53
+     ]
+    },
+    {
+     "id": 1006,
+     "token": " w6",
+     "logprob": -4.1,
+     "bytes": [
+      32,
+      119,
+      54
+     ]
+    },
+    {
+     "id": 1007,
+     "token": " w7",
+     "logprob": -4.6,
+     "bytes": [
+      32,
+      119,
+      55
+     ]
+    },
+    {
+     "id": 1008,
+     "token": " w8",
+     "logprob": -5.1,
+     "bytes": [
+      32,
+      119,
+      56
+     ]
+    },
+    {
+     "id": 1009,
+     "token": " w9",
+     "logprob": -5.6,
+     "bytes": [
+      32,
+      119,
+      57
+     ]
+    },
+    {
+     "id": 1010,
+     "token": " w10",
+     "logprob": -6.1,
+     "bytes": [
+      32,
+      119,
+      49,
+      48
+     ]
+    },
+    {
+     "id": 1011,
+     "token": " w11",
+     "logprob": -6.6,
+     "bytes": [
+      32,
+      119,
+      49,
+      49
+     ]
+    },
+    {
+     "id": 1012,
+     "token": " w12",
+     "logprob": -7.1,
+     "bytes": [
+      32,
+      119,
+      49,
+      50
+     ]
+    },
+    {
+     "id": 1013,
+     "token": " w13",
+     "logprob": -7.6,
+     "bytes": [
+      32,
+      119,
+      49,
+      51
+     ]
+    },
+    {
+     "id": 1014,
+     "token": " w14",
+     "logprob": -8.1,
+     "bytes": [
+      32,
+      119,
+      49,
+      52
+     ]
+    },
+    {
+     "id": 1015,
+     "token": " w15",
+     "logprob": -8.6,
+     "bytes": [
+      32,
+      119,
+      49,
+      53
+     ]
+    },
+    {
+     "id": 1016,
+     "token": " w16",
+     "logprob": -9.1,
+     "bytes": [
+      32,
+      119,
+      49,
+      54
+     ]
+    },
+    {
+     "id": 1017,
+     "token": " w17",
+     "logprob": -9.6,
+     "bytes": [
+      32,
+      119,
+      49,
+      55
+     ]
+    },
+    {
+     "id": 1018,
+     "token": " w18",
+     "logprob": -10.1,
+     "bytes": [
+      32,
+      119,
+      49,
+      56
+     ]
+    },
+    {
+     "id": 1019,
+     "token": " w19",
+     "logprob": -10.6,
+     "bytes": [
+      32,
+      119,
+      49,
+      57
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "token": "",
+   "logprob": -0.2,
+   "bytes": [],
+   "top_logprobs": [
+    {
+     "id": 2,
+     "token": "",
+     "logprob": -0.2,
+     "bytes": []
+    },
+    {
+     "id": 1001,
+     "token": " w1",
+     "logprob": -0.7,
+     "bytes": [
+      32,
+      119,
+      49
+     ]
+    },
+    {
+     "id": 1002,
+     "token": " w2",
+     "logprob": -1.2,
+     "bytes": [
+      32,
+      119,
+      50
+     ]
+    },
+    {
+     "id": 1003,
+     "token": " w3",
+     "logprob": -1.7,
+     "bytes": [
+      32,
+      119,
+      51
+     ]
+    },
+    {
+     "id": 1004,
+     "token": " w4",
+     "logprob": -2.2,
+     "bytes": [
+      32,
+      119,
+      52
+     ]
+    },
+    {
+     "id": 1005,
+     "token": " w5",
+     "logprob": -2.7,
+     "bytes": [
+      32,
+      119,
+      53
+     ]
+    },
+    {
+     "id": 1006,
+     "token": " w6",
+     "logprob": -3.2,
+     "bytes": [
+      32,
+      119,
+      54
+     ]
+    },
+    {
+     "id": 1007,
+     "token": " w7",
+     "logprob": -3.7,
+     "bytes": [
+      32,
+      119,
+      55
+     ]
+    },
+    {
+     "id": 1008,
+     "token": " w8",
+     "logprob": -4.2,
+     "bytes": [
+      32,
+      119,
+      56
+     ]
+    },
+    {
+     "id": 1009,
+     "token": " w9",
+     "logprob": -4.7,
+     "bytes": [
+      32,
+      119,
+      57
+     ]
+    },
+    {
+     "id": 1010,
+     "token": " w10",
+     "logprob": -5.2,
+     "bytes": [
+      32,
+      119,
+      49,
+      48
+     ]
+    },
+    {
+     "id": 1011,
+     "token": " w11",
+     "logprob": -5.7,
+     "bytes": [
+      32,
+      119,
+      49,
+      49
+     ]
+    },
+    {
+     "id": 1012,
+     "token": " w12",
+     "logprob": -6.2,
+     "bytes": [
+      32,
+      119,
+      49,
+      50
+     ]
+    },
+    {
+     "id": 1013,
+     "token": " w13",
+     "logprob": -6.7,
+     "bytes": [
+      32,
+      119,
+      49,
+      51
+     ]
+    },
+    {
+     "id": 1014,
+     "token": " w14",
+     "logprob": -7.2,
+     "bytes": [
+      32,
+      119,
+      49,
+      52
+     ]
+    },
+    {
+     "id": 1015,
+     "token": " w15",
+     "logprob": -7.7,
+     "bytes": [
+      32,
+      119,
+      49,
+      53
+     ]
+    },
+    {
+     "id": 1016,
+     "token": " w16",
+     "logprob": -8.2,
+     "bytes": [
+      32,
+      119,
+      49,
+      54
+     ]
+    },
+    {
+     "id": 1017,
+     "token": " w17",
+     "logprob": -8.7,
+     "bytes": [
+      32,
+      119,
+      49,
+      55
+     ]
+    },
+    {
+     "id": 1018,
+     "token": " w18",
+     "logprob": -9.2,
+     "bytes": [
+      32,
+      119,
+      49,
+      56
+     ]
+    },
+    {
+     "id": 1019,
+     "token": " w19",
+     "logprob": -9.7,
+     "bytes": [
+      32,
+      119,
+      49,
+      57
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,80 @@
+# LM Studio (lms CLI). gpu_layers is a string here (off|max|ratio), not an int layer count.
+id: "lmstudio"
+engine: "lmstudio"
+name: "LM Studio"
+repo_url: "https://github.com/lmstudio-ai/lms"
+core_engine: "llamacpp"
+relation: "wrapper"
+backends: ["cuda", "rocm", "vulkan", "metal", "cpu"]
+formats: ["gguf", "mlx"]
+probe: {detect: ["GET /api/v0/models"], native_timing: "/api/v0/chat/completions stats", tokenize: "", notes: "runtime field reveals underlying llama.cpp/MLX version; MLX runtime is a separate engine (mlx-lm) - verify core_engine for MLX models"}
+install: null  # comparative mode (BENCHMARK_SPEC §11) fills this in later
+binaries: ["lms", "load", "server", "start", "get", "unload"]
+positional_model: true
+bool_style: "CLI: --gpu takes off|max|0-1 ratio; most settings are GUI-only"
+flag_map:
+  "--gpu": "gpu_layers"
+  "--context-length": "ctx_size"
+  "-c": "ctx_size"
+  "--identifier": "identifier"
+  "--ttl": "ttl"
+negations: {}
+fixed: {}
+value_types: {gpu_layers: "string", ctx_size: "int", identifier: "string", ttl: "int"}
+repeatable: []
+ignore: ["--port", "--host"]
+env_map: {}
+implies: {}
+
+# Declarative client profile (see README.md "api:").
+api:
+  detected_by: "GET /api/v0/models"
+  logprob_semantics: unknown
+  detect:
+    rules:
+      - {get: /api/v0/models, when: [{path: "data[*].max_context_length", exists: true}], score: 90}
+      - {get: /api/v0/models, score: 60}
+  probe:
+    set_model: true
+    sources:
+      - name: models
+        get: /api/v0/models
+        required: true
+        select:   # the requested model, else the first loaded LLM, else the first LLM
+          path: data
+          skip: [{path: type, equals: embeddings}]
+          prefer: [{path: state, equals: loaded}]
+          id_path: id
+    # The runtime (llama.cpp / MLX build) is only reported in completion responses: send a 1-token request.
+    request_if: {source: models, when: [{path: state, equals: loaded}]}
+    fields:
+      served_ids: [{from: models, path: id}]
+      lmstudio_quant: [{from: models, path: quantization}]
+      gguf_arch: [{from: models, path: arch}]
+      gguf_file_type: [{from: models, path: quantization}]
+      gguf_context_length: [{from: models, path: max_context_length}]
+      n_ctx: [{from: models, path: loaded_context_length}]
+      backend:   # from runtime names like llama.cpp-win-x86_64-nvidia-cuda12-avx2
+        - from: runtime
+          path: name
+          map:
+            - {match: '(?i)cuda', value: cuda}
+            - {match: '(?i)rocm|hip', value: rocm}
+            - {match: '(?i)vulkan', value: vulkan}
+            - {match: '(?i)metal', value: metal}
+            - {match: '(?i)sycl', value: sycl}
+            - {match: '(?i)cpu', value: cpu}
+      raw:
+        arch: [{from: models, path: arch}]
+        publisher: [{from: models, path: publisher}]
+        compatibility_type: [{from: models, path: compatibility_type}]
+        state: [{from: models, path: state}]
+  endpoints:
+    chat_prefix: /api/v0
+    raw_completions: true
+  timings: {format: lmstudio_stats}   # stats{tokens_per_second,time_to_first_token,generation_time} on the final chunk
+  runtime: {chunk_field: runtime, name_path: name, version_path: version}
+  wrapper_chain:
+    - {name: lmstudio}
+    - {from_runtime: true}
+  caps: {logprobs: true, json_schema: true, tools: true}

@@ -1,0 +1,142 @@
+package upload
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/user"
+	"regexp"
+	"strings"
+
+	"github.com/inferometer/inferometer/schema"
+)
+
+// ScrubOptions lists values that must never leave the machine.
+type ScrubOptions struct {
+	Hostname string   // machine hostname
+	Username string   // login name
+	Secrets  []string // API keys etc.; removed verbatim
+	Endpoint string   // engine endpoint URL; removed verbatim
+}
+
+// DefaultScrubOptions fills hostname and username from the environment.
+func DefaultScrubOptions() ScrubOptions {
+	var o ScrubOptions
+	o.Hostname, _ = os.Hostname()
+	if u, err := user.Current(); err == nil {
+		o.Username = u.Username
+		if i := strings.LastIndexAny(o.Username, `\/`); i >= 0 { // DOMAIN\user
+			o.Username = o.Username[i+1:]
+		}
+	}
+	if o.Username == "" {
+		o.Username = os.Getenv("USER")
+	}
+	if o.Username == "" {
+		o.Username = os.Getenv("USERNAME")
+	}
+	return o
+}
+
+const redacted = "<redacted>"
+
+var (
+	pathRe     = regexp.MustCompile(`(^|[\s=("'\[,])((?:~|[A-Za-z]:)?[/\\][^\s"')\],;]+)`)
+	localURLRe = regexp.MustCompile(`https?://(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|[A-Za-z0-9.-]+\.(?:local|lan|internal))(?::\d+)?[^\s"')]*`)
+	keyRe      = regexp.MustCompile(`(?i)\b(?:sk-[A-Za-z0-9_-]{16,}|bearer\s+[A-Za-z0-9._~+/=-]{8,})`)
+)
+
+func (o ScrubOptions) literals() []*regexp.Regexp {
+	var res []*regexp.Regexp
+	for _, s := range []string{o.Hostname, o.Username} {
+		s = strings.TrimSpace(s)
+		if len(s) < 2 || strings.EqualFold(s, "localhost") {
+			continue
+		}
+		res = append(res, regexp.MustCompile(`(?i)(?:^|\b|_)`+regexp.QuoteMeta(s)+`(?:\b|_|$)`))
+	}
+	return res
+}
+
+// scrubString applies every rule to one string; ok reports whether it changed.
+func (o ScrubOptions) scrubString(s string, lits []*regexp.Regexp) string {
+	for _, sec := range append([]string{o.Endpoint}, o.Secrets...) {
+		if len(sec) >= 4 {
+			s = strings.ReplaceAll(s, sec, redacted)
+		}
+	}
+	s = keyRe.ReplaceAllString(s, redacted)
+	s = localURLRe.ReplaceAllString(s, redacted)
+	s = pathRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := pathRe.FindStringSubmatch(m)
+		p := strings.ReplaceAll(sub[2], `\`, "/")
+		base := p[strings.LastIndex(p, "/")+1:]
+		if base == "" {
+			base = "<path>"
+		}
+		return sub[1] + base
+	})
+	for _, re := range lits {
+		s = re.ReplaceAllStringFunc(s, func(m string) string {
+			pre, post := "", ""
+			if strings.HasPrefix(m, "_") {
+				pre = "_"
+			}
+			if strings.HasSuffix(m, "_") && len(m) > 1 {
+				post = "_"
+			}
+			return pre + redacted + post
+		})
+	}
+	return s
+}
+
+func (o ScrubOptions) walk(v any, lits []*regexp.Regexp, n *int) any {
+	switch t := v.(type) {
+	case string:
+		out := o.scrubString(t, lits)
+		if out != t {
+			*n++
+		}
+		return out
+	case []any:
+		for i := range t {
+			t[i] = o.walk(t[i], lits, n)
+		}
+		return t
+	case map[string]any:
+		for k, x := range t {
+			t[k] = o.walk(x, lits, n)
+		}
+		return t
+	}
+	return v
+}
+
+// Scrub returns a copy of run with every string field cleaned of hostnames, usernames, absolute
+// paths (reduced to base names), local/private URLs, the endpoint and secrets. The second result
+// is the number of strings that were modified. The input is not changed.
+func Scrub(run *schema.Run, o ScrubOptions) (*schema.Run, int, error) {
+	raw, err := json.Marshal(run)
+	if err != nil {
+		return nil, 0, fmt.Errorf("encoding run: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return nil, 0, fmt.Errorf("decoding run: %w", err)
+	}
+	n := 0
+	generic = o.walk(generic, o.literals(), &n)
+	raw, err = json.Marshal(generic)
+	if err != nil {
+		return nil, 0, err
+	}
+	var out schema.Run
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, 0, fmt.Errorf("re-decoding scrubbed run: %w", err)
+	}
+	return &out, n, nil
+}

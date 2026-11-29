@@ -1,0 +1,84 @@
+# Inferometer
+
+A crowd-sourced benchmark for **LLM inference engines**: llama.cpp, vLLM, Ollama, LM Studio, SGLang, Strata,
+RustingStrata and many more. It measures speed (prefill, decode, long context, concurrency), resource use and
+**how faithfully each engine runs the model**, across all kinds of hardware.
+
+You never have to download a model for us. The benchmark talks to the engine you already run.
+
+This repository is the open benchmark: the `inferometer` client, the test suite, the result schema, the hardware/model/engine
+catalog and the methodology ([`docs/BENCHMARK_SPEC.md`](docs/BENCHMARK_SPEC.md)), so every result can be audited. Rankings,
+results and downloads are on the website: **https://inferometer.fyi**.
+
+## Please run all three parts if you can
+
+Each part answers a different question. The data is most useful when the same machine contributes all three.
+
+| # | Command | Time | Needs | What it gives everyone |
+|---|---|---|---|---|
+| 1 | `inferometer run --endpoint http://127.0.0.1:8080` | ~15 min | Your engine, already running | Speed and quality of *your* setup, compared with everyone on similar hardware |
+| 2 | `inferometer compare --model ./model.gguf` | ~15 min per engine | The model file on disk | **The cleanest engine-vs-engine data there is**: same machine, same file, every engine. This drives the engine rankings. |
+| 3 | `inferometer refpack build --model ./model.gguf --compare` | minutes (quants) to hours (big full-precision models) | The model file and enough RAM, VRAM or disk (checked before it starts) | **Reference data for accuracy.** It lets everyone measure how much accuracy their engine and quant lose, and your own compare runs are scored right away. |
+
+**If you only have time for one, run part 1. If you can, run part 2. If you have a beefy machine and an evening, run part 3.**
+Part 3 is always opt-in and never runs as part of the standard benchmark. It checks your free RAM, VRAM and disk first and picks a
+plan (CPU, GPU or disk offload), or tells you it won't fit.
+
+### Why part 3 matters
+Accuracy needs a ground truth. A *reference pack* records what the model's next-token probabilities look like when it runs
+faithfully. Each pack comes in one of two flavours:
+- **file pack:** for a specific quant file, built with the llama.cpp CPU reference. It is cheap, and anyone with the GGUF can build one.
+- **base pack:** for the official full-precision weights, built with Hugging Face `transformers`. It is expensive and very valuable.
+
+A pack becomes canonical once several independent machines produce matching ones. No single person, including engine authors,
+can define "correct".
+
+## Quick start
+
+```sh
+# 1. your engine, as you normally run it
+inferometer run --endpoint http://127.0.0.1:8080 --upload
+
+# engines that need a key
+INFEROMETER_API_KEY=... inferometer run --endpoint http://127.0.0.1:8080
+```
+
+After each run you're asked for the engine's source repository. If you run a **fork**, paste its URL, so fork results are
+shown separately instead of being mixed into upstream.
+
+## Privacy
+- Uploading is opt-in, and you see a preview of exactly what will be sent.
+- No hostnames, usernames, file paths, serial numbers, API keys or endpoint URLs are uploaded.
+- `inferometer delete <id>` fully deletes a run within 24 h. After that, deletion strips everything identifying, and the anonymous
+  numbers stay in the aggregates, marked as withdrawn.
+
+### Remote engines
+If the engine runs on another machine (a server, cloud GPU, or SSH tunnel), say so when asked, or pass `--engine-local no`.
+This machine's hardware is then **not** attached. Run `inferometer detect --json > hw.json` on the engine host and pass
+`--hardware hw.json` so the run counts in the hardware rankings.
+
+### Process inspection is opt-in
+For a local engine, the client can identify the engine (for example, PolyStrata reports itself as "strata" over HTTP) and its
+fork, branch and tag by looking at the process serving the port and the git checkout it runs from. It only does this if you say
+yes or pass `--inspect-process`. It is read-only, and everything it finds appears in the upload preview.
+
+## Verifying releases
+Builds are reproducible, and `checksums.txt` is signed with Sigstore by the release workflow:
+```sh
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity-regexp 'https://github.com/.+/inferometer/.github/workflows/release.yml@refs/tags/.+' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+sha256sum -c checksums.txt --ignore-missing
+gh attestation verify inferometer_*_linux_amd64.tar.gz --repo inferometer/inferometer
+```
+
+## Repository layout
+`client/` benchmark CLI · `suite/` prompts and generated tasks · `schema/` result format (the contract with the service) ·
+`data/` GPU/CPU/model/engine catalog (engine YAML profiles: add your engine without writing code) ·
+`refpacks/` reference-pack builder · `helpers/ibgpu/` GPU bandwidth helper · `docs/BENCHMARK_SPEC.md` methodology.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to build and test.
+
+## License
+This repository is released under the **MIT License** (see [`LICENSE`](LICENSE)). The Inferometer website and the dataset of
+uploaded results are operated separately; see https://inferometer.fyi for the data terms. By uploading a run you agree to them.

@@ -1,0 +1,145 @@
+package runner
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/prompt"
+	"github.com/inferometer/inferometer/schema"
+)
+
+// TelemetrySampler is wired by the coordinator to the telemetry package.
+type TelemetrySampler interface {
+	SetPhase(id string)
+	SetTokens(phase string, n int)
+}
+
+// Event is a progress notification (printed as a live line by the CLI).
+type Event struct {
+	Kind    string // "start" | "item" | "end"
+	Phase   string
+	Name    string
+	Msg     string
+	Done    int
+	Total   int
+	Elapsed time.Duration // since run start
+	Budget  time.Duration // phase budget (incl. rollover)
+}
+
+// Phase is a pluggable benchmark phase. P1/P5/P6/P7 are supplied by other packages.
+type Phase interface {
+	ID() string
+	Run(ctx context.Context, env *Env) error
+}
+
+// Env is the shared state handed to phases.
+type Env struct {
+	Adapter  adapters.Adapter
+	Prompts  *prompt.Builder
+	Clock    Clock
+	Run      *schema.Run
+	RunID    string
+	Planner  *Planner
+	Profile  ProfileDef
+	Progress func(Event)
+	Tele     TelemetrySampler
+	// Loader reads the engine's load counters (nil = the engine exposes none: points are stored with
+	// contamination_check "unavailable"). Set by the runner from the adapter.
+	Loader adapters.LoadReader
+	// GPUCheck counts other GPU compute processes (BENCHMARK_SPEC §2.1); nil = not checked.
+	GPUCheck func(ctx context.Context, hw *schema.Hardware, when string)
+
+	NCtx, Slots, ModelMax int
+
+	busy *busyAdapter
+
+	phase string
+	seq   atomic.Int64
+}
+
+// CurrentPhase is the id of the running phase.
+func (e *Env) CurrentPhase() string { return e.phase }
+
+// NextNonce returns a fresh `[run <uuid> item <n>]` line.
+func (e *Env) NextNonce() string { return prompt.NonceLine(e.RunID, int(e.seq.Add(1))) }
+
+// Emit reports progress.
+func (e *Env) Emit(kind, name, msg string, done, total int) {
+	if e.Progress == nil {
+		return
+	}
+	e.Progress(Event{Kind: kind, Phase: e.phase, Name: name, Msg: msg, Done: done, Total: total,
+		Elapsed: e.Planner.Elapsed(), Budget: e.Planner.PhaseBudget()})
+}
+
+// BuildPrompt builds a prompt of ~tokens with a fresh nonce; also returns the estimated token count.
+func (e *Env) BuildPrompt(ctx context.Context, tokens int, kind string) (string, int, error) {
+	return e.Prompts.Build(ctx, e.Adapter, tokens, e.NextNonce(), kind)
+}
+
+// Generate builds a prompt of promptTokens, requests gen tokens and returns the raw result.
+func (e *Env) Generate(ctx context.Context, promptTokens, gen int) (adapters.GenResult, int, error) {
+	text, est, err := e.BuildPrompt(ctx, promptTokens, "prose")
+	if err != nil {
+		return adapters.GenResult{}, 0, err
+	}
+	return e.Send(ctx, text, est, gen)
+}
+
+// Send issues a built prompt as a fixed-length generation.
+func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
+	req := prompt.Request(e.Adapter, text, gen)
+	req.CacheSalt = fmt.Sprintf("%s-%d", e.RunID, e.seq.Add(1)) // unique per request: prefix caches must miss (SPEC §5)
+	var fl *flight
+	if p, ok := ctx.Value(peakKey{}).(*peakTracker); ok {
+		fl = &flight{p: p}
+		req.OnFirstToken = fl.start
+	}
+	res, err := e.Adapter.Complete(ctx, req)
+	if fl != nil {
+		if err == nil {
+			fl.start() // engines that never signalled a first chunk: served by the time the reply is complete
+		}
+		fl.finish()
+	}
+	if err != nil {
+		return res, est, err
+	}
+	if e.Tele != nil {
+		e.Tele.SetTokens(e.phase, completionTokens(res))
+	}
+	return res, est, nil
+}
+
+// sleep waits d on the run clock's time base.
+func (e *Env) sleep(ctx context.Context, d time.Duration) error {
+	if s, ok := e.Clock.(Sleeper); ok {
+		return s.Sleep(ctx, d)
+	}
+	return sleepReal(ctx, d)
+}
+
+// SkipTests records skips (Skip entries + placeholder results) for the given result ids of kind.
+func (e *Env) SkipTests(kind string, it Item, reason string) {
+	r := reason
+	for _, t := range it.Tests {
+		e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: t, Reason: reason})
+	}
+	switch kind {
+	case "conc":
+		e.Run.Concurrency = append(e.Run.Concurrency, schema.ConcurrencyResult{C: it.Conc, Skipped: &r})
+	case "scenario":
+		e.Run.Scenarios = append(e.Run.Scenarios, schema.ScenarioResult{ID: it.ID, Metrics: map[string]float64{}, Skipped: &r})
+	default:
+		for _, t := range it.Tests {
+			e.Run.Perf = append(e.Run.Perf, schema.PerfResult{
+				Test: t, Depth: it.Depth, Reps: []schema.Rep{}, TimingSource: "client", Skipped: &r})
+		}
+	}
+}
+
+// ErrNeedCalibration etc. are not needed; keep errors descriptive.
+func wrap(what string, err error) error { return fmt.Errorf("%s: %w", what, err) }

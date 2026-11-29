@@ -1,0 +1,237 @@
+// Package adapters talks to inference engines. One file per engine implements Adapter.
+// See docs/ARCHITECTURE.md §4.2 and docs/BENCHMARK_SPEC.md §2.2, §5, §6.1.
+package adapters
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/inferometer/inferometer/schema"
+)
+
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+	// ToolCalls (assistant turns) and ToolCallID (role "tool" turns) carry the OpenAI tool-call structure used by
+	// the chat-template checks (BENCHMARK_SPEC §8.4). Only for engines with Caps.Tools.
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+// ToolCall is one OpenAI-style function call in an assistant message. Arguments is a JSON string.
+type ToolCall struct {
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+type ToolFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// GenRequest is engine-neutral; adapters translate it to native params.
+type GenRequest struct {
+	Raw      bool // true: /v1/completions with Prompt; false: chat with Messages
+	Prompt   string
+	Messages []Message
+	// Tools are OpenAI tool definitions ({"type":"function","function":{...}}), chat mode only (needs Caps.Tools).
+	Tools []any
+
+	MaxTokens   int
+	MinTokens   int  // 0 = unset; used where supported
+	IgnoreEOS   bool // used where supported
+	Temperature float64
+	TopK        int // 0 = engine default; 1 = greedy
+	TopP        float64
+	Seed        *int
+
+	Logprobs       bool
+	TopLogprobs    int // top-k alternatives per generated position
+	PromptLogprobs int // >0: request logprobs of prompt tokens (teacher forcing), if Caps.PromptLogprobs
+	Echo           bool
+
+	// AssistantPrefix (chat mode only, needs Caps.AssistantPrefill): the OAI client appends it as a trailing
+	// assistant message so the engine continues that text (assistant prefill). The profile knob
+	// knobs.assistant_prefill adds the engine-specific body fields (e.g. continue_final_message).
+	AssistantPrefix string
+
+	NoCache   bool   // disable prompt caching where the engine supports a toggle
+	CacheSalt string // per-request prefix-cache salt where supported (vLLM cache_salt); "" = unset
+	// KeepSpecialTokens asks the engine not to strip special tokens from the stream (vLLM/SGLang
+	// skip_special_tokens:false). Perf requests set it (BENCHMARK_SPEC §5, suite 1.3).
+	KeepSpecialTokens bool
+	// SoloRequest says this is the only request in flight, so an adapter may attribute engine-global
+	// counters (vLLM prefix-cache hits) to it when the response carries no per-request cached-token count.
+	SoloRequest bool
+	// OnFirstToken, when set, is called once when the first content or reasoning chunk arrives, i.e. when the
+	// engine has started serving this request (the runner counts in-flight streams from this point, §6.4).
+	OnFirstToken    func()
+	ResponseFormat  json.RawMessage // OpenAI response_format, passed through
+	DisableThinking bool            // best-effort: chat_template_kwargs / reasoning_effort / "/no_think"
+	Extra           map[string]any  // passed through verbatim into the request body
+}
+
+type TokenTop struct {
+	Token   string
+	Logprob float64
+	Top     []schema.TokenLogprob
+}
+
+type NativeTimings struct {
+	PromptTokens int
+	GenTokens    int
+	PromptMs     float64
+	GenMs        float64
+	PPTokPerSec  float64
+	TGTokPerSec  float64
+}
+
+// Finished reports whether the response carries an end-of-stream signal (a finish reason or a clean end).
+func (r GenResult) Finished() bool { return r.FinishReason != "" || r.StreamEnded }
+
+// GenResult carries text, usage and raw timing marks. Derived metrics are computed by the runner.
+type GenResult struct {
+	Text string
+	// Reasoning is the reasoning/thinking text the engine returned in its own field (reasoning_content, reasoning,
+	// thinking). It is never part of Text. Non-empty Reasoning with empty Text is "answer in reasoning" (§8.3).
+	Reasoning    string
+	FinishReason string
+	// StreamEnded is true when the stream ended the way the protocol says it should: [DONE], a finish_reason, an
+	// Ollama done chunk, or a complete non-streaming body. A stream that just stops after partial text has neither
+	// a FinishReason nor StreamEnded: it is truncated (BENCHMARK_SPEC §8.3).
+	StreamEnded      bool
+	PromptTokens     int // from usage (engine-reported)
+	CompletionTokens int
+	ReasoningTokens  int
+
+	T0     time.Time   // request sent
+	TFirst time.Time   // first content token chunk received
+	TLast  time.Time   // last token chunk received
+	Chunks []ChunkMark // arrival time + tokens in chunk (estimated 1 if unknown)
+
+	Native *NativeTimings
+	// CachedTokens is the engine-reported number of prompt tokens served from a cache (llama.cpp timings.cache_n,
+	// usage.prompt_tokens_details.cached_tokens, vLLM prefix-cache counter delta). nil = the engine reports none
+	// ("unverified"); 0 = verified miss.
+	CachedTokens   *int
+	Logprobs       []TokenTop // generated positions
+	PromptLogprobs []TokenTop // prompt positions, when requested and supported
+}
+
+// Load is a snapshot of how busy an engine is (BENCHMARK_SPEC §6.4, §6.6). Each part is valid only when its Have
+// flag is set; an engine that exposes nothing has no LoadReader at all.
+type Load struct {
+	Running, Waiting int  // requests currently running / queued
+	HaveGauges       bool // Running and Waiting are meaningful
+	Requests         float64
+	HaveRequests     bool // Requests is a monotonic count of finished requests
+	GenTokens        float64
+	HaveTokens       bool // GenTokens is a monotonic count of generated tokens (used when no request counter exists)
+	// Stamp changes whenever the engine did work that is otherwise invisible (Ollama /api/ps expires_at moves on
+	// every finished request). Only compared for equality between two reads; "" = none.
+	Stamp string
+}
+
+// HasCounters reports whether two Loads can be diffed to detect foreign traffic.
+func (l Load) HasCounters() bool { return l.HaveRequests || l.HaveTokens }
+
+// LoadReader is implemented by adapters whose engine exposes load counters. Reads are cheap GETs; an error
+// means "unavailable right now" and callers fail soft.
+type LoadReader interface {
+	Load(ctx context.Context) (Load, error)
+}
+
+// LoadAvailability is implemented by LoadReaders that may have no counters at all (a declarative engine without
+// a `load:` section). HasLoad false means "no counters": the runner then skips idle waits and foreign-traffic
+// checks up front instead of probing.
+type LoadAvailability interface {
+	HasLoad() bool
+}
+
+// LoaderFor returns a as a LoadReader, or nil when it has none or declares it has no counters.
+func LoaderFor(a Adapter) LoadReader {
+	lr, ok := a.(LoadReader)
+	if !ok {
+		return nil
+	}
+	if av, ok := a.(LoadAvailability); ok && !av.HasLoad() {
+		return nil
+	}
+	return lr
+}
+
+type ChunkMark struct {
+	At     time.Time
+	Tokens int
+}
+
+type Caps struct {
+	RawCompletions    bool
+	Tokenize          bool
+	Logprobs          bool
+	PromptLogprobs    bool
+	Echo              bool
+	AssistantPrefill  bool // engine continues a trailing assistant message (profile knob assistant_prefill)
+	IgnoreEOS         bool
+	MinTokens         bool
+	JSONSchema        bool
+	CachePromptToggle bool
+	NativeTimings     bool
+	Tools             bool // chat messages may carry tool calls/results (declared by the engine profile; the engine may still reject)
+	MaxSlots          int  // 0 = unknown
+	// LogprobSemantics: "raw" | "post_sampling" | "unknown" (ARCHITECTURE §7)
+	LogprobSemantics string
+}
+
+type Adapter interface {
+	Name() string
+	// Detect returns 0..100 confidence that baseURL is served by this engine.
+	Detect(ctx context.Context) (int, error)
+	// Probe fills engine + model metadata (BENCHMARK_SPEC §2.2, §2.3).
+	Probe(ctx context.Context) (schema.EngineInfo, schema.ModelInfo, error)
+	// Tokenize returns the token count; ok=false if the engine has no tokenize endpoint.
+	Tokenize(ctx context.Context, text string) (n int, ok bool, err error)
+	// Complete performs one streaming generation and records timing marks.
+	Complete(ctx context.Context, req GenRequest) (GenResult, error)
+	Capabilities() Caps
+	// ParseFlags normalizes a launch command into canonical keys + extras (BENCHMARK_SPEC §2.4).
+	ParseFlags(cmdline string) (flags map[string]any, extra map[string]any)
+}
+
+// Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.
+type Factory func(baseURL, model string, hc *http.Client) Adapter
+
+var (
+	regMu    sync.RWMutex
+	registry = map[string]Factory{}
+)
+
+// Register is called from each adapter file's init().
+func Register(name string, f Factory) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	registry[name] = f
+}
+
+func Names() []string {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	out := make([]string, 0, len(registry))
+	for n := range registry {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func Get(name string) (Factory, bool) {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	f, ok := registry[name]
+	return f, ok
+}

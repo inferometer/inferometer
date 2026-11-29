@@ -1,0 +1,145 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/inferometer/inferometer/client/internal/manifest"
+	"github.com/inferometer/inferometer/schema"
+)
+
+// Launched describes a ready engine handed to the work callback.
+type Launched struct {
+	Endpoint string   // http://127.0.0.1:port
+	Cmdline  string   // the expanded launch command (may contain paths; sanitize before storing)
+	Argv     []string // the argv that was executed (may contain paths; scrub before storing)
+	// Model is the served model id the benchmark must request, set when the engine's setup step created one (Ollama). Empty =
+	// the engine serves whatever it was launched with and the adapter's default applies.
+	Model string
+}
+
+// Session drives one engine configuration through install -> launch -> ready -> work -> stop.
+type Session struct {
+	Installer *Installer
+	Model     string // model path
+	Ctx       int    // context size passed to every engine
+	GPUVendor string
+	Cooldown  time.Duration // after stop (spec: 20 s)
+	Log       io.Writer     // progress messages (may be nil)
+	// ReadyInterval overrides the readiness poll interval (tests).
+	ReadyInterval time.Duration
+	// StopGrace overrides the SIGTERM->SIGKILL grace (tests).
+	StopGrace time.Duration
+	// Sleep is replaceable in tests; default honors ctx.
+	Sleep func(ctx context.Context, d time.Duration)
+}
+
+func (s *Session) logf(format string, a ...any) {
+	if s.Log != nil {
+		fmt.Fprintf(s.Log, format+"\n", a...)
+	}
+}
+
+func (s *Session) sleep(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if s.Sleep != nil {
+		s.Sleep(ctx, d)
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// Run installs (cached) and launches e with the variant, calls work(endpoint) once ready, stops the
+// engine and cools down. It returns a non-nil Failure when the engine could not be benchmarked; the
+// error is non-nil only for cancellation. work's error is classified as a StageRun failure.
+func (s *Session) Run(ctx context.Context, e *manifest.Engine, v Variant, work func(ctx context.Context, l Launched) error) (*schema.Failure, error) {
+	s.logf("[%s] installing", e.ID)
+	inst, err := s.Installer.Install(ctx, e)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return InstallFailure(err), nil
+	}
+	store, _ := s.Installer.StoreDir(e)
+	if store != "" && (e.Setup != nil || len(e.Env) > 0) {
+		_ = os.MkdirAll(store, 0o755)
+	}
+	port, err := FreePort()
+	if err != nil {
+		return Classify(StageLoad, false, err.Error()), nil
+	}
+	s.logf("[%s] launching on port %d %s", e.ID, port, v.Label)
+	proc, err := LaunchEngine(inst, LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store})
+	if err != nil {
+		return Classify(StageLoad, false, err.Error()), nil
+	}
+	if s.StopGrace > 0 {
+		proc.StopGrace = s.StopGrace
+	}
+	var cleanup func(context.Context) error // deletes what the setup step created, while the engine still runs
+	defer func() {
+		cleanupFailed := false
+		if cleanup != nil {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+			if err := cleanup(cctx); err != nil {
+				cleanupFailed = true
+				s.logf("[%s] cleanup of the imported model failed: %v", e.ID, err)
+			}
+			cancel()
+		}
+		proc.Stop()
+		if cleanupFailed && store != "" { // the store is private to us: drop whatever the API could not delete
+			_ = os.RemoveAll(store)
+		}
+		s.logf("[%s] stopped; cooling down %s", e.ID, s.Cooldown)
+		s.sleep(ctx, s.Cooldown)
+	}()
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if err := WaitReady(ctx, proc, endpoint, e.Ready, s.ReadyInterval); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, ErrExitedEarly) {
+			<-proc.Done()
+		}
+		return Classify(StageLoad, errors.Is(err, ErrReadyTimeout), proc.Log.String(), s.Model), nil
+	}
+	served := ""
+	if e.Setup != nil {
+		res, err := s.runSetup(ctx, e, endpoint)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if e.Setup.Kind != manifest.SetupOllamaImport {
+				return InstallFailure(err), nil
+			}
+			// the server's message goes last so the log tail keeps it; the classifier reads the whole text
+			return Classify(StageLoad, false, proc.Log.String()+"\n"+err.Error(), s.Model), nil
+		}
+		served, cleanup = res.Model, res.Cleanup
+		s.logf("[%s] serving model %s", e.ID, served)
+	}
+	argv, _ := BuildCommand(inst, LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: v.Args, GPUVendor: s.GPUVendor, Store: store})
+	if err := work(ctx, Launched{Endpoint: endpoint, Cmdline: strings.Join(argv, " "), Argv: argv, Model: served}); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if proc.Exited() {
+			return Classify(StageRun, false, proc.Log.String(), s.Model), nil
+		}
+		return Classify(StageRun, false, proc.Log.String()+"\n"+err.Error(), s.Model), nil
+	}
+	return nil, nil
+}

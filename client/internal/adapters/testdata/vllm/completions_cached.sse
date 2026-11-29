@@ -1,0 +1,8 @@
+data: {"id":"cmpl-1","object":"text_completion","choices":[{"index":0,"text":"Hello","finish_reason":null}]}
+
+data: {"id":"cmpl-1","object":"text_completion","choices":[{"index":0,"text":" world","finish_reason":"length"}]}
+
+data: {"id":"cmpl-1","object":"text_completion","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":2,"total_tokens":102,"prompt_tokens_details":{"cached_tokens":96}}}
+
+data: [DONE]
+
