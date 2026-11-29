@@ -65,6 +65,7 @@ api:
     chat_prefix: /v1
     raw_completions: true
     tokenize: {path: /api/extra/tokencount, body: {prompt: "$text"}, count_paths: [value]}
-  # /api/extra/perf is global (last request); accepted only when its token count matches this request.
+  # /api/extra/perf is global (last request); accepted only when its prompt and completion token counts
+  # both match this request, otherwise the native value is unusable.
   timings: {format: koboldcpp_perf, endpoint: /api/extra/perf}
   caps: {logprobs: true}

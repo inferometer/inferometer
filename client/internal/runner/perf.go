@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,6 +107,10 @@ func PerfItems(def ProfileDef) []Item {
 	return items
 }
 
+// errNoUsablePerf marks a perf sweep that ran but produced no publishable rate. It uses the runner's
+// existing fail-soft path: complete=false, a skip for each unusable test, and a warning with the reason.
+var errNoUsablePerf = errors.New("perf: no usable measurement in any test")
+
 // PerfPhase (P3).
 type PerfPhase struct{}
 
@@ -123,13 +129,42 @@ func (PerfPhase) Run(ctx context.Context, e *Env) error {
 		runnable = append(runnable, it)
 	}
 	done := 0
-	return e.Planner.Schedule(ctx, runnable,
+	start := len(e.Run.Perf)
+	err := e.Planner.Schedule(ctx, runnable,
 		func(it Item, reps int) error {
 			done++
 			e.Emit("item", it.ID, fmt.Sprintf("%s x%d", it.ID, reps), done, len(runnable))
 			return e.runPerfItem(ctx, it, reps)
 		},
 		func(it Item, reason string) { e.SkipTests("perf", it, reason) })
+	if err != nil {
+		return err
+	}
+	if noUsablePerf(e.Run.Perf[start:]) {
+		return errNoUsablePerf
+	}
+	return nil
+}
+
+// noUsablePerf reports whether the sweep attempted a measurement but none produced a publishable rate.
+// Tests skipped before running (ctx, slots, budget) have no reps and are not counted as attempts.
+func noUsablePerf(perf []schema.PerfResult) bool {
+	attempted := false
+	for _, pr := range perf {
+		switch {
+		case len(pr.Reps) > 0:
+			attempted = true
+		case pr.Skipped != nil && *pr.Skipped == schema.SkipError:
+			// The item ran and failed (not skipped before running); it is an unusable attempt.
+			attempted = true
+		default:
+			continue
+		}
+		if pr.Skipped == nil && ((pr.PP != nil && pr.PP.Median > 0) || (pr.TG != nil && pr.TG.Median > 0)) {
+			return false
+		}
+	}
+	return attempted
 }
 
 func (e *Env) runPerfItem(ctx context.Context, it Item, reps int) error {
@@ -199,19 +234,38 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, check string
 	if len(reps) == 0 {
 		return
 	}
-	add := func(pr schema.PerfResult) {
+	// Native rejections are a property of the request, not of one derived test: record them once with
+	// the item id (and the detail the schema has no field for) before aggregating.
+	if issues := nativeIssues(smp, ""); len(issues) > 0 {
+		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+			fmt.Sprintf("perf %s: %s", it.ID, strings.Join(issues, "; ")))
+	}
+	add := func(pr schema.PerfResult, wantPP, wantTG bool) {
 		annotateRequested(&pr, reps, it.GenTokens)
 		pr.ContaminationCheck, pr.Contaminated = check, contaminated
+		if !usableRate(pr, wantPP, wantTG) {
+			// No rep produced a positive rate: do not publish a 0 tok/s measurement. Reuse the
+			// existing skip mechanism (reason "error") and put the detail in detection_warnings.
+			metric := "pp"
+			if wantTG {
+				metric = "tg"
+			}
+			reason := schema.SkipError
+			pr.Skipped = &reason
+			e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: pr.Test, Reason: reason})
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+				fmt.Sprintf("perf %s: no usable %s rate; test skipped", pr.Test, metric))
+		}
 		e.Run.Perf = append(e.Run.Perf, pr)
 	}
 	switch it.Kind {
 	case "pp":
-		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, true, false))
+		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, true, false), true, false)
 	case "tg":
-		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, false, true))
+		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, false, true), false, true)
 	case "pair":
-		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, true, false))
-		add(AggregateSamples(it.Tests[1], it.Depth, 1, reps, smp, false, true))
+		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, true, false), true, false)
+		add(AggregateSamples(it.Tests[1], it.Depth, 1, reps, smp, false, true), false, true)
 	}
 }
 

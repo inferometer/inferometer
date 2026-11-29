@@ -163,7 +163,13 @@ Using streaming (`stream:true`, `stream_options.include_usage:true`):
   ITL p50/p99 from chunk gaps (counting chunks that may carry more than one token as one gap divided across its tokens).
   The plain inter-chunk gap p50/p99 (what a user sees) is stored too as `itl_chunk_*` (suite 1.3). All percentiles follow the
   validity rules in §6.6.
-- **Native**: the adapter fills `pp_native`, `tg_native` when the engine reports timings.
+- **Native**: the adapter fills `pp_native`, `tg_native` when the engine reports timings. A native value is used
+  only when the generation is long enough to measure it (`tg` needs ≥ 8 generated tokens), the rate is physically
+  plausible (`tg` ≤ 10 000 tok/s on one accelerator), and it agrees with the client's own rate for the same request
+  within 3x. Otherwise the client value is used and the reason is recorded (skip reason `error` plus a
+  `detection_warnings` line). Engine-global "last request" endpoints (koboldcpp `/api/extra/perf`) are used only
+  when both their prompt and completion token counters match the request; if that cannot be verified, no native
+  value is used.
 - Reported `pp`/`tg` = native if available, else client. Both are stored, along with `timing_source`.
 
 ### 6.2 Warmup (P2)

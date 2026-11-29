@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"math"
 	"sort"
 
@@ -8,6 +9,34 @@ import (
 	"github.com/inferometer/inferometer/client/internal/stats"
 	"github.com/inferometer/inferometer/schema"
 )
+
+// Native timing sanity bounds (BENCHMARK_SPEC §6.1). An engine-native rate is only trusted when the
+// request was long enough to measure it, the rate is physically plausible, and it agrees with the
+// client's own measurement of the same request. Otherwise the client value is used and the reason is
+// recorded (perf.go) instead of publishing a number nobody can reproduce.
+const (
+	// MinNativeTGtokens is the smallest generation for which a native decode rate is meaningful.
+	// Decode rate is (tokens-1)/elapsed: with one generated token there are no inter-token intervals,
+	// and engines that divide by a rounded-to-zero duration report sentinels such as 1e6 tok/s.
+	// Eight tokens give seven intervals, so one scheduler hiccup or timestamp rounding cannot
+	// dominate the result; it is also the smallest sample worth calling a decode measurement.
+	MinNativeTGtokens = 8
+	// MaxNativeTG is the highest decode rate a single accelerator can plausibly produce. Above this
+	// the number is a units/timing artifact (e.g. llama.cpp's 1e6 tok/s for a one-token generation),
+	// not a measurement. Prefill is not capped here because prefill rates are legitimately much higher.
+	MaxNativeTG = 10000.0
+	// NativeRateTolerance is the largest factor by which a native rate may differ from the client's
+	// measurement of the same request. The client rate includes request overhead the native timer
+	// excludes, so native is normally the higher of the two; 3x leaves ample room for that overhead
+	// while rejecting misattributed timings (the observed koboldcpp cases were 15x and 119x off).
+	NativeRateTolerance = 3.0
+)
+
+// NativeIssue records why one engine-native rate was rejected for a rep.
+type NativeIssue struct {
+	Metric string // "pp" or "tg"
+	Reason string
+}
 
 // Stats computes median/min/max/sample-stdev (BENCHMARK_SPEC §6.3). Returns nil for no values.
 func Stats(vals []float64) *schema.Stat {
@@ -102,6 +131,8 @@ func ChunkGaps(chunks []adapters.ChunkMark) []float64 {
 type Samples struct {
 	ITL      []float64 // per-token gaps (ms)
 	ChunkITL []float64 // inter-chunk gaps (ms)
+	// NativeIssues records native timings rejected for this rep (empty = none rejected).
+	NativeIssues []NativeIssue
 }
 
 // Measure derives one Rep from a GenResult (BENCHMARK_SPEC §6.1).
@@ -168,13 +199,57 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 			tg = float64(n.GenTokens) / n.GenMs * 1000
 		}
 		if pp > 0 {
-			rep.PPNative = &pp
+			if reason := nativeRateIssue("pp", pp, rep.PPClient); reason != "" {
+				smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "pp", Reason: reason})
+			} else {
+				rep.PPNative = &pp
+			}
 		}
 		if tg > 0 {
-			rep.TGNative = &tg
+			// Use the shorter of the two known token counts: a native rate whose own denominator or
+			// the client's observed generation is below the minimum is not a decode measurement.
+			gen := n.GenTokens
+			if gen <= 0 {
+				gen = nGen
+			}
+			if nGen > 0 && nGen < gen {
+				gen = nGen
+			}
+			switch {
+			case gen < MinNativeTGtokens:
+				smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: fmt.Sprintf(
+					"native tg rejected: %d generated tokens (need >= %d to measure a decode rate)", gen, MinNativeTGtokens)})
+			case tg > MaxNativeTG:
+				smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: fmt.Sprintf(
+					"native tg rejected: %.0f tok/s exceeds the %.0f tok/s single-accelerator ceiling", tg, MaxNativeTG)})
+			default:
+				if reason := nativeRateIssue("tg", tg, rep.TGClient); reason != "" {
+					smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: reason})
+				} else {
+					rep.TGNative = &tg
+				}
+			}
 		}
 	}
 	return rep, smp
+}
+
+// nativeRateIssue reports why a native rate disagrees too much with the client measurement of the same
+// request. A missing client value cannot be cross-checked (and is not an issue by itself).
+func nativeRateIssue(metric string, native, client float64) string {
+	if native <= 0 || client <= 0 {
+		return ""
+	}
+	ratio := native / client
+	factor := ratio
+	if factor < 1 {
+		factor = 1 / factor
+	}
+	if factor <= NativeRateTolerance {
+		return ""
+	}
+	return fmt.Sprintf("native %s rejected: %.1f tok/s differs from client %.1f tok/s by %.1fx (limit %.0fx)",
+		metric, native, client, factor, NativeRateTolerance)
 }
 
 // Reported returns the reported pp and tg of a rep: native when available, else client.
@@ -187,6 +262,35 @@ func Reported(r schema.Rep) (pp, tg float64) {
 		tg = *r.TGNative
 	}
 	return
+}
+
+// nativeIssues collects the distinct native-timing rejection reasons across a test's reps. An empty
+// metric collects every metric.
+func nativeIssues(smp []Samples, metric string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range smp {
+		for _, is := range s.NativeIssues {
+			if metric != "" && is.Metric != metric || seen[is.Reason] {
+				continue
+			}
+			seen[is.Reason] = true
+			out = append(out, is.Reason)
+		}
+	}
+	return out
+}
+
+// usableRate reports whether a perf result has a publishable rate for the requested metric. A nil stat
+// (no rep produced a positive rate) is not a valid speed of 0.
+func usableRate(pr schema.PerfResult, wantPP, wantTG bool) bool {
+	if wantPP && pr.PP != nil && pr.PP.Median > 0 {
+		return true
+	}
+	if wantTG && pr.TG != nil && pr.TG.Median > 0 {
+		return true
+	}
+	return false
 }
 
 // Aggregate builds a PerfResult from reps. wantPP/wantTG select which stats are populated.
@@ -226,8 +330,14 @@ func AggregateSamples(test string, depth, conc int, reps []schema.Rep, samples [
 	allNativePP, allNativeTG := len(reps) > 0, len(reps) > 0
 	for _, r := range reps {
 		pp, tg := Reported(r)
-		pps = append(pps, pp)
-		tgs = append(tgs, tg)
+		// A rep without a usable rate is not a sample of 0 tok/s: leave it out of the stat (N reflects
+		// only valid samples) and let the caller record why via Samples.NativeIssues.
+		if pp > 0 {
+			pps = append(pps, pp)
+		}
+		if tg > 0 {
+			tgs = append(tgs, tg)
+		}
 		ttfts = append(ttfts, r.TTFTms)
 		if r.ITLp50ms > 0 {
 			p50s = append(p50s, r.ITLp50ms)
