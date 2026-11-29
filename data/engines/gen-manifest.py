@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+# Inferometer seed-run manifest. GitHub-release engines (llama.cpp, KoboldCpp, Ollama, llamafile, RustingStrata) are
+# pinned by release tag + per-asset sha256; the safetensors/EXL engines (vLLM, SGLang, TGI, TabbyAPI) are pinned by
+# container manifest digest (kind=docker). Strata/PolyStrata are not here: their server is the repo's Python wrapper
+# (serve/server.py --engine strata --config <model>.json), which the manifest cannot install or launch -- use
+# `inferometer run --endpoint http://127.0.0.1:PORT` with the wrapper started by hand.
+#
+# Usage: python3 data/engines/gen-manifest.py [out.json]   (default /tmp/opencode/manifest.json)
+# The launch/ready/probe details mirror the api profiles in this directory; sign and verify with
+#   cd client && go run ./cmd/signmanifest sign -key <private key> out.json
+#   cd client && go run ./cmd/signmanifest verify -pub <public key> out.json
+import json
+import sys
+
+GH = "https://github.com/{repo}/releases/download/{pin}/{name}"
+def asset(repo, pin, plat, name, sha, **kw):
+    return dict(platform=plat, name=name, url=GH.format(repo=repo, pin=pin, name=name), sha256=sha, **kw)
+LC, LCP = "ggml-org/llama.cpp", "b12833"
+KC, KCP = "LostRuins/koboldcpp", "v1.125.1"
+ready = {"http_get": "/health", "expect_status": 200, "timeout_s": 300}
+kready = {"http_get": "/v1/models", "expect_status": 200, "timeout_s": 300}
+lflags = {"-fa": "flash_attn=on", "-ngl": "n_gpu_layers"}
+llama = "{bin}/llama-server%s -m {model} -fit on -fa on -c {ctx} --port {port}"
+kobold = "{bin}/%s --model {model} --port {port} --contextsize {ctx} --gpulayers 999 --flashattention --%s --skiplauncher --quiet"
+E = []
+def eng(id, engine, backend, plat, req, repo, pin, assets, launch, rd, fm):
+    E.append(dict(id=id, engine=engine, backend=backend, platforms=[plat], requires=req,
+                  install=dict(kind="github_release", repo=repo, pin=pin, assets=assets), launch=launch, ready=rd, formats=["gguf"], flag_map=fm))
+eng("llamacpp-vulkan-linux", "llama.cpp", "vulkan", "linux-amd64", {}, LC, LCP,
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-vulkan-x64.tar.gz", "d2792e7cd7c3f2df02194e45479709bb893b91da56fed5de678a81e2cc1b3aba")], llama % "", ready, lflags)
+eng("llamacpp-cuda-linux", "llama.cpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, LC, LCP,
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "eed26d2299605793ecefd676a68aa5929a1e1355ee5a34c75d5493fc76bce8bd"),
+     asset(LC, LCP, "linux-amd64", "cudart-llama-b12833-bin-ubuntu-cuda-12.8-x64.tar.gz", "d91a052def2da8eb69615ad20c5705384dab47b0c0c0546d6b37d38204e4a986")],
+    llama % "", ready, lflags)
+eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {}, LC, LCP,
+    [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-vulkan-x64.zip", "0f609a4763c34b3ac23058e9878f26c1f21bcd6ca60ed2af3c7ee89c4948050b")], llama % ".exe", ready, lflags)
+eng("llamacpp-rocm-win", "llama.cpp", "rocm", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
+    [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-rocm-10.0-x64.zip", "7e825b4ae6fe3064bfe6df44b99cae06787cea735eb7aa21591b6d96cd9398d4")], llama % ".exe", ready, lflags)
+eng("koboldcpp-cuda-linux", "koboldcpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, KC, KCP,
+    [asset(KC, KCP, "linux-amd64", "koboldcpp-linux-x64", "9b553b0ddab4af10ca39b20ed125f7673a8bbf048323e4b7c1cbd2f27ad3ac9e")],
+    kobold % ("koboldcpp-linux-x64", "usecuda"), kready, {"--flashattention": "flash_attn=on", "--gpulayers": "n_gpu_layers"})
+eng("koboldcpp-vulkan-win", "koboldcpp", "vulkan", "windows-amd64", {"gpu_vendor": "amd"}, KC, KCP,
+    [asset(KC, KCP, "windows-amd64", "koboldcpp-nocuda.exe", "eb2bf8f8ef81745592c8a3d6032676871ffe708e17c6cd3e6698484b8605c5f4")],
+    kobold % ("koboldcpp-nocuda.exe", "usevulkan"), kready, {"--flashattention": "flash_attn=on", "--gpulayers": "n_gpu_layers"})
+
+# Ollama v0.40.19: isolated store, GGUF imported after `serve` by the ollama_import setup step
+OL, OLP = "ollama/ollama", "v0.40.19"
+olenv = {"OLLAMA_HOST": "127.0.0.1:{port}", "OLLAMA_MODELS": "{store}", "OLLAMA_CONTEXT_LENGTH": "{ctx}", "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_FLASH_ATTENTION": "1"}
+olready = {"http_get": "/api/version", "expect_status": 200, "timeout_s": 120}
+for pid, plat, launch, assets in [
+    ("ollama-linux", "linux-amd64", "{bin}/bin/ollama serve",
+     [asset(OL, OLP, "linux-amd64", "ollama-linux-amd64.tar.zst", "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f")]),
+    ("ollama-win", "windows-amd64", "{bin}/ollama.exe serve",
+     [asset(OL, OLP, "windows-amd64", "ollama-windows-amd64.zip", "0114b9f103d783b96f14390cf7f11d0fa360040b3ee9941f370fdee503cca308"),
+      asset(OL, OLP, "windows-amd64", "ollama-windows-amd64-rocm.zip", "135c1538d578c7abb5042e7392f1ce98fbed77cdfaf74a8e586d25bd05806349")])]:
+    E.append(dict(id=pid, engine="ollama", platforms=[plat], requires={}, install=dict(kind="github_release", repo=OL, pin=OLP, assets=assets),
+                  launch=launch, env=olenv, setup={"kind": "ollama_import"}, ready=olready, formats=["gguf"], flag_map={}))
+# llamafile 0.10.6 (one cross-platform binary); --gpu nvidia makes it fail loudly instead of silently running on the CPU
+LF, LFP = "mozilla-ai/llamafile", "0.10.6"
+eng("llamafile-cuda-linux", "llamafile", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, LF, LFP,
+    [asset(LF, LFP, "linux-amd64", "llamafile-0.10.6", "d579f61dcd3a306f518e6d90e599d77793ed5f09543023d09c96ad35fcfa63f0")],
+    "{bin}/llamafile-0.10.6 --server --gpu nvidia -m {model} --host 127.0.0.1 --port {port} -c {ctx} -ngl 999", ready, lflags)
+
+# RustingStrata v1.4.2 (pure Rust; --gpu picks CUDA when it loads, else Vulkan)
+RS, RSP = "RustingStudio/RustingStrata", "v1.4.2"
+rsready = {"http_get": "/v1/models", "expect_status": 200, "timeout_s": 600}
+eng("rustingstrata-linux", "rustingstrata", "auto", "linux-amd64", {}, RS, RSP,
+    [asset(RS, RSP, "linux-amd64", "rustingstrata-linux-x86_64", "f729849296448a6b989e1727bad13191e91f4ff718be7d097afc5b6acfbb95a8")],
+    "{bin}/rustingstrata-linux-x86_64 serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port}", rsready, {})
+eng("rustingstrata-win", "rustingstrata", "auto", "windows-amd64", {}, RS, RSP,
+    [asset(RS, RSP, "windows-amd64", "rustingstrata-windows-x86_64.exe", "efd2a7e4bbe43c44c45b0cc91d3c21d6a9c3c4fa0492dfd0afd860eba429b3b8")],
+    "{bin}/rustingstrata-windows-x86_64.exe serve --model {model} --gpu --ctx {ctx} --addr 127.0.0.1:{port}", rsready, {})
+# --- safetensors/EXL engines that ship as pinned upstream container images -------------------------------
+# Install kind=docker. The client runs
+#   docker run --rm --init --name inferometer-<id>-<port> -p 127.0.0.1:<port>:<port> \
+#              -v <host model dir>:<model_mount>:ro --gpus all [-e K=V ...] <docker_args> <image>@<digest> <launch...>
+# so the launch template is the *command inside the container*: it must bind 0.0.0.0:<port> (a 127.0.0.1 bind is
+# unreachable through the port mapping) and read the model from {model} (the mounted path, /models by default).
+# Every image is pinned by its immutable manifest-list digest; `pin` only documents the tag/revision it came from.
+# Min driver is the highest `driver>=N` floor the image's NVIDIA_REQUIRE_CUDA label accepts (CUDA minor-version
+# compatibility), so a client on an older driver skips the engine instead of failing inside the container.
+DREADY = lambda path, t=900: {"http_get": path, "expect_status": 200, "timeout_s": t}
+def dgpu(id, engine, backend, image, pin, digest, launch, rd, fm, driver, flag_map=None, **install):
+    E.append(dict(id=id, engine=engine, backend=backend, platforms=["linux-amd64"],
+                  requires={"gpu_vendor": "nvidia", "min_driver": driver},
+                  install=dict(kind="docker", image=image, pin=pin, image_digest=digest, **install),
+                  launch=launch, ready=rd, formats=fm, flag_map=flag_map or {}))
+
+# vLLM v0.34.0 (CUDA 13.0 image). ENTRYPOINT is ["vllm", "serve"], so the launch is `vllm serve` flags only.
+# Ready probe: /health (200 once the engine has loaded; /version answers earlier, before weights are up).
+dgpu("vllm-cuda-docker", "vllm", "cuda", "vllm/vllm-openai", "v0.34.0",
+     "sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1",
+     "--model {model} --host 0.0.0.0 --port {port} --max-model-len {ctx}",
+     DREADY("/health"), ["safetensors"], "575",
+     {"--model": "model_file", "--max-model-len": "ctx_size", "--tensor-parallel-size": "tensor_parallel",
+      "--quantization": "quantization", "--kv-cache-dtype": "kv_cache_dtype", "--max-num-seqs": "max_num_seqs",
+      "--gpu-memory-utilization": "gpu_memory_utilization", "--dtype": "dtype"})
+
+# SGLang v0.5.23 (CUDA 13.0 image). The image entrypoint is NVIDIA's /opt/nvidia/nvidia_entrypoint.sh (exec "$@"),
+# so the full server command is the launch. Ready probe: /get_server_info, the profile's detect endpoint.
+dgpu("sglang-cuda-docker", "sglang", "cuda", "lmsysorg/sglang", "v0.5.23",
+     "sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+     "python3 -m sglang.launch_server --model-path {model} --host 0.0.0.0 --port {port} --context-length {ctx}",
+     DREADY("/get_server_info"), ["safetensors"], "575",
+     {"--model-path": "model_file", "--context-length": "ctx_size", "--tp-size": "tensor_parallel",
+      "--quantization": "quantization", "--kv-cache-dtype": "kv_cache_dtype", "--max-running-requests": "max_num_seqs",
+      "--mem-fraction-static": "mem_fraction_static", "--dtype": "dtype"})
+
+# TGI 3.3.7 (CUDA 12.4 image). /tgi-entrypoint.sh execs `text-generation-launcher $@`, so the launch is launcher
+# flags. --max-total-tokens is TGI's KV budget; the profile maps ctx_size onto it. Ready probe: /health (503 while
+# the model loads).
+dgpu("tgi-cuda-docker", "tgi", "cuda", "ghcr.io/huggingface/text-generation-inference", "3.3.7",
+     "sha256:c01c6b7c308798b66db1f37175c2e937325d2f19b212a5f220dbafb230821f11",
+     "--model-id {model} --hostname 0.0.0.0 --port {port} --max-total-tokens {ctx}",
+     DREADY("/health"), ["safetensors"], "535",
+     {"--model-id": "model_file", "--max-total-tokens": "ctx_size", "--quantization": "quantization",
+      "--num-shard": "tensor_parallel", "--max-batch-size": "max_num_seqs", "--dtype": "dtype",
+      "--kv-cache-dtype": "kv_cache_dtype"})
+
+# TabbyAPI (ExLlamaV2/V3). Upstream publishes only `latest`/`cu13` tags, so the pin is the image digest plus the
+# upstream commit in the image's org.opencontainers.image.revision label (220bcaaa04cd, built 2026-11-28; cu12.8).
+# ENTRYPOINT is ["python3"] and CMD ["main.py","--host","0.0.0.0"], so the launch supplies main.py and flags.
+# TabbyAPI joins model-dir/model-name; the model dir is mounted at /models/inferometer, so --model-dir /models
+# --model-name inferometer resolves to the mounted model and is also the served id.
+dgpu("tabbyapi-cuda-docker", "tabbyapi", "cuda", "ghcr.io/theroyallab/tabbyapi", "220bcaaa04cd",
+     "sha256:fd2fe34a89eb22939c919e6f463d9391286bc319d22221a9498da84a32f9029b",
+     "main.py --host 0.0.0.0 --port {port} --model-dir /models --model-name inferometer --max-seq-len {ctx}",
+     DREADY("/v1/model", 600), ["exl2", "exl3"], "565",
+     {"--model-name": "model_file", "--max-seq-len": "ctx_size", "--cache-mode": "kv_cache_dtype",
+      "--max-batch-size": "max_num_seqs"},
+     model_mount="/models/inferometer")
+
+out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opencode/manifest.json"
+json.dump({"version": 1, "min_client_version": "0.0.0", "suite_version": "1.3", "engines": E}, open(out, "w"), indent=1)
+print(len(E), "engines ->", out)
