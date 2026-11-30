@@ -320,6 +320,11 @@ func validateAPI(a *API) []string {
 	if a.CacheControl != "launch" && len(a.CacheDisableArgs) > 0 {
 		bad("cache_disable_args only apply to cache_control launch")
 	}
+	switch a.CacheBuster {
+	case "", "nonce":
+	default:
+		bad("cache_buster %q (want nonce or empty)", a.CacheBuster)
+	}
 	for _, arg := range a.RequiredLaunchArgs {
 		if !strings.HasPrefix(arg, "-") {
 			bad("required_launch_args entry %q must start with '-'", arg)

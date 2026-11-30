@@ -93,9 +93,10 @@ type Run struct {
 	// overlapping requests counted once). Used by the server's duration-consistency check.
 	EngineBusyS *float64 `json:"engine_busy_s,omitempty"`
 	Complete    bool     `json:"complete"`
-	// CacheBuster records how the harness forced prompt-cache misses when the engine had no per-request
-	// cache control: "nonce" (a per-request nonce was added). Empty means the engine's own switch/salt or
-	// launch flag was used, or the engine reports no cached tokens.
+	// CacheBuster records how the harness forced prompt-cache misses beyond the engine's own control:
+	// "nonce" (a fresh per-request nonce was added). Empty means the engine's own switch/salt or launch
+	// flag was enough, or the engine reports no cached tokens. "nonce" can coexist with a launch flag
+	// (RustingStrata: --cache-ram 0 is necessary but not sufficient).
 	CacheBuster string              `json:"cache_buster,omitempty"`
 	Hardware    Hardware            `json:"hardware"`
 	Microbench  *Microbench         `json:"microbench,omitempty"`

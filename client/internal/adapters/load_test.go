@@ -285,10 +285,11 @@ func TestResidentCacheEnginesNeedLaunchFlags(t *testing.T) {
 	for _, tc := range []struct {
 		engine string
 		want   []string
+		buster string
 	}{
-		{"strata", []string{"--conversation-cache-slots", "0", "--prompt-cache", "0"}},
-		{"polystrata", []string{"--conversation-cache-slots", "0", "--prompt-cache", "0"}},
-		{"rustingstrata", []string{"--cache-ram", "0"}},
+		{"strata", []string{"--conversation-cache-slots", "0", "--prompt-cache", "0"}, ""},
+		{"polystrata", []string{"--conversation-cache-slots", "0", "--prompt-cache", "0"}, ""},
+		{"rustingstrata", []string{"--cache-ram", "0"}, "nonce"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
 			a := mkAd(t, tc.engine, "http://127.0.0.1:1", "")
@@ -298,6 +299,9 @@ func TestResidentCacheEnginesNeedLaunchFlags(t *testing.T) {
 			}
 			if strings.Join(c.CacheDisableArgs, " ") != strings.Join(tc.want, " ") {
 				t.Fatalf("CacheDisableArgs = %v, want %v", c.CacheDisableArgs, tc.want)
+			}
+			if c.CacheBuster != tc.buster {
+				t.Fatalf("CacheBuster = %q, want %q", c.CacheBuster, tc.buster)
 			}
 		})
 	}

@@ -159,7 +159,11 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
     launch flags. Strata/PolyStrata need **both** `--conversation-cache-slots 0` (stop parking conversations) and
     `--prompt-cache 0` (stop the prompt-checkpoint cache; this is the one that reports `cached_tokens` when a prompt repeats),
     in the wrapper's engine args/config (the wrapper's own CLI does not expose them).
-    RustingStrata needs `--cache-ram 0` (its `--prompt-cache` is an unrelated persistent disk file). The client records the flags
+    RustingStrata needs `--cache-ram 0` (its `--prompt-cache` is an unrelated persistent disk file). That flag is
+    necessary but **not sufficient**: v1.4.4 with `--cache-ram 0` still reuses the previous request's prefix (the same
+    35-token prompt sent twice reports 30 cached tokens; a nonce in the user message drops it to 0). Its profile therefore
+    also declares `cache_buster: nonce`, and the runner prepends a fresh nonce to every perf prompt in addition to keeping
+    the launch flag; the run records `cache_buster: "nonce"`. The client records the flags
     through `flags`/`flags_extra` and warns loudly, before and during the run, when the recorded launch command lacks any of them.
     In compare mode the client appends the profile's `cache_disable_args` (and `required_launch_args`) when the signed
     manifest template lacks them, so an older manifest cannot silently benchmark a cached prefix; `run --endpoint`
@@ -167,7 +171,8 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
   - **Engines with no cache control** (TGI, TabbyAPI, Ollama, MLX-LM, generic): a fresh nonce is placed at the very start of
     the prompt (and of the system turn for chat-only engines), and the run records `cache_buster: "nonce"` so the data is
     interpretable. A nonce is the last resort because it changes prompt content; the engine's own switch/salt or a launch flag is
-    always preferred.
+    always preferred. It is also used **in addition to** a launch flag when the profile declares `cache_buster: nonce`
+    (RustingStrata), because the flag alone did not stop prefix reuse.
   Every perf prompt also starts with a unique nonce line (`[run <uuid> item <n>]`). Scenario tests that *measure* caching
   deliberately reuse prefixes and are not part of the perf cache policy.
 - **Why short decode prompts are the common failure.** A chat template contributes a fixed prefix (about 21 tokens on the
@@ -777,7 +782,10 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   `reasoning_content`, task grading uses that text and records `answer_channel: "reasoning"` per item and
   `reasoning_channel` per family instead of silently scoring the item wrong. A task answer that hits its token budget
   with visible work but no `Final answer:` is retried once with `max_tokens + 1024` and recorded as `truncated_retry`;
-  the item budget itself is unchanged. This is MINOR: prompts, item ids and answers are unchanged; it changes which
+  the item budget itself is unchanged. RustingStrata's `--cache-ram 0` is necessary but not sufficient (v1.4.4 still
+  reuses the previous request's prefix: the same 35-token prompt twice reports 30 cached tokens, 0 with a nonce), so
+  its profile also declares `cache_buster: nonce` and perf prompts carry a fresh nonce in addition to the launch flag.
+  This is MINOR: prompts, item ids and answers are unchanged; it changes which
   engine field is graded or how often one item is requested only in the previously empty/truncated case, and the mode
   is recorded so the channels and retries can be compared separately within MAJOR 1.
 - **Suite 1.6** makes the run durable on home GPUs. The risky sweeps move to the end of the profile:

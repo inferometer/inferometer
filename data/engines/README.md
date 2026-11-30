@@ -71,6 +71,9 @@ number > 0 or an array (its length).
   # "none" is derived when there are no cache knobs, and the runner then adds a per-request nonce.
   cache_control: launch
   cache_disable_args: ["--conversation-cache-slots", "0", "--prompt-cache", "0"]
+  # Extra per-request fallback even when cache_control is set: "nonce" prepends a fresh nonce to every
+  # perf prompt (RustingStrata's launch flag is necessary but not sufficient).
+  cache_buster: nonce
   # Launch arguments the client appends to a compare launch when the manifest template lacks them
   # (e.g. --jinja so the model's chat template is used and enable_thinking=false is honoured).
   required_launch_args: ["--jinja"]

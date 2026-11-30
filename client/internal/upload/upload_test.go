@@ -135,6 +135,17 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+func TestPreviewShowsNonceFallbackWithLaunchFlag(t *testing.T) {
+	run := goldenRun(t)
+	run.CacheBuster = "nonce"
+	p := Preview(run, 1234)
+	for _, want := range []string{"nonce fallback used", "in addition to the launch flag"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("preview missing %q:\n%s", want, p)
+		}
+	}
+}
+
 type fake struct {
 	posts, puts, deletes atomic.Int32
 	failFirst            int32

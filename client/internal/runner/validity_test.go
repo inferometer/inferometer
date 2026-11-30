@@ -387,6 +387,45 @@ func TestNonceFallbackWhenEngineHasNoCacheControl(t *testing.T) {
 	}
 }
 
+func TestNonceFallbackWithLaunchFlag(t *testing.T) {
+	f, clk := newFake(3000, 80, 65536, 8)
+	f.cacheControl, f.cacheDisableArgs, f.cacheBuster, f.raw = "launch", []string{"--cache-ram", "0"}, "nonce", false
+	run := &schema.Run{}
+	e := &Env{Adapter: f, Prompts: prompt.New(), Clock: clk, Run: run, RunID: "test"}
+	if _, _, err := e.Send(context.Background(), "hello", 1, 4); err != nil {
+		t.Fatal(err)
+	}
+	if run.CacheBuster != CacheBusterNonce {
+		t.Fatalf("cache_buster = %q, want %q with launch+nonce", run.CacheBuster, CacheBusterNonce)
+	}
+	f.mu.Lock()
+	msgs := append([]adapters.Message(nil), f.lastMessages...)
+	f.mu.Unlock()
+	if len(msgs) < 2 || msgs[0].Role != "system" || !strings.HasPrefix(msgs[0].Content, "[run test item ") {
+		t.Fatalf("launch+nonce fallback must prefix the system turn: %+v", msgs)
+	}
+
+	// A full run records the fallback and still keeps the launch flag; the policy warning stays quiet.
+	f2, clk2 := newFake(3000, 80, 65536, 8)
+	f2.cacheControl, f2.cacheDisableArgs, f2.cacheBuster, f2.raw = "launch", []string{"--cache-ram", "0"}, "nonce", false
+	r, err := New(Config{Adapter: f2, Profile: schema.ProfileQuick, Clock: clk2,
+		Engine: schema.EngineInfo{LaunchCmdRaw: "rustingstrata serve --cache-ram 0 --addr 127.0.0.1:8095"}}).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CacheBuster != CacheBusterNonce {
+		t.Fatalf("run.cache_buster = %q, want %q", r.CacheBuster, CacheBusterNonce)
+	}
+	if !strings.Contains(r.Engine.LaunchCmdRaw, "--cache-ram 0") {
+		t.Fatalf("launch command lost the flag: %q", r.Engine.LaunchCmdRaw)
+	}
+	for _, w := range r.Hardware.DetectionWarnings {
+		if strings.Contains(w, "cache-policy") || strings.Contains(w, "lacks") {
+			t.Fatalf("launch flag present, should not warn: %q", w)
+		}
+	}
+}
+
 func TestNoNonceFallbackWhenEngineHasACacheSwitch(t *testing.T) {
 	f, clk := newFake(3000, 80, 65536, 8) // default capability: toggle
 	run := doRun(t, f, clk, schema.ProfileQuick)
@@ -398,7 +437,7 @@ func TestNoNonceFallbackWhenEngineHasACacheSwitch(t *testing.T) {
 func TestCachePolicyWarningForResidentEngine(t *testing.T) {
 	runWith := func(cmd string) *schema.Run {
 		f, clk := newFake(3000, 80, 65536, 8)
-		f.cacheControl, f.cacheDisableArgs = "launch", []string{"--prompt-cache", "0"}
+		f.cacheControl, f.cacheDisableArgs, f.cacheBuster = "launch", []string{"--prompt-cache", "0"}, "nonce"
 		r, err := New(Config{Adapter: f, Profile: schema.ProfileQuick, Clock: clk,
 			Engine: schema.EngineInfo{LaunchCmdRaw: cmd}}).Run(context.Background())
 		if err != nil {
@@ -424,6 +463,9 @@ func TestCacheFlagHonouredNoCacheHit(t *testing.T) {
 		Engine: schema.EngineInfo{LaunchCmdRaw: "rustingstrata serve --cache-ram 0 --addr 127.0.0.1:8095"}}).Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r.CacheBuster != "" {
+		t.Fatalf("cache_buster = %q, want empty for launch-only", r.CacheBuster)
 	}
 	for _, w := range r.Hardware.DetectionWarnings {
 		if strings.Contains(w, "cache-policy") || strings.Contains(w, "lacks") {

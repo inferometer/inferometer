@@ -94,10 +94,12 @@ func (e *Env) Generate(ctx context.Context, promptTokens, gen int) (adapters.Gen
 	return e.Send(ctx, text, est, gen)
 }
 
-// Cache-control values (BENCHMARK_SPEC §5). "none" is the only one that needs the nonce fallback.
+// Cache-control values (BENCHMARK_SPEC §5). "none" needs the nonce fallback; "launch" engines may also
+// declare cache_buster: nonce when the launch flag is necessary but not sufficient.
 const (
-	cacheControlNone = "none"
-	cacheBusterNonce = "nonce"
+	cacheControlNone   = "none"
+	cacheControlLaunch = "launch"
+	cacheBusterNonce   = "nonce"
 )
 
 // CacheBusterNonce is recorded in the run when the harness had to make prompts uncacheable by construction.
@@ -109,10 +111,13 @@ func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.Gen
 	req.NoCache = true
 	req.CacheSalt = fmt.Sprintf("%s-%d", e.RunID, e.seq.Add(1)) // unique per request: prefix caches must miss (SPEC §5)
 	caps := e.Adapter.Capabilities()
-	if caps.CacheControl == cacheControlNone || caps.CacheControl == "" {
-		// The engine has no per-request cache switch. The prompt already starts with a fresh nonce for raw
-		// completions; for chat, a shared system prompt would still be a cacheable prefix, so put a fresh nonce
-		// at the very start of the system turn. Record it so the data is interpretable.
+	nonceFallback := caps.CacheControl == cacheControlNone || caps.CacheControl == "" ||
+		(caps.CacheControl == cacheControlLaunch && caps.CacheBuster == cacheBusterNonce)
+	if nonceFallback {
+		// The engine has no per-request cache switch, or its launch flag is necessary but not sufficient
+		// (RustingStrata still reuses the previous request's prefix). The prompt already starts with a fresh
+		// nonce for raw completions; for chat, a shared system prompt would still be a cacheable prefix, so put
+		// a fresh nonce at the very start of the system turn. Record it so the data is interpretable.
 		e.Run.CacheBuster = cacheBusterNonce
 		if !req.Raw {
 			nonce := e.NextNonce()
