@@ -10,7 +10,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.GPUs) < 140 || len(c.CPUs) < 90 || len(c.Engines) != 16 || len(c.Models) < 28 {
+	if len(c.GPUs) < 140 || len(c.CPUs) < 90 || len(c.Engines) != 17 || len(c.Models) < 28 {
 		t.Fatalf("catalog too small: gpus=%d cpus=%d engines=%d models=%d", len(c.GPUs), len(c.CPUs), len(c.Engines), len(c.Models))
 	}
 }
