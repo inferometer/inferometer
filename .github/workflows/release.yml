@@ -119,16 +119,16 @@ jobs:
           # publish their own post-signing hashes, and the admin imports those into /v1/admin/official-builds.
       - name: Register binary hashes with Inferometer
         # The API path is outside /v1/admin* so Cloudflare Access does not intercept this CI call; it uses
-        # the same admin bearer token. Re-importing a version relabels earlier uploads with that hash.
+        # a scoped token derived from the admin token; it cannot call /v1/admin*. Re-importing relabels earlier uploads.
         env:
-          ADMIN_TOKEN: ${{ secrets.INFEROMETER_ADMIN_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.INFEROMETER_RELEASE_TOKEN }}
           VERSION: ${{ github.ref_name }}
-        if: env.ADMIN_TOKEN != ''
+        if: env.RELEASE_TOKEN != ''
         run: |
           set -euo pipefail
           version="${VERSION#v}"
           code=$(curl -sS -o /tmp/inferometer-registration.json -w '%{http_code}' \
-            -H "Authorization: Bearer $ADMIN_TOKEN" \
+            -H "Authorization: Bearer $RELEASE_TOKEN" \
             --data-binary @dist/binaries.sha256 \
             "https://api.inferometer.fyi/v1/release-checksums?version=$version")
           cat /tmp/inferometer-registration.json
