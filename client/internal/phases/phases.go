@@ -98,6 +98,7 @@ func toOutput(id, mode string, r adapters.GenResult) schema.OracleOutput {
 }
 
 func (Oracle) Run(ctx context.Context, env *runner.Env) error {
+	selectManifestRefPack(ctx, env)
 	caps := env.Adapter.Capabilities()
 	ps := oracle.Prompts()
 	fid := &schema.Fidelity{}
