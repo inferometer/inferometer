@@ -25,6 +25,13 @@ func SigningMessage(body []byte, challenge, clientVersion, buildHash string) []b
 	return m
 }
 
+// RefpackSigningMessage is what a reference-pack upload signature covers: a domain tag plus the exact
+// compressed pack bytes. Unlike SigningMessage it has no challenge: the install key's role here is to
+// identify the uploader across uploads, not to prove a live benchmark run.
+func RefpackSigningMessage(body []byte) []byte {
+	return append([]byte("inferometer-refpack-v1\x00"), body...)
+}
+
 // DeleteMessage is what a delete signature covers: "delete:" + submission id.
 func DeleteMessage(id string) []byte { return []byte("delete:" + id) }
 

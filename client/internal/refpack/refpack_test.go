@@ -4,7 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -258,13 +261,13 @@ func TestUVCommandAndInstall(t *testing.T) {
 }
 
 func TestUploadContract(t *testing.T) {
-	var gotCT, gotInst, gotPath string
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // isolate the real per-install key
+	var gotCT, gotInst, gotPath, gotPub, gotSig string
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotCT, gotInst, gotPath = r.Header.Get("Content-Type"), r.Header.Get("X-Inferometer-Install"), r.Method+" "+r.URL.Path
-		gotBody = make([]byte, 16)
-		n, _ := r.Body.Read(gotBody)
-		gotBody = gotBody[:n]
+		gotPub, gotSig = r.Header.Get(schema.HeaderPubkey), r.Header.Get(schema.HeaderSignature)
+		gotBody, _ = io.ReadAll(r.Body)
 		w.WriteHeader(201)
 		w.Write([]byte(`{"candidate_id":"c1","status":"candidate","consensus":{"n_agreeing":1,"needed":3}}`))
 	}))
@@ -275,6 +278,15 @@ func TestUploadContract(t *testing.T) {
 	}
 	if gotPath != "POST /v1/refpacks" || gotCT != "application/zstd" || gotInst != "inst-1" || string(gotBody) != "PACKBYTES" {
 		t.Fatalf("%s %s %s %q", gotPath, gotCT, gotInst, gotBody)
+	}
+	// The install key signs the exact pack bytes; the server uses this key for consensus identity.
+	pk, err := base64.StdEncoding.DecodeString(gotPub)
+	if err != nil || len(pk) != ed25519.PublicKeySize {
+		t.Fatalf("bad pubkey %q: %v", gotPub, err)
+	}
+	sig, err := base64.StdEncoding.DecodeString(gotSig)
+	if err != nil || !ed25519.Verify(ed25519.PublicKey(pk), schema.RefpackSigningMessage([]byte("PACKBYTES")), sig) {
+		t.Fatalf("bad signature %q: %v", gotSig, err)
 	}
 	if r.CandidateID != "c1" || r.Status != "candidate" || r.Consensus.NAgreeing != 1 || r.Consensus.Needed != 3 {
 		t.Fatalf("%+v", r)
