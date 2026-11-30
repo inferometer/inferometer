@@ -13,6 +13,8 @@
 #   cd client && go run ./cmd/signmanifest sign -key <private key> out.json
 #   cd client && go run ./cmd/signmanifest verify -pub <public key> out.json
 import json
+import pathlib
+import re
 import sys
 
 GH = "https://github.com/{repo}/releases/download/{pin}/{name}"
@@ -164,5 +166,9 @@ dgpu("tabbyapi-cuda-docker", "tabbyapi", "cuda", "ghcr.io/theroyallab/tabbyapi",
      model_mount="/models/inferometer")
 
 out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opencode/manifest.json"
-json.dump({"version": 1, "min_client_version": "0.0.0", "suite_version": "1.4", "engines": E}, open(out, "w"), indent=1)
+# The manifest suite must match the client that consumes it (the runner image refuses a mismatch),
+# so read it from the schema instead of pinning a stale copy here.
+schema = pathlib.Path(__file__).resolve().parents[2] / "schema" / "run.go"
+suite = re.search(r'SuiteVersion = "([^"]+)"', schema.read_text()).group(1)
+json.dump({"version": 1, "min_client_version": "0.0.0", "suite_version": suite, "engines": E}, open(out, "w"), indent=1)
 print(len(E), "engines ->", out)
