@@ -35,7 +35,7 @@ def eng(id, engine, backend, plat, req, repo, pin, assets, launch, rd, fm, chann
     E.append(dict(id=id, engine=engine, backend=backend, platforms=[plat], requires=req,
                   install=dict(kind="github_release", repo=repo, pin=pin, channel=channel, assets=assets),
                   launch=launch, ready=rd, formats=["gguf"], flag_map=fm))
-eng("llamacpp-vulkan-linux", "llama.cpp", "vulkan", "linux-amd64", {}, LC, LCP,
+eng("llamacpp-vulkan-linux", "llama.cpp", "vulkan", "linux-amd64", {"gpu_vendor": "amd"}, LC, LCP,
     [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-vulkan-x64.tar.gz", "d2792e7cd7c3f2df02194e45479709bb893b91da56fed5de678a81e2cc1b3aba",
            pattern="llama-{tag}-bin-ubuntu-vulkan-x64.tar.gz")], llama % "", ready, lflags)
 eng("llamacpp-cuda-linux", "llama.cpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, LC, LCP,
@@ -52,7 +52,7 @@ eng("llamacpp-rocm-linux", "llama.cpp", "rocm", "linux-amd64", {"gpu_vendor": "a
     [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-rocm-10.0-x64.tar.gz", "b04d815bc4f3a4b5a3f2a8cd41ceb4edb157c9a4d903e179fa6bb5b94a5219e1",
            pattern="llama-{tag}-bin-ubuntu-rocm-*-x64.tar.gz")],
     llama % "" + " --device ROCm0", ready, lflags)
-eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {}, LC, LCP,
+eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
     [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-vulkan-x64.zip", "0f609a4763c34b3ac23058e9878f26c1f21bcd6ca60ed2af3c7ee89c4948050b",
            pattern="llama-{tag}-bin-win-vulkan-x64.zip")], llama % ".exe", ready, lflags)
 eng("llamacpp-rocm-win", "llama.cpp", "rocm", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
@@ -72,7 +72,7 @@ eng("llamacpp-cpu-reference", "llama.cpp", "cpu", "linux-amd64", {}, LC, LCP,
 # --jinja makes chat_template_kwargs.enable_thinking=false effective (otherwise it reasons into the answer).
 PR, PRP = "PrismML-Eng/llama.cpp", "prism-b12232-f702476"
 prism = "{bin}/llama-server%s -m {model} -fit on -fa on -c {ctx} --port {port} --min-p 0 --jinja"
-eng("llamacpp-prism-vulkan-win", "llamacpp-prism", "vulkan", "windows-amd64", {}, PR, PRP,
+eng("llamacpp-prism-vulkan-win", "llamacpp-prism", "vulkan", "windows-amd64", {"gpu_vendor": "amd"}, PR, PRP,
     [asset(PR, PRP, "windows-amd64", "llama-prism-b12232-f702476-bin-win-vulkan-x64.zip",
            "9c9799c56a5290079fe0b40be79278eb54ba2c07392a33e1f67dd3df6f3ffcfc")],
     prism % ".exe", kready, {}, channel="pinned")
@@ -87,7 +87,7 @@ eng("llamacpp-prism-cuda-linux", "llamacpp-prism", "cuda", "linux-amd64", {"gpu_
 # The CUDA asset above needs libcudart.so.12, which PrismML ships for Windows only (no Linux cudart asset);
 # on a box without a system CUDA 12 runtime it fails to start. The Vulkan build needs no CUDA runtime and is
 # the working Linux path (verified on the RTX 2070: 27B PTQ1_0 loads, --jinja puts the answer in content).
-eng("llamacpp-prism-vulkan-linux", "llamacpp-prism", "vulkan", "linux-amd64", {}, PR, PRP,
+eng("llamacpp-prism-vulkan-linux", "llamacpp-prism", "vulkan", "linux-amd64", {"gpu_vendor": "amd"}, PR, PRP,
     [asset(PR, PRP, "linux-amd64", "llama-prism-b12232-f702476-bin-ubuntu-vulkan-x64.tar.gz",
            "c65f0134336b8c60cf18998cfd5ac0dd863340e756bcf9ed255c3e463d64f263")],
     prism % "", kready, {}, channel="pinned")
