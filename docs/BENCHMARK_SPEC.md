@@ -431,6 +431,17 @@ can be compared afterwards. When a pack appears later (A or B), the server resco
 `prefix_kld`, plus the first-divergence position. This is weaker than teacher forcing but costs nothing, so older data upgrades
 from level C/D without anyone rerunning.
 
+Server implementation (no protocol change, so no `suite_version` bump): the job runs after pack consensus, inspects the
+published packs oldest first and rescores a bounded number of submissions per run; each (submission, pack) pair is
+recorded once, so a later run never recomputes it. Both must use the same oracle prompt set major and the raw (not chat)
+output, and a base pack matches the base model while a file pack matches the model file's sha256. Per prompt the shared
+prefix is the run of positions where the engine's greedy token equals the pack's greedy token (after the §7.2 token
+normalization); `prefix_kld` is the §7.2 truncated KL(ref ‖ test) over the pack's top-20 and the stored top-5, averaged
+over those positions. The first-divergence position is the index of the first greedy-token mismatch (or the length of
+the shared prefix when the whole continuation matches), kept per prompt and as the earliest value across prompts. The
+result fills `kld_mean` only when it is empty, marks it as non-teacher-forced (`kld_estimated = true`, so it is excluded
+from the §5 additive fit), and never replaces a measured teacher-forced KLD or a §7.2b estimate.
+
 **Two kinds of reference pack:**
 
 | Kind | Keyed by | Reference engine | What it measures |
