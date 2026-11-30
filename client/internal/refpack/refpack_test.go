@@ -208,6 +208,37 @@ func TestPreflight(t *testing.T) {
 	}
 }
 
+func TestPreflightDtype(t *testing.T) {
+	big := Need{Kind: KindBase, ModelGB: 60}    // 30B: fp32 needs ~134 GB RAM, bf16 ~71 GB
+	small := Need{Kind: KindBase, ModelGB: 1.2} // 0.6B: fp32 ~4.6 GB VRAM, bf16 ~3.4 GB
+	for _, tc := range []struct {
+		name, wantPath, wantDtype, wantRefusal string
+		r                                      Resources
+		n                                      Need
+	}{
+		{"default keeps fp32 on cpu", PathCPU, "float32", "", Resources{FreeRAMGB: 200, FreeDiskGB: 500}, big},
+		{"bf16 fits cpu when fp32 does not", PathCPU, "bfloat16", "", Resources{FreeRAMGB: 90, FreeDiskGB: 500}, Need{Kind: KindBase, ModelGB: 60, Dtype: "bfloat16"}},
+		{"bf16 does not clear a cuda refusal", PathNone, "bfloat16", "VRAM", Resources{FreeRAMGB: 90, FreeDiskGB: 500}, Need{Kind: KindBase, ModelGB: 60, Device: "cuda", Dtype: "bfloat16"}},
+		{"bf16 does not clear the disk refusal", PathNone, "bfloat16", "free disk", Resources{FreeRAMGB: 90, FreeDiskGB: 0.1}, Need{Kind: KindBase, ModelGB: 60, Dtype: "bfloat16"}},
+		{"default gpu stays bf16", PathGPU, "bfloat16", "", Resources{FreeRAMGB: 3, FreeVRAMGB: []float64{4}, FreeDiskGB: 50}, small},
+		{"explicit fp32 is not silently bf16", PathNone, "float32", "", Resources{FreeRAMGB: 3, FreeVRAMGB: []float64{4}, FreeDiskGB: 50}, Need{Kind: KindBase, ModelGB: 1.2, Dtype: "float32"}},
+		{"explicit fp32 fits with more vram", PathGPU, "float32", "", Resources{FreeRAMGB: 3, FreeVRAMGB: []float64{8}, FreeDiskGB: 50}, Need{Kind: KindBase, ModelGB: 1.2, Device: "cuda", Dtype: "float32"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Preflight(tc.r, tc.n)
+			if p.Path != tc.wantPath || p.Dtype != tc.wantDtype {
+				t.Fatalf("path=%s dtype=%s, want %s/%s (%s)", p.Path, p.Dtype, tc.wantPath, tc.wantDtype, p.Refusal)
+			}
+			if tc.wantRefusal != "" && !strings.Contains(p.Refusal, tc.wantRefusal) {
+				t.Errorf("refusal %q does not mention %q", p.Refusal, tc.wantRefusal)
+			}
+			if tc.wantPath == PathCPU && tc.n.Dtype == "bfloat16" && p.NeedRAM >= 134 {
+				t.Errorf("bf16 CPU plan still budgets fp32 RAM: %.1f", p.NeedRAM)
+			}
+		})
+	}
+}
+
 func TestUVCommandAndInstall(t *testing.T) {
 	bb := BaseBuild{UV: "/c/uv", Source: "/src/refpacks", Model: "/m/dir", Revision: strings.Repeat("a", 40), Slug: "q", Out: "/o/q@1.json.zst",
 		Device: "cpu", Dtype: "float32", Threads: 8}
@@ -222,6 +253,10 @@ func TestUVCommandAndInstall(t *testing.T) {
 	got = strings.Join(bb.Command(), " ")
 	if strings.Contains(got, "extra-index-url") || !strings.Contains(got, "--offload-dir /off") || !strings.Contains(got, "--device cuda") {
 		t.Errorf("cuda cmd %s", got)
+	}
+	bb.NoChat = true
+	if got = strings.Join(bb.Command(), " "); !strings.Contains(got, "--no-chat") {
+		t.Errorf("no-chat cmd %s", got)
 	}
 	if RevisionFromPath("/h/hub/models--a--b/snapshots/"+strings.Repeat("c", 40)) != strings.Repeat("c", 40) {
 		t.Error("revision from path")
@@ -310,7 +345,7 @@ func TestAnnotateBase(t *testing.T) {
 	}
 	raw, _ := DecodeRaw(out)
 	s := string(raw)
-	if strings.Contains(s, "/home/u") || !strings.Contains(s, strings.Repeat("d", 40)) || !strings.Contains(s, "weight_sha256") {
+	if strings.Contains(s, "/home/u") || !strings.Contains(s, strings.Repeat("d", 40)) || !strings.Contains(s, "weight_sha256") || !strings.Contains(s, "weight_files") {
 		t.Fatalf("%s", s)
 	}
 }

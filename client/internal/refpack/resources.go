@@ -19,18 +19,28 @@ func DetectResources(hw schema.Hardware, cacheDir string) Resources {
 		_ = os.MkdirAll(cacheDir, 0o755)
 		r.FreeDiskGB = FreeDiskGB(cacheDir)
 	}
-	free := nvidiaFreeMiB()
-	for i, g := range hw.GPUs {
+	r.FreeVRAMGB = mapFreeVRAM(hw, nvidiaFreeMiB())
+	return r
+}
+
+// mapFreeVRAM pairs nvidia-smi's free-memory list (NVIDIA devices only) with the NVIDIA entries of
+// hw.GPUs, in detection order. Non-NVIDIA cards must not consume a slot in the nvidia-smi-only list;
+// indexing that list with the position in hw.GPUs misassigns VRAM on mixed-vendor machines.
+func mapFreeVRAM(hw schema.Hardware, free []float64) []float64 {
+	var out []float64
+	slot := 0
+	for _, g := range hw.GPUs {
 		if g.Vendor != "nvidia" {
 			continue // the GPU path uses CUDA only
 		}
 		v := g.VRAMGB * 0.92 // headroom
-		if i < len(free) && free[i] > 0 {
-			v = free[i] / 1024 * 0.95
+		if slot < len(free) && free[slot] > 0 {
+			v = free[slot] / 1024 * 0.95
 		}
-		r.FreeVRAMGB = append(r.FreeVRAMGB, v)
+		slot++
+		out = append(out, v)
 	}
-	return r
+	return out
 }
 
 // PhysicalCores prefers hwinfo's count, falling back to NumCPU/2 (SMT assumed) and at least 1.

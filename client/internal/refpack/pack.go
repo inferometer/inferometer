@@ -18,14 +18,15 @@ import (
 
 // Provenance describes the machine and tool that produced a pack. It holds no paths, hostnames or user names.
 type Provenance struct {
-	CPUModel      string   `json:"cpu_model"`
-	ISA           []string `json:"isa,omitempty"`
-	Threads       int      `json:"threads"`
-	OS            string   `json:"os"`
-	Arch          string   `json:"arch"`
-	ClientVersion string   `json:"client_version"`
-	Device        string   `json:"device"` // cpu | cuda
-	GPUs          []string `json:"gpus,omitempty"`
+	CPUModel      string            `json:"cpu_model"`
+	ISA           []string          `json:"isa,omitempty"`
+	Threads       int               `json:"threads"`
+	OS            string            `json:"os"`
+	Arch          string            `json:"arch"`
+	ClientVersion string            `json:"client_version"`
+	Device        string            `json:"device"` // cpu | cuda
+	GPUs          []string          `json:"gpus,omitempty"`
+	WeightFiles   map[string]string `json:"weight_files,omitempty"` // official repo file name -> sha256 (base packs)
 }
 
 // FilePack is the kind=file pack: kld.Pack plus informational fields (add-only per FORMAT.md).

@@ -230,6 +230,53 @@ func TestUploadHappyAndDelete(t *testing.T) {
 	}
 }
 
+func TestUploadSaveFailureDoesNotLeakClaimToken(t *testing.T) {
+	const token = "tok-do-not-print-9f8e7d6c"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		io.WriteString(w, `{"id":"abc123","url":"https://x/s/abc123","claim_token":"`+token+`"}`)
+	}))
+	defer srv.Close()
+
+	old := install.ConfigDir
+	defer func() { install.ConfigDir = old }()
+	for _, tc := range []struct {
+		name    string
+		config  func(t *testing.T) func() (string, error)
+		wantErr string
+	}{
+		{"config dir lookup fails", func(*testing.T) func() (string, error) {
+			return func() (string, error) { return "", errors.New("config dir unavailable") }
+		}, "config dir unavailable"},
+		{"config dir is a file", func(t *testing.T) func() (string, error) {
+			p := t.TempDir() + "/afile"
+			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return func() (string, error) { return p, nil }
+		}, "install.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			install.ConfigDir = tc.config(t)
+			res, err := newClient(srv.URL).Upload(context.Background(), goldenRun(t), nil)
+			if err == nil {
+				t.Fatal("expected a save error")
+			}
+			msg := err.Error()
+			if strings.Contains(msg, token) {
+				t.Errorf("error leaked the claim token: %s", msg)
+			}
+			if !strings.Contains(msg, "abc123") || !strings.Contains(msg, "claim token") || !strings.Contains(msg, tc.wantErr) {
+				t.Errorf("error lost its context: %s", msg)
+			}
+			if res == nil || res.ClaimToken != token {
+				t.Errorf("result should still carry the token for callers: %+v", res)
+			}
+		})
+	}
+}
+
 func TestSignedUpload(t *testing.T) {
 	tmpConfig(t)
 	var body []byte

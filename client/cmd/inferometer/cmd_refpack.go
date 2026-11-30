@@ -28,7 +28,8 @@ import (
 type refpackOpts struct {
 	model, kind, device, manifestSrc, cacheDir, server, outDir, revision, slug string
 	uvBin, uvSHA, source, engines, profile, hfRepo                             string
-	compare, upload, yes, allowOffload                                         bool
+	dtype, deps                                                                string
+	compare, upload, yes, allowOffload, noChat                                 bool
 	threads                                                                    int
 	// test hooks
 	key           []byte
@@ -58,6 +59,9 @@ func init() {
 	f.BoolVar(&o.upload, "upload", false, "upload the pack as a candidate (shows what is sent, asks first unless --yes)")
 	f.BoolVar(&o.yes, "yes", false, "do not ask for confirmation")
 	f.StringVar(&o.device, "device", "auto", "base packs: auto | cpu | cuda (file packs always use the CPU)")
+	f.StringVar(&o.dtype, "dtype", "", "base packs: float32 | bfloat16 (default: chosen by the preflight plan)")
+	f.StringVar(&o.deps, "deps", "", "base packs: comma-separated Python deps overriding the pinned set, e.g. torch==2.15.0,transformers==5.24.1")
+	f.BoolVar(&o.noChat, "no-chat", false, "base packs: skip the optional chat-template reference pass")
 	f.IntVar(&o.threads, "threads", 0, "CPU threads (default: physical cores)")
 	f.BoolVar(&o.allowOffload, "allow-offload", false, "base packs: allow very slow disk offload when RAM and VRAM are too small")
 	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: $INFEROMETER_BASE_URL/manifest.json)")
@@ -250,7 +254,15 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 	if isRepo {
 		dl = sizeGB
 	}
-	plan := refpack.Preflight(res, refpack.Need{Kind: refpack.KindBase, ModelGB: sizeGB, DownloadGB: dl, Device: o.device, AllowOffload: o.allowOffload})
+	switch o.dtype {
+	case "", "float32", "bfloat16":
+	default:
+		return fmt.Errorf("unknown --dtype %q (float32|bfloat16)", o.dtype)
+	}
+	// Let preflight recompute the whole plan (dtype, fitting, refusal and disk check) instead of patching
+	// the chosen path afterwards: a forced dtype must not override --device cuda or skip finishDisk.
+	plan := refpack.Preflight(res, refpack.Need{Kind: refpack.KindBase, ModelGB: sizeGB, DownloadGB: dl,
+		Device: o.device, AllowOffload: o.allowOffload, Dtype: o.dtype})
 	fmt.Fprintf(w, "Reference pack (base) for %s, weights %.1f GB; free RAM %.1f GB, GPUs %d, free disk %.1f GB\n%s",
 		filepath.Base(o.model), sizeGB, res.FreeRAMGB, len(res.FreeVRAMGB), res.FreeDiskGB, plan.Describe())
 	if plan.Path == refpack.PathNone {
@@ -283,7 +295,12 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 	}
 	dir := o.model
 	bb := refpack.BaseBuild{UV: uv, Source: src, Revision: o.revision, Slug: slug, Device: plan.Device, Dtype: plan.Dtype,
-		Threads: o.threads}
+		Threads: o.threads, NoChat: o.noChat}
+	if o.deps != "" {
+		for _, d := range strings.FieldsFunc(o.deps, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+			bb.Deps = append(bb.Deps, d)
+		}
+	}
 	if plan.Path == refpack.PathOffload {
 		bb.OffloadDir = filepath.Join(o.cacheDir, "offload")
 	}

@@ -175,6 +175,27 @@ def build_pack(
     return pack
 
 
+def auto_model_class(config):
+    """The transformers auto class that matches the checkpoint's parameter names.
+
+    Multimodal checkpoints (e.g. Qwen3.5: config.text_config + config.vision_config, weights under
+    model.language_model.*) also have an AutoModelForCausalLM mapping, but it is a text-only class whose
+    parameters are named model.embed_tokens.*. Loading such a checkpoint through it silently leaves every
+    weight unmatched, so prefer the conditional-generation class whenever the config is multimodal.
+    """
+    import transformers
+
+    if getattr(config, "text_config", None) is not None:
+        auto = getattr(transformers, "AutoModelForImageTextToText", None)
+        if auto is not None:
+            try:
+                auto._model_mapping[type(config)]
+                return auto
+            except KeyError:
+                pass
+    return transformers.AutoModelForCausalLM
+
+
 def load_model(model_id: str, *, device: str, dtype: str, offload_dir: str | None, revision: str | None):
     import torch
     import transformers
@@ -189,7 +210,8 @@ def load_model(model_id: str, *, device: str, dtype: str, offload_dir: str | Non
     elif device.startswith("cuda") and ":" not in device:
         # GPU path: shard-by-shard load, layers spread over all visible GPUs (low_cpu_mem_usage keeps host RAM small)
         kw["device_map"] = "auto"
-    model = transformers.AutoModelForCausalLM.from_pretrained(model_id, **kw)
+    cfg = transformers.AutoConfig.from_pretrained(model_id, **({"revision": revision} if revision else {}))
+    model = auto_model_class(cfg).from_pretrained(model_id, **kw)
     if not offload_dir and "device_map" not in kw:
         model.to(device)
     model.eval()

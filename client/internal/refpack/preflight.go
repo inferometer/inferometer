@@ -36,6 +36,7 @@ type Need struct {
 	DownloadGB   float64 // bytes still to download (0 for local models)
 	Device       string  // "", "auto", "cpu", "cuda" (user override; ignored for kind=file)
 	AllowOffload bool
+	Dtype        string // "", "float32" or "bfloat16"; empty keeps the plan's per-path defaults
 }
 
 // Plan is the chosen path with human-readable numbers.
@@ -79,18 +80,30 @@ func Preflight(r Resources, n Need) Plan {
 	if params <= 0 {
 		params = n.ModelGB / 2
 	}
-	// fp32 needs 4 bytes/param (+10% activations), bf16 2 bytes/param
+	// fp32 needs 4 bytes/param (+10% activations), bf16 2 bytes/param. An explicit dtype is applied to
+	// every path before fitting is decided, so a forced bf16 CPU run cannot clear a cuda/disk refusal and
+	// an explicit fp32 is not silently replaced by the GPU's default bf16 plan.
 	fp32GB, bf16GB := params*4*1.1+2, params*2*1.15+2
-	cpuP := Plan{Path: PathCPU, Device: "cpu", Dtype: "float32", NeedRAM: fp32GB, NeedDisk: n.DownloadGB + 0.5,
+	cpuRAM, cpuDtype := fp32GB, "float32"
+	gpuVRAM, gpuDtype := bf16GB, "bfloat16"
+	switch n.Dtype {
+	case "", "float32":
+		if n.Dtype == "float32" {
+			gpuVRAM, gpuDtype = fp32GB, "float32"
+		}
+	case "bfloat16":
+		cpuRAM, cpuDtype = bf16GB, "bfloat16"
+	}
+	cpuP := Plan{Path: PathCPU, Device: "cpu", Dtype: cpuDtype, NeedRAM: cpuRAM, NeedDisk: n.DownloadGB + 0.5,
 		Minutes: 128 * (24 * 2 * params * 1e9 / (cpuGFLOPS * 1e9)) / 60}
 	totalV, maxV := 0.0, 0.0
 	for _, v := range r.FreeVRAMGB {
 		totalV += v
 		maxV = maxF(maxV, v)
 	}
-	gpuP := Plan{Path: PathGPU, Device: "cuda", Dtype: "bfloat16", NeedVRAM: bf16GB, NeedRAM: minF(4, bf16GB/4) + 1,
+	gpuP := Plan{Path: PathGPU, Device: "cuda", Dtype: gpuDtype, NeedVRAM: gpuVRAM, NeedRAM: minF(4, gpuVRAM/4) + 1,
 		NeedDisk: n.DownloadGB + 0.5, Minutes: maxF(3, 128*(24*2*params*1e9/(gpuTFLOPSEff*1e12))/60*3)}
-	gpuP.Notes = append(gpuP.Notes, "transformers device_map=\"auto\" across GPUs, safetensors loaded shard by shard (low_cpu_mem_usage); bf16 compute; recorded in the pack as device=cuda. Still valid for consensus (tolerance covers CPU/GPU numeric differences).")
+	gpuP.Notes = append(gpuP.Notes, "transformers device_map=\"auto\" across GPUs, safetensors loaded shard by shard (low_cpu_mem_usage); "+gpuDtype+" compute; recorded in the pack as device=cuda. Still valid for consensus (tolerance covers CPU/GPU numeric differences).")
 	offP := Plan{Path: PathOffload, Device: "cpu", Dtype: "float32", NeedRAM: 8, NeedDisk: n.DownloadGB + fp32GB + 0.5,
 		Minutes: 128 * (n.ModelGB / diskOffloadGBs) * 2 / 60}
 	offP.Notes = append(offP.Notes, "disk offload (accelerate) is very slow: every forward pass streams the weights from disk")

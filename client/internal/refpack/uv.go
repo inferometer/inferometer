@@ -157,6 +157,7 @@ type BaseBuild struct {
 	Dtype      string // float32 | bfloat16
 	Threads    int
 	OffloadDir string
+	NoChat     bool     // skip the optional chat-template reference pass
 	Deps       []string // default PinnedDeps
 }
 
@@ -185,6 +186,9 @@ func (b BaseBuild) Command() []string {
 	}
 	if b.OffloadDir != "" {
 		a = append(a, "--offload-dir", b.OffloadDir)
+	}
+	if b.NoChat {
+		a = append(a, "--no-chat")
 	}
 	return a
 }

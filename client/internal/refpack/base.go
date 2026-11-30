@@ -69,6 +69,8 @@ func AnnotateBase(packBytes []byte, repo, revision string, weights map[string]st
 	}
 	if len(weights) > 0 {
 		bm["weight_sha256"] = weights
+		// The server's VerifyWeights reads provenance.weight_files; keep base_model.weight_sha256 too.
+		prov.WeightFiles = weights
 	}
 	m["base_model"] = bm
 	m["provenance"] = prov

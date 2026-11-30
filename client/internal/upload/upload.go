@@ -241,7 +241,9 @@ func (c *Client) Upload(ctx context.Context, run *schema.Run, telemetry io.Reade
 		return nil, fmt.Errorf("unexpected server response: %v", err)
 	}
 	if err := install.SaveUpload(install.Upload{ID: res.ID, ClaimToken: res.ClaimToken, URL: res.URL, Server: base}); err != nil {
-		return &res, fmt.Errorf("uploaded as %s but could not save the claim token (token: %s): %w", res.ID, res.ClaimToken, err)
+		// Never echo the token: this error is printed verbatim to the terminal, and the token is a
+		// bearer credential for deleting the submission. The Result still carries it for callers.
+		return &res, fmt.Errorf("uploaded as %s but could not save the claim token; it must be claimed manually: %w", res.ID, err)
 	}
 	if telemetry != nil && res.TelemetryUploadURL != "" {
 		if err := c.putTelemetry(ctx, res.TelemetryUploadURL, telemetry); err != nil {

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,12 +38,12 @@ type Phase interface {
 
 // Env is the shared state handed to phases.
 type Env struct {
-	Adapter  adapters.Adapter
-	Prompts  *prompt.Builder
-	Clock    Clock
-	Run      *schema.Run
-	RunID    string
-	Planner  *Planner
+	Adapter adapters.Adapter
+	Prompts *prompt.Builder
+	Clock   Clock
+	Run     *schema.Run
+	RunID   string
+	Planner *Planner
 	Profile  ProfileDef
 	Progress func(Event)
 	Tele     TelemetrySampler
@@ -63,6 +64,26 @@ type Env struct {
 
 	phase string
 	seq   atomic.Int64
+
+	// The adapter's cache capabilities are fixed for a run, so decide the fallback once and before any
+	// fan-out. Send is called concurrently (e.g. P3 concurrency streams); writing Run.CacheBuster from
+	// each request is a data race. sync.Once also keeps directly-constructed Envs (tests, single calls)
+	// correct without a separate setup step.
+	cacheOnce     sync.Once
+	nonceFallback bool
+}
+
+// initCachePolicy computes the no-cache fallback once for this run and records it on the run document.
+// Call it before fan-out; Send calls it too so an Env used without the full runner is still safe.
+func (e *Env) initCachePolicy() {
+	e.cacheOnce.Do(func() {
+		caps := e.Adapter.Capabilities()
+		e.nonceFallback = caps.CacheControl == cacheControlNone || caps.CacheControl == "" ||
+			(caps.CacheControl == cacheControlLaunch && caps.CacheBuster == cacheBusterNonce)
+		if e.nonceFallback && e.Run != nil {
+			e.Run.CacheBuster = cacheBusterNonce
+		}
+	})
 }
 
 // CurrentPhase is the id of the running phase.
@@ -110,15 +131,13 @@ func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.Gen
 	req := prompt.Request(e.Adapter, text, gen)
 	req.NoCache = true
 	req.CacheSalt = fmt.Sprintf("%s-%d", e.RunID, e.seq.Add(1)) // unique per request: prefix caches must miss (SPEC §5)
-	caps := e.Adapter.Capabilities()
-	nonceFallback := caps.CacheControl == cacheControlNone || caps.CacheControl == "" ||
-		(caps.CacheControl == cacheControlLaunch && caps.CacheBuster == cacheBusterNonce)
-	if nonceFallback {
+	e.initCachePolicy()
+	if e.nonceFallback {
 		// The engine has no per-request cache switch, or its launch flag is necessary but not sufficient
 		// (RustingStrata still reuses the previous request's prefix). The prompt already starts with a fresh
 		// nonce for raw completions; for chat, a shared system prompt would still be a cacheable prefix, so put
-		// a fresh nonce at the very start of the system turn. Record it so the data is interpretable.
-		e.Run.CacheBuster = cacheBusterNonce
+		// a fresh nonce at the very start of the system turn. The run-level flag was recorded once by
+		// initCachePolicy, before any fan-out.
 		if !req.Raw {
 			nonce := e.NextNonce()
 			if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
