@@ -1445,6 +1445,9 @@
         "answer_channel": {
           "type": "string"
         },
+        "truncated_retry": {
+          "type": "boolean"
+        },
         "forbidden": {
           "items": {
             "type": "string"
@@ -1483,6 +1486,9 @@
           "type": "integer"
         },
         "reasoning_channel": {
+          "type": "integer"
+        },
+        "truncated_retry": {
           "type": "integer"
         },
         "accuracy": {
