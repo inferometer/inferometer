@@ -90,7 +90,7 @@ func init() {
 	f := cmd.Flags()
 	f.StringVar(&o.model, "model", "", "model file (GGUF) or directory (safetensors) (required)")
 	f.StringVar(&o.engines, "engines", "", "comma-separated engine ids or engine names (default: all eligible)")
-	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full")
+	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full | reasoning")
 	f.BoolVar(&o.sweep, "sweep", false, "also run the manifest's flag grid (quick profile) for llama.cpp-family engines")
 	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: $INFEROMETER_BASE_URL/manifest.json)")
 	f.StringVar(&o.outDir, "out-dir", "inferometer-compare", "directory for run.json files")
@@ -146,9 +146,9 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 	br := bufio.NewReader(stdin)
 	prof := schema.Profile(o.profile)
 	switch prof {
-	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull:
+	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull, schema.ProfileReasoning:
 	default:
-		return fmt.Errorf("unknown profile %q (quick|standard|full)", o.profile)
+		return fmt.Errorf("unknown profile %q (quick|standard|full|reasoning)", o.profile)
 	}
 	format, err := orchestrator.DetectFormat(o.model)
 	if err != nil {

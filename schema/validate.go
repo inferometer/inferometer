@@ -19,7 +19,7 @@ import (
 // Enum lists, exported for docs, JSON Schema and other modules.
 var (
 	ValidModes          = []Mode{ModeRun, ModeCompare}
-	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull}
+	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning}
 	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout}
 )
@@ -193,7 +193,7 @@ func (r *Run) Validate() error {
 		v.add("mode", "must be one of run|compare, got %q", r.Mode)
 	}
 	if !containsProfile(r.Profile) {
-		v.add("profile", "must be one of quick|standard|full, got %q", r.Profile)
+		v.add("profile", "must be one of quick|standard|full|reasoning, got %q", r.Profile)
 	}
 	if r.Mode == ModeCompare && (r.SessionID == nil || *r.SessionID == "") {
 		v.add("session_id", "required when mode is compare")

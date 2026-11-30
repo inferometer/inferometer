@@ -49,6 +49,8 @@ const (
 	ProfileQuick    Profile = "quick"
 	ProfileStandard Profile = "standard"
 	ProfileFull     Profile = "full"
+	// ProfileReasoning keeps the engine's thinking/reasoning controls enabled (P-09).
+	ProfileReasoning Profile = "reasoning"
 )
 
 // SkipReason values (BENCHMARK_SPEC §6, §10).
