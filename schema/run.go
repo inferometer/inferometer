@@ -778,9 +778,13 @@ type PhaseTelemetry struct {
 	TempMaxC   []float64 `json:"temp_max_c,omitempty"`
 	CPUUtilAvg float64   `json:"cpu_util_avg"`
 	RAMPeakGB  float64   `json:"ram_peak_gb"`
-	EnergyJ    *float64  `json:"energy_j,omitempty"`
-	JPerToken  *float64  `json:"j_per_token,omitempty"`
-	Throttled  bool      `json:"throttled"`
+	// RAMAvgGB is the mean system RAM used over the phase's samples. It is omitted when the phase
+	// has no RAM readings (NoSystem tests, or an old client), so consumers can distinguish
+	// "not recorded" from a real zero.
+	RAMAvgGB  float64  `json:"ram_avg_gb,omitempty"`
+	EnergyJ   *float64 `json:"energy_j,omitempty"`
+	JPerToken *float64 `json:"j_per_token,omitempty"`
+	Throttled bool     `json:"throttled"`
 }
 
 // ---------- Misc ----------

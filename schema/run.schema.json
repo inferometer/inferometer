@@ -988,6 +988,9 @@
         "ram_peak_gb": {
           "type": "number"
         },
+        "ram_avg_gb": {
+          "type": "number"
+        },
         "energy_j": {
           "type": "number"
         },

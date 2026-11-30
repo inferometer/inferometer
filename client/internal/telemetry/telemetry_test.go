@@ -121,6 +121,35 @@ func TestSummarizeTemperature(t *testing.T) {
 	}
 }
 
+func TestSummarizeRAM(t *testing.T) {
+	t0 := time.Unix(3000, 0)
+	mk := func(sec float64, phase string, ram float64) Sample {
+		return Sample{T: t0.Add(time.Duration(sec * float64(time.Second))), Phase: phase, CPUPct: 10, RAMUsedGB: ram}
+	}
+	ss := []Sample{
+		mk(0, "P3", 8), mk(1, "P3", 12), mk(2, "P3", 0), // zero = no reading, ignored
+		mk(3, "P4", 0),
+	}
+	segs := []seg{{"P3", t0, t0.Add(2 * time.Second)}, {"P4", t0.Add(3 * time.Second), t0.Add(4 * time.Second)}}
+	sum := summarize(ss, segs, nil, 1)
+
+	p3 := sum.Phases["P3"]
+	if p3.RAMPeakGB != 12 || math.Abs(p3.RAMAvgGB-10) > 1e-9 {
+		t.Errorf("RAM peak/avg = %v/%v, want 12/10", p3.RAMPeakGB, p3.RAMAvgGB)
+	}
+	p4 := sum.Phases["P4"]
+	if p4.RAMPeakGB != 0 || p4.RAMAvgGB != 0 {
+		t.Errorf("no RAM readings = %v/%v, want 0/0", p4.RAMPeakGB, p4.RAMAvgGB)
+	}
+	b, err := json.Marshal(p4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "ram_avg_gb") {
+		t.Errorf("missing RAM avg must be omitted from JSON: %s", b)
+	}
+}
+
 func TestSamplerFakeStream(t *testing.T) {
 	pr, pw := io.Pipe()
 	fs := &FakeStream{Open: func() (io.ReadCloser, error) { return pr, nil }}

@@ -11,11 +11,11 @@ import (
 
 // startWindowsGPU streams GPU utilization and dedicated-memory usage for non-NVIDIA adapters from
 // the Windows performance counters through ONE long-lived PowerShell process (1 Hz; see package
-// wingpu for the script, the locale fallback and the LUID-to-GPU-index heuristic). There is no
-// power, clock or temperature source, so those fields stay unset (HasPower=false).
+// wingpu for the script, the locale fallback and the LUID-to-GPU-index heuristic). These counters
+// have no power, clock or temperature source; on AMD those fields come from the optional
+// adlx-telemetry helper (adlx.go) and otherwise stay unset (HasPower=false).
 // Fail soft: no PowerShell or no counters means no GPU samples from this source.
-// exe is "powershell" on native Windows and "powershell.exe" for WSL2 interop; the same host helper
-// can later carry an ADLX power/temperature source without changing the util/VRAM path.
+// exe is "powershell" on native Windows and "powershell.exe" for WSL2 interop.
 func (s *Sampler) startWindowsGPU(ctx context.Context, exe string, hw []wingpu.HWGPU) bool {
 	if len(hw) == 0 {
 		return false

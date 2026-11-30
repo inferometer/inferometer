@@ -63,8 +63,14 @@ func summarize(samples []Sample, segs []seg, tokens map[string]int, hz float64) 
 		tempN := make([]int, nGPU)
 		tempMax := make([]float64, nGPU)
 		var cpuSum float64
+		var ramSum float64
+		var ramN int
 		for _, s := range ss {
 			cpuSum += s.CPUPct
+			if s.RAMUsedGB > 0 {
+				ramSum += s.RAMUsedGB
+				ramN++
+			}
 			if g := s.RAMUsedGB; g > pt.RAMPeakGB {
 				pt.RAMPeakGB = g
 			}
@@ -94,6 +100,9 @@ func summarize(samples []Sample, segs []seg, tokens map[string]int, hz float64) 
 		}
 		if len(ss) > 0 {
 			pt.CPUUtilAvg = cpuSum / float64(len(ss))
+		}
+		if ramN > 0 {
+			pt.RAMAvgGB = ramSum / float64(ramN)
 		}
 		for i := 0; i < nGPU; i++ {
 			pt.GPUUtilAvg = append(pt.GPUUtilAvg, mean(utils[i]))

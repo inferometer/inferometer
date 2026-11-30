@@ -138,8 +138,11 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
 - Sources: NVIDIA uses a persistent `nvidia-smi --query-gpu=... --format=csv,noheader,nounits -lms 250`. AMD uses `amd-smi metric` polling
   or sysfs `gpu_busy_percent`, `mem_info_vram_used` and hwmon `power1_average`. Intel uses sysfs/hwmon or `xpu-smi dump`.
   Apple uses `ioreg -r -d 1 -c IOAccelerator` (Device Utilization %, in-use memory) without sudo. Power on Apple only works with the
-  optional `sudo powermetrics`.
-- Per-phase summaries go into `run.json`: avg/p95 util, peak VRAM, avg power, **energy (J) and J/token**, throttling
+  optional `sudo powermetrics`. On native Windows, non-NVIDIA GPUs use the GPU performance counters for utilization and dedicated
+  VRAM; AMD temperature/power/clocks come from the optional `adlx-telemetry` helper (ADLX SDK v2.0; see
+  `client/tools/adlx-telemetry/README.md`). Without the helper those fields stay unset and a `detection_warnings[]` entry says so.
+- Per-phase summaries go into `run.json`: avg/p95 util, peak VRAM, avg power, **energy (J) and J/token**, temperature avg/max
+  (omitted when no GPU in the phase reported one), system RAM peak/avg, and a throttling
   flag (clock drop > 15% while temp or power is at its limit). The full time series goes into a zstd blob uploaded separately.
 
 ---

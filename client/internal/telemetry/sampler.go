@@ -3,7 +3,8 @@
 // back to amd-smi/rocm-smi when there is no usable drm card (WSL2). Under WSL2, if the Linux AMD
 // path yields nothing, the Windows host counters are read through powershell.exe interop; on native
 // Windows other vendors come from the same counters via one persistent PowerShell process
-// (windows.go).
+// (windows.go). On native Windows AMD, the optional adlx-telemetry helper adds temperature, power
+// and clocks (adlx.go); without it those fields stay unset.
 package telemetry
 
 import (
@@ -57,6 +58,7 @@ type Config struct {
 	GPUVendors []string      // vendor per Hardware.GPUs index ("nvidia","amd",...); enables AMD sysfs mapping
 	GPUPCIIDs  []string      // optional "vvvv:dddd" per index; maps Windows counter LUIDs to GPUs
 	GPUVRAMGB  []float64     // optional VRAM per index; fallback for the LUID mapping
+	GPUNames   []string      // optional name per index; maps the Windows ADLX helper's GPUs by name
 	GOOS       string        // "" means runtime.GOOS (tests set "windows")
 	Interval   time.Duration // sampling period; 0 means 250 ms (4 Hz)
 	PID        int           // engine process to track RSS/CPU; 0 disables
@@ -79,16 +81,18 @@ type Sampler struct {
 	tokens  map[string]int
 	hz      float64
 
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	nv        nvLatest
-	win       nvLatest // Windows performance-counter GPUs (non-NVIDIA)
-	amdLatest nvLatest // amd-smi/rocm-smi GPUs when sysfs has no usable card
-	stream    io.Closer
-	winStream io.Closer
-	amd       []amdCard
-	proc      *process.Process
-	done      bool
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	nv         nvLatest
+	win        nvLatest // Windows performance-counter GPUs (non-NVIDIA)
+	adlxLatest nvLatest // Windows ADLX helper GPUs (temperature/power/clocks on AMD)
+	amdLatest  nvLatest // amd-smi/rocm-smi GPUs when sysfs has no usable card
+	stream     io.Closer
+	winStream  io.Closer
+	adlxStream io.Closer
+	amd        []amdCard
+	proc       *process.Process
+	done       bool
 
 	// AMD source bookkeeping, read by Warnings after Stop.
 	amdChecked   bool
@@ -102,6 +106,12 @@ type Sampler struct {
 	wsl          bool // runtime is Linux under WSL
 	winHostTried bool // powershell.exe fallback was attempted
 	winSignal    bool // a Windows counter stream produced at least one mapped sample
+
+	// Windows ADLX helper bookkeeping, read by Warnings after Stop.
+	adlxChecked bool
+	adlxFound   bool
+	adlxSignal  bool
+	adlxNote    string
 }
 
 func New(cfg Config) *Sampler {
@@ -151,6 +161,7 @@ func (s *Sampler) Start(ctx context.Context) error {
 	s.wsl = goos == "linux" && isWSL(s.cfg.FS)
 	if goos == "windows" {
 		s.startWindowsGPU(ctx, "powershell", s.windowsHWGPUs(nvStarted))
+		s.startADLX(ctx)
 	}
 	s.amd = findAMDCards(s.cfg.FS, s.cfg.GPUVendors)
 	s.startAMDTools(ctx)
@@ -236,7 +247,9 @@ func (s *Sampler) loop(ctx context.Context) {
 func (s *Sampler) collect(ctx context.Context, now time.Time) Sample {
 	smp := Sample{T: now}
 	smp.GPUs = s.nv.snapshot(now, 4*s.cfg.Interval+time.Second)
-	smp.GPUs = append(smp.GPUs, s.win.snapshot(now, 5*time.Second)...)
+	// The Windows counters provide utilization and VRAM; the ADLX helper fills the fields they
+	// cannot read (temperature, power, clocks) for the same GPU index.
+	smp.GPUs = mergeGPUs(append(smp.GPUs, s.win.snapshot(now, 5*time.Second)...), s.adlxLatest.snapshot(now, 5*time.Second))
 	for _, c := range s.amd {
 		smp.GPUs = append(smp.GPUs, readAMD(s.cfg.FS, c))
 	}
@@ -279,9 +292,13 @@ func (s *Sampler) Stop() ([]Sample, schema.TelemetrySummary) {
 	if s.winStream != nil {
 		_ = s.winStream.Close()
 	}
+	if s.adlxStream != nil {
+		_ = s.adlxStream.Close()
+	}
 	s.wg.Wait()
 	s.finalizeAMD()
 	s.finalizeWSL()
+	s.finalizeWindows()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeSeg(time.Now())

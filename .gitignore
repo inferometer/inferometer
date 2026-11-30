@@ -17,4 +17,5 @@ client/ui/dist/*
 /inferometer
 /client/inferometer
 client/cmd/inferometer/inferometer
+client/tools/adlx-telemetry/build/
 go.work.sum
