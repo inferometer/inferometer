@@ -31,9 +31,9 @@ lflags = {"-fa": "flash_attn=on", "-ngl": "n_gpu_layers"}
 llama = "{bin}/llama-server%s -m {model} -fit on -fa on -c {ctx} --port {port}"
 kobold = "{bin}/%s --model {model} --port {port} --contextsize {ctx} --gpulayers 999 --flashattention --jinja --%s --skiplauncher --quiet"
 E = []
-def eng(id, engine, backend, plat, req, repo, pin, assets, launch, rd, fm):
+def eng(id, engine, backend, plat, req, repo, pin, assets, launch, rd, fm, channel="latest"):
     E.append(dict(id=id, engine=engine, backend=backend, platforms=[plat], requires=req,
-                  install=dict(kind="github_release", repo=repo, pin=pin, channel="latest", assets=assets),
+                  install=dict(kind="github_release", repo=repo, pin=pin, channel=channel, assets=assets),
                   launch=launch, ready=rd, formats=["gguf"], flag_map=fm))
 eng("llamacpp-vulkan-linux", "llama.cpp", "vulkan", "linux-amd64", {}, LC, LCP,
     [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-vulkan-x64.tar.gz", "d2792e7cd7c3f2df02194e45479709bb893b91da56fed5de678a81e2cc1b3aba",
@@ -58,6 +58,23 @@ eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {}, LC, LCP,
 eng("llamacpp-rocm-win", "llama.cpp", "rocm", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
     [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-rocm-10.0-x64.zip", "7e825b4ae6fe3064bfe6df44b99cae06787cea735eb7aa21591b6d96cd9398d4",
            pattern="llama-{tag}-bin-win-rocm-*-x64.zip")], llama % ".exe", ready, lflags)
+# PrismML llama.cpp fork (prism-b12232-f702476): the only runtime that loads the ternary PTQ1_0 files
+# (ggml type 143 + prism.hadamard). Same server surface as llama.cpp; the fork recommends --min-p 0, and
+# --jinja makes chat_template_kwargs.enable_thinking=false effective (otherwise it reasons into the answer).
+PR, PRP = "PrismML-Eng/llama.cpp", "prism-b12232-f702476"
+prism = "{bin}/llama-server%s -m {model} -fit on -fa on -c {ctx} --port {port} --min-p 0 --jinja"
+eng("llamacpp-prism-vulkan-win", "llamacpp-prism", "vulkan", "windows-amd64", {}, PR, PRP,
+    [asset(PR, PRP, "windows-amd64", "llama-prism-b12232-f702476-bin-win-vulkan-x64.zip",
+           "9c9799c56a5290079fe0b40be79278eb54ba2c07392a33e1f67dd3df6f3ffcfc")],
+    prism % ".exe", kready, {}, channel="pinned")
+eng("llamacpp-prism-hip-win", "llamacpp-prism", "hip", "windows-amd64", {"gpu_vendor": "amd"}, PR, PRP,
+    [asset(PR, PRP, "windows-amd64", "llama-prism-b12232-f702476-bin-win-hip-radeon-x64.zip",
+           "c897c13c16884129a4d89583adf8ef609d45fdc32b023b0392623ae3f5df1ddf")],
+    prism % ".exe", kready, {}, channel="pinned")
+eng("llamacpp-prism-cuda-linux", "llamacpp-prism", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, PR, PRP,
+    [asset(PR, PRP, "linux-amd64", "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
+           "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f")],
+    prism % "", kready, {}, channel="pinned")
 eng("koboldcpp-cuda-linux", "koboldcpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, KC, KCP,
     [asset(KC, KCP, "linux-amd64", "koboldcpp-linux-x64", "9b553b0ddab4af10ca39b20ed125f7673a8bbf048323e4b7c1cbd2f27ad3ac9e",
            pattern="koboldcpp-linux-x64")],
