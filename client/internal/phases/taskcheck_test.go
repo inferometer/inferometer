@@ -88,6 +88,65 @@ func TestGradeTaskAndSummarize(t *testing.T) {
 	}
 }
 
+// TestGradeTaskGradesUploadedText pins grading to the capped text that is uploaded. The server only ever sees
+// schema.MaxOutputBytes of an output, so an answer past the cap must not be client-correct: a long trace whose
+// "Final answer:" is cut off is client-wrong and server-wrong, not client-correct and server-wrong.
+func TestGradeTaskGradesUploadedText(t *testing.T) {
+	it, _ := tasks.ItemAt(1, "arith_word", 0)
+	good := "Final answer: " + it.Answer
+	ctrl := []string{"<|im_end|>"}
+	// The trace alone exceeds the cap, so "Final answer:" only exists past schema.MaxOutputBytes.
+	longTrace := strings.Repeat("Thinking about the numbers. ", 200)
+
+	t.Run("short answer is correct", func(t *testing.T) {
+		got := gradeTask(it, adapters.GenResult{Text: good, FinishReason: "stop"}, ctrl)
+		if !got.ClientCorrect {
+			t.Fatalf("short answer not correct: %+v", got)
+		}
+		if got.Output != good || len(got.Output) > schema.MaxOutputBytes {
+			t.Errorf("output %q (%d bytes)", got.Output, len(got.Output))
+		}
+	})
+
+	t.Run("answer past the cap is not client-correct", func(t *testing.T) {
+		long := longTrace + good
+		if len(long) <= schema.MaxOutputBytes {
+			t.Fatalf("test output is %d bytes, want over %d", len(long), schema.MaxOutputBytes)
+		}
+		got := gradeTask(it, adapters.GenResult{Text: long, FinishReason: "stop"}, ctrl)
+		if got.ClientCorrect {
+			t.Error("graded text the server cannot see: the answer is past the upload cap")
+		}
+		if len(got.Output) != schema.MaxOutputBytes {
+			t.Errorf("output is %d bytes, want the %d-byte cap", len(got.Output), schema.MaxOutputBytes)
+		}
+		if strings.Contains(got.Output, "Final answer:") {
+			t.Error("the cap should cut the answer off")
+		}
+	})
+
+	t.Run("reasoning answer past the cap is not client-correct", func(t *testing.T) {
+		long := longTrace + good
+		got := gradeTask(it, adapters.GenResult{Reasoning: long, FinishReason: "stop"}, ctrl)
+		if got.AnswerChannel != schema.AnswerChannelReasoning {
+			t.Errorf("channel %q, want reasoning", got.AnswerChannel)
+		}
+		if got.ClientCorrect {
+			t.Error("graded reasoning the server cannot see: the answer is past the upload cap")
+		}
+		if len(got.Output) != schema.MaxOutputBytes {
+			t.Errorf("output is %d bytes, want the %d-byte cap", len(got.Output), schema.MaxOutputBytes)
+		}
+	})
+
+	t.Run("short reasoning answer is correct", func(t *testing.T) {
+		got := gradeTask(it, adapters.GenResult{Reasoning: good, FinishReason: "stop"}, ctrl)
+		if !got.ClientCorrect || got.AnswerChannel != schema.AnswerChannelReasoning {
+			t.Errorf("short reasoning answer: %+v", got)
+		}
+	})
+}
+
 func TestAccuracyNullWhenNothingScorable(t *testing.T) {
 	it, _ := tasks.ItemAt(1, "strings", 0)
 	sum := summarize([]schema.TaskItem{erroredTask(it, errors.New("x")), erroredTask(it, errors.New("y"))})
