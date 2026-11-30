@@ -10,13 +10,18 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/inferometer/inferometer/client/internal/install"
+	"github.com/inferometer/inferometer/schema"
 )
 
 // UPLOAD CONTRACT (client <-> server; the server implements the same contract in parallel)
 //
 //	POST {server}/v1/refpacks
 //	Content-Type: application/zstd
-//	X-Inferometer-Install: <install id>        (random per install; see client/internal/install)
+//	X-Inferometer-Install: <install id>        (advisory only; see client/internal/install)
+//	X-Inferometer-Pubkey: <base64 install key> (identity for consensus; see client/internal/install)
+//	X-Inferometer-Signature: <base64 signature> (over schema.RefpackSigningMessage(body))
 //	body: the pack file bytes exactly as written to disk (zstd-compressed JSON, refpacks/FORMAT.md v1)
 //
 //	201 Created  {"candidate_id": "...", "status": "candidate", "consensus": {"n_agreeing": 1, "needed": 3}}
@@ -59,8 +64,20 @@ func Upload(ctx context.Context, hc *http.Client, server, installID string, pack
 	if err != nil {
 		return nil, err
 	}
+	// The install id header is advisory provenance only. Consensus binds identity to the verified
+	// install key so one client cannot manufacture several "machines" by rotating the header.
+	pub, err := install.PublicKey()
+	if err != nil {
+		return nil, fmt.Errorf("install identity: %w", err)
+	}
+	sig, err := install.Sign(schema.RefpackSigningMessage(packBytes))
+	if err != nil {
+		return nil, fmt.Errorf("signing pack: %w", err)
+	}
 	req.Header.Set("Content-Type", ContentType)
 	req.Header.Set(InstallHeader, installID)
+	req.Header.Set(schema.HeaderPubkey, pub)
+	req.Header.Set(schema.HeaderSignature, sig)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
