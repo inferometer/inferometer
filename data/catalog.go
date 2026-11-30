@@ -285,6 +285,10 @@ type API struct {
 	// ["--prompt-cache", "0"]. Recorded in the run's launch command/flags; the client warns when a local
 	// launch command lacks them. Only meaningful with cache_control: launch.
 	CacheDisableArgs []string `yaml:"cache_disable_args"`
+	// CacheBuster asks the runner to prepend a fresh nonce to every perf prompt even when CacheControl is
+	// not "none". "nonce" is for engines where a launch flag is necessary but not sufficient (the wrapper
+	// still reuses the previous request's prefix). Empty means no extra fallback.
+	CacheBuster string `yaml:"cache_buster"`
 	// RequiredLaunchArgs are launch arguments the client adds to a compare launch when the manifest
 	// template lacks them (e.g. --jinja so the model's chat template is used and enable_thinking=false
 	// is honoured). They are not cache controls; cache_disable_args is separate.

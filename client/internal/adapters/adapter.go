@@ -190,6 +190,9 @@ type Caps struct {
 	CacheControl     string
 	CacheSalt        bool     // accepts a per-request prefix-cache salt (vLLM/SGLang cache_salt)
 	CacheDisableArgs []string // launch arguments that disable a resident conversation cache (cache_control "launch")
+	// CacheBuster is an extra per-request fallback even when CacheControl is set: "nonce" prepends a fresh
+	// nonce to perf prompts (an engine whose launch flag is necessary but not sufficient).
+	CacheBuster string
 	// RequiredLaunchArgs are launch arguments the client must add to a compare launch when the manifest
 	// template lacks them (e.g. --jinja so the model's chat template honours request kwargs).
 	RequiredLaunchArgs []string

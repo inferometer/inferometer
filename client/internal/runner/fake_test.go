@@ -55,6 +55,7 @@ type fakeAdapter struct {
 	// cacheControl mirrors adapters.Caps.CacheControl; default "toggle" so existing tests do not take the nonce fallback.
 	cacheControl     string
 	cacheDisableArgs []string
+	cacheBuster      string
 
 	// cached, when set, is the cached-token count the engine reports for a prompt of n tokens (nil = reports none).
 	cached func(nPrompt int) *int
@@ -140,7 +141,7 @@ func (f *fakeAdapter) Capabilities() adapters.Caps {
 		cc = "toggle"
 	}
 	return adapters.Caps{Tokenize: f.tokenize, RawCompletions: f.raw, NativeTimings: f.native, MaxSlots: f.slots, JSONSchema: f.jsonOK,
-		CacheControl: cc, CacheDisableArgs: f.cacheDisableArgs}
+		CacheControl: cc, CacheDisableArgs: f.cacheDisableArgs, CacheBuster: f.cacheBuster}
 }
 func (f *fakeAdapter) Probe(context.Context) (schema.EngineInfo, schema.ModelInfo, error) {
 	f.probes++

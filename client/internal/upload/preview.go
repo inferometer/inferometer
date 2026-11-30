@@ -209,7 +209,7 @@ func ValidityLines(run *schema.Run) []string {
 	if measured > 0 {
 		out = append(out, fmt.Sprintf("cache check: %d of %d perf tests marked cache hit, %d unverified (engine reports no cached tokens)", cacheHit, measured, cacheUnverified))
 		if run.CacheBuster != "" {
-			out = append(out, fmt.Sprintf("cache control: %s fallback used (the engine has no per-request cache switch)", run.CacheBuster))
+			out = append(out, fmt.Sprintf("cache control: %s fallback used (a fresh nonce prefixes every perf request; with resident engines this is in addition to the launch flag)", run.CacheBuster))
 		}
 		out = append(out, fmt.Sprintf("foreign traffic: %d points contaminated, %d re-measured clean, %d unchecked (engine exposes no counters)", contaminated, remeasured, unavailable))
 		out = append(out, fmt.Sprintf("percentiles: %d low-confidence ITL percentiles (shown with 95%% intervals); %d tests unstable (cv > 10%%)", lowConf, unstable))
