@@ -576,6 +576,13 @@ before bundling.
 - Items run at the engine's slot count in parallel (accuracy only, not timed).
 - Score = accuracy per family plus an overall macro-average with a Wilson 95% CI. The number of items comes from the budget planner, with a
   minimum of 8 per family in standard. The CI makes small-sample noise visible.
+- **Task-suite coverage (suite 1.8).** A task score is only comparable with a *full* task suite: the run's stored profile is
+  `standard` or `full` (the `quick` profile has no P7 phase, §1), every suite family has a publishable stored score
+  (`task_scores` row, server-graded from 1.3 on), and every family has at least the 8 items mandated above. A run stopped by the
+  hard cap (§10 step 5), an old quick run carrying a task score, or a run with a withheld/missing family is a *partial* suite:
+  its score stays on the submission page but is withheld from published task-score aggregates and Pareto task-error points.
+  No new metric is stored; the gate reads the already-stored profile, suite version, family count and family item counts. This
+  is a publishing rule, independent of the suite-minor filter already applied by the web.
 - **Harness errors are not wrong answers (suite 1.3).** HTTP errors, timeouts and truncated streams are excluded from the
   denominator and counted per family as `errors`. A family with no scorable item reports `accuracy: null` ("withheld"), never 0.
 - **Two-sided grading (suite 1.3).** An item can list forbidden strings next to the expected answer; it passes only when the
@@ -813,6 +820,13 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   `provenance.restrictions`. This is MINOR: no prompt, test id or formula changes; it changes the
   order of measurement and replaces crashes with explainable skips, so existing numbers stay
   comparable within MAJOR 1 under the same rule as suites 1.3–1.5.
+- **Suite 1.8** withholds task scores from partial task suites (§8.3). A score is published only when the stored profile
+  is `standard`/`full`, all eight suite families have a publishable score, and every family has at least 8 items. Runs
+  stopped by the hard cap, quick runs with an old task score, and runs with a withheld family keep their score on the
+  submission page but no longer enter task-score aggregates or Pareto task-error points. This is MINOR (§12): no prompt,
+  item, answer, id or formula changes, and a full suite's number is unchanged; only which runs are aggregated changes, under
+  the same rule as the suite 1.3 validity flags and the suite 1.7 suite-minor/jinja split. Like those flags, the raw run
+  keeps its score — the gate only decides whether that score enters cross-run comparisons.
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

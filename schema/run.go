@@ -22,7 +22,7 @@ const (
 	// foreign-traffic checks, task harness errors, template checks). All additive and optional, so SchemaVersion
 	// stays 1. 1.2: canary prompts redesigned around seeded high-entropy content with output validity gates
 	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.7"
+	SuiteVersion = "1.8"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.
