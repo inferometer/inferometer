@@ -117,6 +117,23 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" binaries.sha256 binaries.sha256.pem binaries.sha256.sig
           # NOTE: platform signing (windows-sign / macos-notarize jobs) changes binary bytes; those jobs must
           # publish their own post-signing hashes, and the admin imports those into /v1/admin/official-builds.
+      - name: Register binary hashes with Inferometer
+        # The API path is outside /v1/admin* so Cloudflare Access does not intercept this CI call; it uses
+        # the same admin bearer token. Re-importing a version relabels earlier uploads with that hash.
+        env:
+          ADMIN_TOKEN: ${{ secrets.INFEROMETER_ADMIN_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        if: env.ADMIN_TOKEN != ''
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          code=$(curl -sS -o /tmp/inferometer-registration.json -w '%{http_code}' \
+            -H "Authorization: Bearer $ADMIN_TOKEN" \
+            --data-binary @dist/binaries.sha256 \
+            "https://api.inferometer.fyi/v1/release-checksums?version=$version")
+          cat /tmp/inferometer-registration.json
+          echo
+          test "$code" = 200
       - name: Build provenance (SLSA) for every archive
         # GitHub only offers artifact attestations to public repos (or paid plans); a private repo must not fail the
         # release because of it. Once the repo is public this step starts producing attestations.
