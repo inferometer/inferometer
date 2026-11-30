@@ -496,6 +496,10 @@ func (r *Run) Validate() error {
 			if s.ReasoningChannel > s.N {
 				v.add(f+".reasoning_channel", "must be <= n")
 			}
+			v.nonNeg(f+".truncated_retry", s.TruncatedRetry, 0)
+			if s.TruncatedRetry > s.N {
+				v.add(f+".truncated_retry", "must be <= n")
+			}
 			v.unit(f+".accuracy", s.Accuracy)
 			if s.Accuracy != nil && s.N == 0 {
 				v.add(f+".accuracy", "must be null when n is 0")

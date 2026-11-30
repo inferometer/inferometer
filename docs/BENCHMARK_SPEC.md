@@ -548,6 +548,11 @@ before bundling.
   uses the model's own template. KoboldCpp's built-in template ignores the kwargs, so the client adds `--jinja` to a compare
   launch (and the manifest template carries it); without that flag the answer can stay in `reasoning_content` and task
   `content` is empty.
+- **Truncated task answer (suite 1.7).** The per-family `max_tokens` is unchanged. If a task reply stops with
+  `finish_reason: length`, has non-empty content and no `Final answer:` line, the client retries that item once with
+  `max_tokens + 1024` because the engine spent the answer budget on visible step-by-step work. The second result is
+  graded when it completes, and the item/family records `truncated_retry` so the retry is auditable. The retry is
+  task-only: perf, oracle, canary, fidelity and chat-template requests never retry.
 - Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
 - Items run at the engine's slot count in parallel (accuracy only, not timed).
 - Score = accuracy per family plus an overall macro-average with a Wilson 95% CI. The number of items comes from the budget planner, with a
@@ -770,9 +775,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   `--jinja` to a compare launch when the manifest lacks it (recorded in `engine.flags`/`provenance.launch_argv`), so
   `chat_template_kwargs.enable_thinking=false` reaches the model's chat template. When a model still answers only in
   `reasoning_content`, task grading uses that text and records `answer_channel: "reasoning"` per item and
-  `reasoning_channel` per family instead of silently scoring the item wrong. This is MINOR: prompts, item ids and
-  formulas are unchanged; it changes which engine field is graded only in the previously empty-content case, and the
-  mode is recorded so the two channels can be compared separately within MAJOR 1.
+  `reasoning_channel` per family instead of silently scoring the item wrong. A task answer that hits its token budget
+  with visible work but no `Final answer:` is retried once with `max_tokens + 1024` and recorded as `truncated_retry`;
+  the item budget itself is unchanged. This is MINOR: prompts, item ids and answers are unchanged; it changes which
+  engine field is graded or how often one item is requested only in the previously empty/truncated case, and the mode
+  is recorded so the channels and retries can be compared separately within MAJOR 1.
 - **Suite 1.6** makes the run durable on home GPUs. The risky sweeps move to the end of the profile:
   base perf stays in P3, then P5/P6/P7 (accuracy), then P3b deep context and P4 concurrency. Each
   concurrency level and depth gets a conservative memory preflight (`skipped: vram`, recorded in

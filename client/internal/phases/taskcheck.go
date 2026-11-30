@@ -92,6 +92,9 @@ func summarize(items []schema.TaskItem) map[string]schema.TaskSummary {
 			if r.AnswerChannel == schema.AnswerChannelReasoning {
 				s.ReasoningChannel++
 			}
+			if r.TruncatedRetry {
+				s.TruncatedRetry++
+			}
 		}
 		out[r.Family] = s
 	}

@@ -318,7 +318,7 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 			}
 			rctx, cancel := context.WithTimeout(ctx, itemTimeout)
 			defer cancel()
-			r, err := completeWithAllowance(rctx, env, req)
+			r, retried, err := completeTask(rctx, env, req)
 			mu.Lock()
 			defer mu.Unlock()
 			done++
@@ -332,6 +332,7 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 				return
 			}
 			results[i], ok[i] = gradeTask(it, r, out.ForbiddenTokens), true
+			results[i].TruncatedRetry = retried
 		}(i, it)
 	}
 	wg.Wait()

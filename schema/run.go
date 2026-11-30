@@ -669,6 +669,9 @@ type TaskItem struct {
 	// normal content field; "reasoning" means the client graded reasoning_content because content was
 	// empty. The mode is recorded so a reasoning-channel score is never silently mixed with content.
 	AnswerChannel string `json:"answer_channel,omitempty"`
+	// TruncatedRetry is true when the answer hit the token budget before a Final answer line and the
+	// client retried the item once with +1024 tokens (suite 1.7). The retry is task-only.
+	TruncatedRetry bool `json:"truncated_retry,omitempty"`
 	// Forbidden are the item's own forbidden strings (two-sided grading); ForbiddenHit lists those that appeared
 	// in the output, including template control tokens from Tasks.ForbiddenTokens.
 	Forbidden    []string `json:"forbidden,omitempty"`
@@ -686,11 +689,13 @@ type TaskSummary struct {
 	Correct int `json:"correct"`
 	// Suite 1.3: Errors are harness errors excluded from N; AnswerInReasoning counts replies whose answer
 	// stayed in the reasoning field. Suite 1.7: ReasoningChannel counts items whose answer was graded from
-	// reasoning_content (a subset of AnswerInReasoning); both are included in N and Accuracy. Accuracy is
+	// reasoning_content (a subset of AnswerInReasoning) and TruncatedRetry counts items retried once after
+	// hitting the token budget without a Final answer; all are included in N and Accuracy. Accuracy is
 	// Correct/N, or JSON null ("withheld") when no item was scorable (N == 0); see MarshalJSON.
 	Errors            int      `json:"errors,omitempty"`
 	AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 	ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
+	TruncatedRetry    int      `json:"truncated_retry,omitempty"`
 	Accuracy          *float64 `json:"accuracy" jsonschema:"oneof_type=number;null"`
 }
 
@@ -702,6 +707,7 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 		Errors            int      `json:"errors"`
 		AnswerInReasoning int      `json:"answer_in_reasoning"`
 		ReasoningChannel  int      `json:"reasoning_channel"`
+		TruncatedRetry    int      `json:"truncated_retry"`
 		Accuracy          *float64 `json:"accuracy"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -710,7 +716,7 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*t = TaskSummary{N: a.N, Correct: a.Correct, Errors: a.Errors, AnswerInReasoning: a.AnswerInReasoning,
-		ReasoningChannel: a.ReasoningChannel, Accuracy: a.Accuracy}
+		ReasoningChannel: a.ReasoningChannel, TruncatedRetry: a.TruncatedRetry, Accuracy: a.Accuracy}
 	if a.Accuracy != nil && a.N > 0 && math.Abs(*a.Accuracy-float64(a.Correct)/float64(a.N)) < 1e-9 {
 		t.Accuracy = nil
 	}
@@ -733,8 +739,9 @@ func (t TaskSummary) MarshalJSON() ([]byte, error) {
 		Errors            int      `json:"errors,omitempty"`
 		AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 		ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
+		TruncatedRetry    int      `json:"truncated_retry,omitempty"`
 		Accuracy          *float64 `json:"accuracy"`
-	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, acc})
+	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, t.TruncatedRetry, acc})
 }
 
 // TemplateCheck is one row of the chat-template check matrix (BENCHMARK_SPEC §8.4): the same seeded code is
