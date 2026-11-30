@@ -3,7 +3,9 @@
 # pinned fallback (release tag + per-asset sha256) and a version channel: `latest` resolves the newest stable release at
 # install time using `pattern` (a template with {tag}/{version}/{os}/{arch} and * wildcards), `pinned` uses the exact
 # assets below. The safetensors/EXL engines (vLLM, SGLang, TGI, TabbyAPI) are pinned by container manifest digest
-# (kind=docker, channel=pinned). Strata/PolyStrata are not here: their server is the repo's Python wrapper
+# (kind=docker, channel=pinned). The vLLM+GGUF image is opt-in: set VLLM_GGUF_IMAGE and VLLM_GGUF_DIGEST to the
+# pushed image built by ../inferometer-backend/deploy/vllm-gguf/build.sh to add vllm-gguf-cuda-docker.
+# Strata/PolyStrata are not here: their server is the repo's Python wrapper
 # (serve/server.py --engine strata --config <model>.json), which the manifest cannot install or launch -- use
 # `inferometer run --endpoint http://127.0.0.1:PORT` with the wrapper started by hand with
 # `--conversation-cache-slots 0 --prompt-cache 0` in the engine args (BENCHMARK_SPEC §5).
@@ -13,6 +15,7 @@
 #   cd client && go run ./cmd/signmanifest sign -key <private key> out.json
 #   cd client && go run ./cmd/signmanifest verify -pub <public key> out.json
 import json
+import os
 import pathlib
 import re
 import sys
@@ -163,6 +166,28 @@ dgpu("vllm-cuda-docker", "vllm", "cuda", "vllm/vllm-openai", "v0.34.0",
      {"--model": "model_file", "--max-model-len": "ctx_size", "--tensor-parallel-size": "tensor_parallel",
       "--quantization": "quantization", "--kv-cache-dtype": "kv_cache_dtype", "--max-num-seqs": "max_num_seqs",
       "--gpu-memory-utilization": "gpu_memory_utilization", "--dtype": "dtype"})
+
+# vLLM + GGUF (native): deploy/vllm-gguf/Dockerfile derives from the SAME pinned v0.34.0 image and
+# installs the official out-of-tree vllm-gguf-plugin (pinned 0.0.5 wheel), so `compare` can serve a
+# local GGUF file with `vllm serve --model <file>.gguf` (no Ollama import, no safetensors dir).
+# vLLM calls GGUF support experimental; its tested model coverage is narrower than llama.cpp's.
+# The entry is opt-in: it is emitted only once that image is really built and pushed, with both the
+# image reference and its immutable manifest digest supplied by the maintainer. A half-set pair or a
+# non-digest placeholder is a hard error, so the generator never publishes an unpinned image.
+VLLM_GGUF_IMAGE = os.environ.get("VLLM_GGUF_IMAGE", "").strip()
+VLLM_GGUF_DIGEST = os.environ.get("VLLM_GGUF_DIGEST", "").strip()
+if bool(VLLM_GGUF_IMAGE) != bool(VLLM_GGUF_DIGEST):
+    raise SystemExit("VLLM_GGUF_IMAGE and VLLM_GGUF_DIGEST must be set together")
+if VLLM_GGUF_IMAGE:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", VLLM_GGUF_DIGEST):
+        raise SystemExit(f"VLLM_GGUF_DIGEST must be sha256:<64 hex>, got {VLLM_GGUF_DIGEST!r}")
+    dgpu("vllm-gguf-cuda-docker", "vllm", "cuda", VLLM_GGUF_IMAGE, "vllm-v0.34.0-plugin-v0.0.5",
+         VLLM_GGUF_DIGEST,
+         "--model {model} --host 0.0.0.0 --port {port} --max-model-len {ctx}",
+         DREADY("/health"), ["gguf"], "575",
+         {"--model": "model_file", "--max-model-len": "ctx_size", "--tensor-parallel-size": "tensor_parallel",
+          "--quantization": "quantization", "--kv-cache-dtype": "kv_cache_dtype", "--max-num-seqs": "max_num_seqs",
+          "--gpu-memory-utilization": "gpu_memory_utilization", "--dtype": "dtype"})
 
 # SGLang v0.5.23 (CUDA 13.0 image). The image entrypoint is NVIDIA's /opt/nvidia/nvidia_entrypoint.sh (exec "$@"),
 # so the full server command is the launch. Ready probe: /get_server_info, the profile's detect endpoint.
