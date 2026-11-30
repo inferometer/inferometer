@@ -37,8 +37,15 @@ type Metadata struct {
 	// ActiveWeightBytes = non-expert bytes + expert bytes x used/total.
 	ActiveWeightBytes int64
 	// UnknownTypes lists tensor type ids missing from the table (their bytes
-	// are not counted).
+	// are not counted individually).
 	UnknownTypes []GGMLType
+	// FileBytes is the size of the whole GGUF file.
+	FileBytes int64
+	// DataOffset is the file offset of the tensor-data section: the reader
+	// position after the tensor-info section, aligned to general.alignment
+	// (32 when absent). FileBytes-DataOffset is the total tensor-data size,
+	// used as the weight total when a tensor type is unknown.
+	DataOffset int64
 }
 
 // Int returns an integer metadata value (any int/uint/float-valued scalar).
@@ -150,6 +157,18 @@ func ReadInfo(r io.ReaderAt, size int64) (*schema.GGUFInfo, *Metadata, error) {
 		}
 		m.Tensors = append(m.Tensors, ti)
 	}
+	m.FileBytes = size
+	align := int64(32) // GGUF default when general.alignment is absent
+	if a, ok := m.Int("general.alignment"); ok && a > 0 && a <= 1<<20 {
+		align = a
+	}
+	if rem := rd.pos % align; rem != 0 {
+		rd.pos += align - rem
+	}
+	if rd.pos > size { // header claims padding past EOF; there is no data to count
+		rd.pos = size
+	}
+	m.DataOffset = rd.pos
 	info, err := m.build()
 	if err != nil {
 		return nil, nil, err
@@ -243,6 +262,18 @@ func (m *Metadata) build() (*schema.GGUFInfo, error) {
 	if info.WeightBytes < 0 || info.ParamsTotal < 0 {
 		return nil, bad("totals overflow")
 	}
+	hasUnknown := len(m.UnknownTypes) > 0
+	if hasUnknown {
+		// Unknown/custom types (e.g. Prism PTQ1_0 = 143) have no per-type block
+		// size, so the known-only sum would count just the F32 norms and report a
+		// tiny model. The tensor-data section is exactly the bytes after the
+		// aligned header: use it as the weight total.
+		if total := m.FileBytes - m.DataOffset; total > 0 {
+			info.WeightBytes = total
+		} else {
+			info.WeightBytes = 0
+		}
+	}
 	info.ParamsActive = info.ParamsTotal
 	m.ActiveWeightBytes = info.WeightBytes
 	if n, ok := m.ArchInt("expert_count"); ok && n > 0 && n < 1<<20 {
@@ -255,7 +286,9 @@ func (m *Metadata) build() (*schema.GGUFInfo, error) {
 		if info.ExpertsActive != nil && expertParams > 0 {
 			u := int64(*info.ExpertsActive)
 			info.ParamsActive = otherParams + mulDiv(expertParams, u, n)
-			m.ActiveWeightBytes = otherBytes + mulDiv(m.ExpertWeightBytes, u, n)
+			if !hasUnknown { // with unknown types the split is unknowable: keep the total
+				m.ActiveWeightBytes = otherBytes + mulDiv(m.ExpertWeightBytes, u, n)
+			}
 		}
 	}
 	if c, ok := m.ArchInt("context_length"); ok && c > 0 && c < 1<<31 {

@@ -52,6 +52,11 @@ var typeTable = map[GGMLType]Type{
 	// NVFP4: enum 40 and the 64-element/36-byte block (4x UE4M3 scales + 32
 	// bytes of nibbles) are from memory of recent ggml; verify before relying.
 	40: {"NVFP4", 64, 36, true},
+	// PrismML ternary types (ggml.h in the PrismML fork): Q1_0 packs 128
+	// ternary weights into 16 bytes plus a 2-byte scale; Q2_0 packs 64 into
+	// 16 bytes plus a 2-byte scale.
+	41: {"Q1_0", 128, 18, false},
+	42: {"Q2_0", 64, 18, false},
 }
 
 // Lookup returns the type table entry.

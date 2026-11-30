@@ -254,8 +254,91 @@ func TestUnknownTensorType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.UnknownTypes) != 1 || info.WeightBytes != 0 || info.ParamsTotal != 32 {
-		t.Fatalf("%+v %+v", info, m.UnknownTypes)
+	// An unknown type has no block size, so the weight total is the tensor-data section.
+	if len(m.UnknownTypes) != 1 || m.FileBytes != int64(len(d)) || m.DataOffset <= 0 {
+		t.Fatalf("%+v %+v", info, m)
+	}
+	if want := m.FileBytes - m.DataOffset; info.WeightBytes != want || info.WeightBytes <= 0 {
+		t.Fatalf("weight bytes %d want tensor data %d", info.WeightBytes, want)
+	}
+	if info.ParamsTotal != 32 || m.ActiveWeightBytes != info.WeightBytes {
+		t.Fatalf("%+v active %d", info, m.ActiveWeightBytes)
+	}
+}
+
+// TestPrismTernaryTypes checks the PrismML Q1_0/Q2_0 block layout: Q1_0 packs 128
+// elements into 18 bytes, Q2_0 packs 64 into 18.
+func TestPrismTernaryTypes(t *testing.T) {
+	for _, tc := range []struct {
+		typ       GGMLType
+		name      string
+		elements  uint64
+		wantBytes int64
+		wantBPW   float64
+	}{
+		{41, "Q1_0", 128, 18, 1.125},
+		{42, "Q2_0", 64, 18, 2.25},
+	} {
+		d := buildGGUF(3, []kv{str("general.architecture", "x")}, []tens{{"t", []uint64{tc.elements}, tc.typ}})
+		info, m, err := ReadInfo(bytes.NewReader(d), int64(len(d)))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if info.WeightBytes != tc.wantBytes || info.TensorTypes[tc.name] != tc.wantBytes {
+			t.Errorf("%s: weight %d types %v, want %d", tc.name, info.WeightBytes, info.TensorTypes, tc.wantBytes)
+		}
+		if info.ParamsTotal != int64(tc.elements) {
+			t.Errorf("%s: params %d", tc.name, info.ParamsTotal)
+		}
+		if len(m.UnknownTypes) != 0 {
+			t.Errorf("%s: still unknown: %v", tc.name, m.UnknownTypes)
+		}
+		if tt, ok := tc.typ.Lookup(); !ok || tt.BytesPerElement()*8 != tc.wantBPW {
+			t.Errorf("%s: lookup %+v ok %v, want bpw %v", tc.name, tt, ok, tc.wantBPW)
+		}
+	}
+}
+
+// TestUnknownTypeUsesTensorDataSize is the Ternary-Bonsai regression: with a custom
+// type id the known-only sum is just the F32 norms, so the weight total must come from
+// the tensor-data section (FileBytes-DataOffset), not from the known types.
+func TestUnknownTypeUsesTensorDataSize(t *testing.T) {
+	const params = 64 * 1000
+	data := make([]byte, params*18/64) // a 2.25-bpw-sized data section
+	d := buildGGUF(3, []kv{str("general.architecture", "x")}, []tens{{"t", []uint64{64, 1000}, 143}})
+	d = append(d, data...)
+	info, m, err := ReadInfo(bytes.NewReader(d), int64(len(d)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.UnknownTypes) != 1 || m.UnknownTypes[0] != 143 {
+		t.Fatalf("unknown types %v", m.UnknownTypes)
+	}
+	if m.FileBytes != int64(len(d)) || m.DataOffset%32 != 0 || m.DataOffset >= m.FileBytes {
+		t.Fatalf("file %d data offset %d", m.FileBytes, m.DataOffset)
+	}
+	if want := m.FileBytes - m.DataOffset; info.WeightBytes != want {
+		t.Fatalf("weight bytes %d want tensor data %d", info.WeightBytes, want)
+	}
+	if info.WeightBytes <= 0 || m.ActiveWeightBytes != info.WeightBytes {
+		t.Fatalf("weight %d active %d", info.WeightBytes, m.ActiveWeightBytes)
+	}
+	if bpw := float64(info.WeightBytes) * 8 / float64(info.ParamsTotal); bpw < 2.2 || bpw > 2.4 {
+		t.Fatalf("bpw %v is not a sane dense ternary value", bpw)
+	}
+}
+
+// TestKnownTypesKeepExactSum pins the existing path: when every tensor type is known,
+// the exact per-tensor sum is kept even though the file has extra data.
+func TestKnownTypesKeepExactSum(t *testing.T) {
+	d := append(denseFixture(), make([]byte, 4096)...)
+	info, _, err := ReadInfo(bytes.NewReader(d), int64(len(d)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := int64(512/256*144*1000 + 512*4 + 1024/256*210*512)
+	if info.WeightBytes != want {
+		t.Fatalf("weight bytes %d want exact sum %d", info.WeightBytes, want)
 	}
 }
 
@@ -263,6 +346,7 @@ func TestTypeTable(t *testing.T) {
 	want := map[GGMLType]float64{ // bits per weight
 		0: 32, 1: 16, 2: 4.5, 8: 8.5, 12: 4.5, 14: 6.5625, 10: 2.625, 30: 16,
 		23: 4.25, 19: 1.5625, 34: 1.6875, 35: 2.0625, 39: 4.25, 20: 4.5,
+		41: 1.125, 42: 2.25,
 	}
 	for ty, bpw := range want {
 		tt, ok := ty.Lookup()
