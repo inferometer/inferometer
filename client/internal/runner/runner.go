@@ -103,8 +103,12 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 		run.Hardware.DetectionWarnings = []string{}
 	}
 	busy := &busyAdapter{Adapter: c.Adapter}
+	// P-09: thinking is an adapter-level policy, so it applies to every phase's requests (including
+	// retries) without each phase having to know which profile is running. It also makes the benchmark's
+	// thinking-off default explicit for every other profile.
+	bench := thinkingAdapter{Adapter: busy, reasoning: def.Name == schema.ProfileReasoning, maxTokens: def.MaxGenTokens}
 	env := &Env{
-		Adapter: busy, Prompts: c.Prompts, Clock: c.Clock, Run: run, RunID: c.RunID,
+		Adapter: bench, Prompts: c.Prompts, Clock: c.Clock, Run: run, RunID: c.RunID,
 		Planner: NewPlanner(c.Clock, def), Profile: def, Progress: c.Progress, Tele: c.Tele,
 		GPUCheck: c.GPUCheck, busy: busy,
 		MaxConcurrency: c.MaxConcurrency, Concurrency: c.Concurrency,
@@ -119,6 +123,7 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 	}
 	env.Planner.ReserveTail(tail)
 	env.Loader = adapters.LoaderFor(c.Adapter) // nil when the engine has no counters: no idle wait, no contamination diff
+	env.initCachePolicy()                      // record the fallback once, before any phase can fan out requests
 	var runErr error
 loop:
 	for _, id := range def.Phases {

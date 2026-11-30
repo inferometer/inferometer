@@ -1228,7 +1228,8 @@
           "enum": [
             "quick",
             "standard",
-            "full"
+            "full",
+            "reasoning"
           ]
         },
         "started_at": {

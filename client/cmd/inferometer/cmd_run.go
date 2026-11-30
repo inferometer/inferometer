@@ -140,7 +140,7 @@ func init() {
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.endpoint, "endpoint", "", "base URL of the engine, e.g. http://127.0.0.1:8080 (required)")
-	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full")
+	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full | reasoning")
 	f.StringVar(&o.modelID, "model-id", "", "served model id (default: engine's)")
 	f.StringVar(&o.engineCmd, "engine-cmd", "", "command line the engine was launched with (paths are reduced to file names)")
 	f.StringVar(&o.baseModel, "base-model", "", "canonical base model slug, e.g. qwen3.6-35b-a3b")
@@ -283,9 +283,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	defer stop()
 
 	switch schema.Profile(o.profile) {
-	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull:
+	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull, schema.ProfileReasoning:
 	default:
-		return fmt.Errorf("unknown profile %q (quick|standard|full)", o.profile)
+		return fmt.Errorf("unknown profile %q (quick|standard|full|reasoning)", o.profile)
 	}
 	var err error
 	a := o.adapter

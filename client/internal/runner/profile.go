@@ -37,6 +37,9 @@ type ProfileDef struct {
 	Reps           map[string]int
 	ConcLevels     []int
 	TaskMultiplier int
+	// MaxGenTokens caps a single generation for the reasoning-on profile, where thinking consumes part
+	// of max_tokens. Zero means no profile-specific cap (the item's own budget applies).
+	MaxGenTokens int
 }
 
 func secs(m map[string]int) map[string]time.Duration {
@@ -61,6 +64,18 @@ func Profiles(p schema.Profile) ProfileDef {
 			// ~100 s, so one extra rep per base item is cheap and removes the two-rep mean/median trap.
 			Reps:           map[string]int{"base": 3, "depth": 1},
 			TaskMultiplier: 0,
+		}
+	case schema.ProfileReasoning:
+		// Thinking stays on for perf, scenarios and tasks. The oracle/fidelity phase is deliberately omitted:
+		// greedy reference probes must keep thinking off to stay comparable with the other profiles.
+		return ProfileDef{
+			Name: p, Target: 12 * time.Minute, Cap: 16 * time.Minute,
+			Phases:  []string{P0, P1, P2, P3, P5, P7},
+			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90, P7: 300}),
+			Depths:  []int{4096}, RequiredDepths: []int{4096},
+			Reps:           map[string]int{"base": 2, "depth": 1},
+			TaskMultiplier: 2,
+			MaxGenTokens:   256,
 		}
 	case schema.ProfileFull:
 		return ProfileDef{
