@@ -184,7 +184,6 @@ int main(int argc, char** argv) {
     res = system->GetPerformanceMonitoringServices(&perf);
     if (!ADLX_SUCCEEDED(res) || !perf) {
         std::fprintf(stderr, "adlx-telemetry: performance monitoring unavailable (%d)\n", static_cast<int>(res));
-        system->Release();
         if (terminate) terminate();
         FreeLibrary(dll);
         return 2;
@@ -195,7 +194,6 @@ int main(int argc, char** argv) {
     if (!ADLX_SUCCEEDED(res) || !gpus) {
         std::fprintf(stderr, "adlx-telemetry: GPU list unavailable (%d)\n", static_cast<int>(res));
         perf->Release();
-        system->Release();
         if (terminate) terminate();
         FreeLibrary(dll);
         return 2;
@@ -227,7 +225,6 @@ int main(int argc, char** argv) {
 
     gpus->Release();
     perf->Release();
-    system->Release();
     if (terminate) terminate();
     FreeLibrary(dll);
     return 0;
