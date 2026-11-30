@@ -5,7 +5,7 @@ name: "PolyStrata"
 repo_url: "https://github.com/simplexai-labs/PolyStrata"   # moved from VecSzn/PolyStrata (301 -> repo 1407921380)
 core_engine: "strata"
 relation: "fork"
-backends: ["cuda"]   # verify
+backends: ["cuda", "rocm"]   # HIP/ROCm supported (AMD beta; installer compiles on AMD)
 formats: ["gguf"]   # verify
 probe: {detect: ["GET /health service"], native_timing: "verify: llama.cpp-style timings assumed (Strata base)", tokenize: "", notes: "built on Strata; /health service expected to differ from strata"}
 install: null
