@@ -75,6 +75,13 @@ eng("llamacpp-prism-cuda-linux", "llamacpp-prism", "cuda", "linux-amd64", {"gpu_
     [asset(PR, PRP, "linux-amd64", "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
            "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f")],
     prism % "", kready, {}, channel="pinned")
+# The CUDA asset above needs libcudart.so.12, which PrismML ships for Windows only (no Linux cudart asset);
+# on a box without a system CUDA 12 runtime it fails to start. The Vulkan build needs no CUDA runtime and is
+# the working Linux path (verified on the RTX 2070: 27B PTQ1_0 loads, --jinja puts the answer in content).
+eng("llamacpp-prism-vulkan-linux", "llamacpp-prism", "vulkan", "linux-amd64", {}, PR, PRP,
+    [asset(PR, PRP, "linux-amd64", "llama-prism-b12232-f702476-bin-ubuntu-vulkan-x64.tar.gz",
+           "c65f0134336b8c60cf18998cfd5ac0dd863340e756bcf9ed255c3e463d64f263")],
+    prism % "", kready, {}, channel="pinned")
 eng("koboldcpp-cuda-linux", "koboldcpp", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, KC, KCP,
     [asset(KC, KCP, "linux-amd64", "koboldcpp-linux-x64", "9b553b0ddab4af10ca39b20ed125f7673a8bbf048323e4b7c1cbd2f27ad3ac9e",
            pattern="koboldcpp-linux-x64")],
