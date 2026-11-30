@@ -29,3 +29,27 @@ repeatable: []
 ignore: ["--hostname", "--port", "--api-key", "--huggingface-hub-api-token"]
 env_map: {}
 implies: {speculative_config: "spec_decoding"}
+
+# Declarative client profile (see README.md "api:"). TGI speaks OpenAI-compatible chat/completions and
+# /completions; /info is its native metadata endpoint. Built from the documented API, not from a captured
+# live response -- fields marked "verify" must be checked against a running server before trusting them.
+api:
+  detected_by: "GET /info"
+  logprob_semantics: unknown   # verify against a live server
+  detect:
+    rules:
+      - {get: /info, when: [{path: model_id, nonempty: true}], score: 92}
+      - {get: /info, when: [{path: "", nonempty: true}], score: 45}
+  probe:
+    set_model: true
+    sources:
+      - {name: info, get: /info, required: true}
+      - {name: models, get: /v1/models}
+    fields:
+      version: [{from: info, path: api_version}]   # verify
+      n_ctx: [{from: info, path: max_total_tokens}, {from: models, path: "data[0].max_model_len"}]
+      slots: [{from: info, path: max_concurrent_requests}, {from: info, path: max_batch_size}]   # verify
+      served_ids: [{from: models, path: "data[*].id"}, {from: info, path: model_id}]
+      spec_decoding: [{from: info, path: speculate, gt: 0}]   # --speculate N; verify field
+  endpoints: {chat_prefix: /v1, raw_completions: true}
+  caps: {logprobs: true}   # verify

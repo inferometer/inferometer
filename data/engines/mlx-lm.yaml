@@ -27,3 +27,24 @@ repeatable: []
 ignore: ["--host", "--port", "--adapter-path", "--chat-template"]
 env_map: {}
 implies: {draft_model: "spec_decoding"}
+
+# Declarative client profile (see README.md "api:"). mlx_lm.server is OpenAI-compatible and exposes /v1/models.
+# Detection is deliberately low-score: MLX-LM does not identify itself reliably over HTTP, so auto-detection should
+# prefer the generic adapter unless the engine was explicitly selected. Verify all "verify" fields on a Mac.
+api:
+  detected_by: "GET /v1/models"
+  logprob_semantics: unknown
+  detect:
+    rules:
+      - {get: /v1/models, when: [{path: "data[0].owned_by", equals: mlx-lm}], score: 88}   # verify
+      - {get: /v1/models, when: [{path: "data[0].id", nonempty: true}], score: 5}
+  probe:
+    set_model: true
+    sources:
+      - {name: models, get: /v1/models, required: true}
+    fields:
+      served_ids: [{from: models, path: "data[*].id"}]
+      n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
+      model_ref: [{from: models, path: "data[0].id"}]
+  endpoints: {chat_prefix: /v1, raw_completions: true}
+  caps: {}

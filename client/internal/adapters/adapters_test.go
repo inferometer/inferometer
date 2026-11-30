@@ -834,7 +834,7 @@ func TestTabbyAPI(t *testing.T) {
 }
 
 func TestRegistry(t *testing.T) {
-	want := []string{"basalt", "generic", "koboldcpp", "llama.cpp", "llamacpp-prism", "lmstudio", "ninfer", "ollama", "polystrata", "rustingstrata", "sglang", "strata", "tabbyapi", "vllm"}
+	want := []string{"basalt", "generic", "koboldcpp", "llama.cpp", "llamacpp-prism", "lmstudio", "mlx-lm", "ninfer", "ollama", "polystrata", "rustingstrata", "sglang", "strata", "tabbyapi", "tgi", "vllm"}
 	got := Names()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("%v", got)
