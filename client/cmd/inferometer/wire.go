@@ -53,10 +53,11 @@ func init() {
 		vendors := make([]string, len(lastHardware.GPUs))
 		pciIDs := make([]string, len(lastHardware.GPUs))
 		vram := make([]float64, len(lastHardware.GPUs))
+		names := make([]string, len(lastHardware.GPUs))
 		for i, g := range lastHardware.GPUs {
-			vendors[i], pciIDs[i], vram[i] = g.Vendor, g.PCIID, g.VRAMGB
+			vendors[i], pciIDs[i], vram[i], names[i] = g.Vendor, g.PCIID, g.VRAMGB, g.Name
 		}
-		s := telemetry.New(telemetry.Config{GPUVendors: vendors, GPUPCIIDs: pciIDs, GPUVRAMGB: vram, Interval: 250 * time.Millisecond, PID: int(enginePID)})
+		s := telemetry.New(telemetry.Config{GPUVendors: vendors, GPUPCIIDs: pciIDs, GPUVRAMGB: vram, GPUNames: names, Interval: 250 * time.Millisecond, PID: int(enginePID)})
 		if err := s.Start(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: telemetry disabled: %v\n", err)
 			return nil, func() *schema.TelemetrySummary { return nil }

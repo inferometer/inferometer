@@ -735,6 +735,7 @@
         ],
         "cpu_util_avg": 38.5,
         "ram_peak_gb": 24.2,
+        "ram_avg_gb": 21.4,
         "energy_j": 67620,
         "j_per_token": 3.31,
         "throttled": false
