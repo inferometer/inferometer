@@ -58,6 +58,15 @@ eng("llamacpp-vulkan-win", "llama.cpp", "vulkan", "windows-amd64", {}, LC, LCP,
 eng("llamacpp-rocm-win", "llama.cpp", "rocm", "windows-amd64", {"gpu_vendor": "amd"}, LC, LCP,
     [asset(LC, LCP, "windows-amd64", "llama-b12833-bin-win-rocm-10.0-x64.zip", "7e825b4ae6fe3064bfe6df44b99cae06787cea735eb7aa21591b6d96cd9398d4",
            pattern="llama-{tag}-bin-win-rocm-*-x64.zip")], llama % ".exe", ready, lflags)
+# CPU reference build for kind=file reference packs (client: refpack.ReferenceEngineID). The file-pack path
+# appends "-ngl 0 --threads N --parallel 1 --seed 1234 --temp 0 -ctk f32 -ctv f32 -fa off --no-warmup" to this
+# launch. It must stay pinned: every pack records reference_engine_version, and a moving `latest` would silently
+# change the reference logits that all engines are scored against.
+eng("llamacpp-cpu-reference", "llama.cpp", "cpu", "linux-amd64", {}, LC, LCP,
+    [asset(LC, LCP, "linux-amd64", "llama-b12833-bin-ubuntu-x64.tar.gz", "92627825b3d5bf50f47d140019bf71b3ba2bcfe67b6ff1b541fb9c49c31588cd",
+           pattern="llama-{tag}-bin-ubuntu-x64.tar.gz")],
+    llama % "", ready, lflags, channel="pinned")
+
 # PrismML llama.cpp fork (prism-b12232-f702476): the only runtime that loads the ternary PTQ1_0 files
 # (ggml type 143 + prism.hadamard). Same server surface as llama.cpp; the fork recommends --min-p 0, and
 # --jinja makes chat_template_kwargs.enable_thinking=false effective (otherwise it reasons into the answer).
