@@ -82,6 +82,9 @@ type declarative struct {
 	rtMu  sync.Mutex
 	rt    map[string]any // runtime learned from completion chunks
 	slots int
+	// modelPath is the probe-reported local path hint (never recorded). It is
+	// empty when the probe only reported an HF repo id or a served model name.
+	modelPath string
 }
 
 func newDeclarative(p *data.Engine, u, m string, hc *http.Client) *declarative {
@@ -89,6 +92,20 @@ func newDeclarative(p *data.Engine, u, m string, hc *http.Client) *declarative {
 }
 
 func (a *declarative) Name() string { return a.p.Engine }
+
+// LocalModelPath returns the probe-reported path, if it looks like a path rather
+// than an HF repo id or served model name. The caller must check it locally.
+func (a *declarative) LocalModelPath() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.modelPath
+}
+
+func (a *declarative) setLocalModelPath(p string) {
+	a.mu.Lock()
+	a.modelPath = p
+	a.mu.Unlock()
+}
 
 func (a *declarative) ParseFlags(string) (map[string]any, map[string]any) { return nil, nil }
 
@@ -221,6 +238,7 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 		}
 	}
 	var mi modelInfo
+	a.setLocalModelPath("") // a failed probe must not leave a stale path hint
 	srcs := map[string]any{}
 	raw := map[string]any{}
 	for _, s := range api.Probe.Sources {
@@ -309,13 +327,22 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 	}
 	mi.Evidence.ServedIDs = served
 	modelPath := firstStr(f.ModelFile)
+	modelRef := firstStr(f.ModelRef)
+	// Expose a local path hint without recording it. A model_ref can be an HF
+	// repo id; only path-like refs are candidates. The consumer stats the path,
+	// so a container-internal one that does not exist on this host is ignored.
+	localPath := modelPath
+	if modelRef != "" && !looksLikeHFRepo(modelRef) {
+		localPath = modelRef
+	}
+	a.setLocalModelPath(localPath)
 	if modelPath != "" {
 		mi.Evidence.FileName = baseName(modelPath) // basename only
 	}
 	if s := firstStr(f.HFRepo); s != "" {
 		mi.Evidence.HFRepo = s
 	}
-	if s := firstStr(f.ModelRef); s != "" {
+	if s := modelRef; s != "" {
 		if looksLikeHFRepo(s) {
 			mi.Evidence.HFRepo = s
 		} else {

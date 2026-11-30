@@ -68,6 +68,21 @@ type strEntry struct {
 	Name string
 }
 
+// IsSafetensorsDir reports whether dir is a directory containing at least one
+// safetensors shard. It is the cheap shape check callers should do before
+// treating a probe-reported path as a local model directory.
+func IsSafetensorsDir(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	m, _ := filepath.Glob(filepath.Join(dir, "*.safetensors"))
+	return len(m) > 0
+}
+
 // Detect inspects dir (a safetensors model directory) and returns its precision.
 // An error is returned only when dir cannot be read; unknown precision is not an error.
 func Detect(dir string) (Result, error) {

@@ -463,6 +463,11 @@ func TestLlamaProbe(t *testing.T) {
 	if mi.Evidence.FileName != "Qwen3-8B-Q4_K_M.gguf" || len(mi.Evidence.ServedIDs) != 1 {
 		t.Fatalf("%+v", mi)
 	}
+	if p, ok := a.(LocalModelPathProvider); !ok {
+		t.Fatal("llama.cpp adapter does not expose a local model path")
+	} else if got := p.LocalModelPath(); got != "/home/someuser/models/Qwen3-8B-Q4_K_M.gguf" {
+		t.Fatalf("local model path = %q", got)
+	}
 	if a.Capabilities().MaxSlots != 4 || !a.Capabilities().CachePromptToggle {
 		t.Fatal("caps")
 	}
@@ -618,8 +623,15 @@ func TestVLLMProbeAndTokenize(t *testing.T) {
 	if ei.Version != "0.11.0" || ei.NCtx != 32768 || mi.Evidence.HFRepo != "Qwen/Qwen3-8B" {
 		t.Fatalf("%+v %+v", ei, mi)
 	}
+	if got := a.LocalModelPath(); got != "" {
+		t.Fatalf("HF root must not be exposed as a local path: %q", got)
+	}
 	if cc, _ := mi.Evidence.Raw["cache_config"].(map[string]string); cc["block_size"] != "16" {
 		t.Fatalf("raw %v", mi.Evidence.Raw)
+	}
+	a.modelRoot = "/models/qwen3-8b"
+	if got := a.LocalModelPath(); got != "/models/qwen3-8b" {
+		t.Fatalf("local root = %q", got)
 	}
 	n, ok, err := a.Tokenize(context.Background(), "x")
 	if err != nil || !ok || n != 4 {
@@ -780,6 +792,36 @@ func TestSGLangProbe(t *testing.T) {
 	}
 	if ei.Version != "0.4.9" || ei.NCtx != 32768 || ei.Slots != 128 || mi.Evidence.HFRepo != "Qwen/Qwen3-8B" || a.Capabilities().MaxSlots != 128 {
 		t.Fatalf("%+v %+v", ei, mi)
+	}
+	if p, ok := a.(LocalModelPathProvider); !ok {
+		t.Fatal("sglang adapter does not expose a local model path")
+	} else if p.LocalModelPath() != "" {
+		t.Fatalf("HF repo must not be exposed as a local path: %q", p.LocalModelPath())
+	}
+}
+
+// A local SGLang --model-path must survive as the local path hint while the
+// run document still gets only the basename.
+func TestSGLangLocalModelPath(t *testing.T) {
+	f := fake(t, map[string]http.HandlerFunc{
+		"/get_server_info": func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"version":"0.4.9"}`) },
+		"/get_model_info": func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"model_path":"/srv/models/qwen3-8b"}`)
+		},
+		"/v1/models": func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"data":[{"id":"qwen3-8b"}]}`) },
+	})
+	a := mkAd(t, "sglang", f.URL, "")
+	_, mi, err := a.Probe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := a.(LocalModelPathProvider); !ok {
+		t.Fatal("sglang adapter does not expose a local model path")
+	} else if p.LocalModelPath() != "/srv/models/qwen3-8b" {
+		t.Fatalf("local model path = %q", p.LocalModelPath())
+	}
+	if mi.Evidence.FileName != "qwen3-8b" {
+		t.Fatalf("evidence file name = %q", mi.Evidence.FileName)
 	}
 }
 

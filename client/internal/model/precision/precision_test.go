@@ -198,6 +198,28 @@ func TestDetectUsesIndexForRepresentativeShard(t *testing.T) {
 	}
 }
 
+func TestIsSafetensorsDir(t *testing.T) {
+	dir := t.TempDir()
+	if IsSafetensorsDir(dir) {
+		t.Fatal("empty dir accepted")
+	}
+	writeConfig(t, dir, `{}`)
+	if IsSafetensorsDir(dir) {
+		t.Fatal("dir without shards accepted")
+	}
+	writeShard(t, dir, "model.safetensors", map[string]string{"model.embed_tokens.weight": "BF16"})
+	if !IsSafetensorsDir(dir) {
+		t.Fatal("safetensors dir rejected")
+	}
+	file := filepath.Join(dir, "model.safetensors")
+	if IsSafetensorsDir(file) {
+		t.Fatal("file path accepted as a directory")
+	}
+	if IsSafetensorsDir(filepath.Join(dir, "nope")) {
+		t.Fatal("missing path accepted")
+	}
+}
+
 func TestDetectMissingDir(t *testing.T) {
 	if _, err := Detect(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Fatal("expected an error for a missing directory")

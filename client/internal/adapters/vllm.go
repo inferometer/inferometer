@@ -15,6 +15,9 @@ import (
 type vllm struct {
 	base
 	slots int
+	// modelRoot is the /v1/models root hint (never recorded). It may be an HF
+	// repo id; LocalModelPath only returns path-like values.
+	modelRoot string
 }
 
 func init() {
@@ -22,6 +25,18 @@ func init() {
 }
 
 func (a *vllm) Name() string { return "vllm" }
+
+// LocalModelPath returns the /v1/models root when it looks like a filesystem
+// path. A container-internal path is ignored by the caller unless it exists on
+// this host.
+func (a *vllm) LocalModelPath() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if looksLikeHFRepo(a.modelRoot) {
+		return ""
+	}
+	return a.modelRoot
+}
 
 type versionResp struct {
 	Version string `json:"version"`
@@ -42,6 +57,9 @@ func (a *vllm) Detect(ctx context.Context) (int, error) {
 func (a *vllm) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	ei := engineInfo{Name: "vllm", WrapperChain: []wrapperLink{}, DetectedBy: "GET /version", LogprobSemantics: "raw"}
 	var mi modelInfo
+	a.mu.Lock()
+	a.modelRoot = "" // a failed probe must not leave a stale path hint
+	a.mu.Unlock()
 	var v versionResp
 	if err := a.getJSON(ctx, "/version", &v); err != nil {
 		return ei, mi, err
@@ -59,9 +77,17 @@ func (a *vllm) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	if len(ms) > 0 {
 		ei.NCtx = int(num(ms[0], "max_model_len"))
 		// root is the model path or HF repo id; only keep it as hf_repo if it looks like "org/name" and not a path.
-		if r := str(ms[0], "root"); looksLikeHFRepo(r) {
+		r := str(ms[0], "root")
+		a.mu.Lock()
+		a.modelRoot = r
+		a.mu.Unlock()
+		if looksLikeHFRepo(r) {
 			mi.Evidence.HFRepo = r
 		}
+	} else {
+		a.mu.Lock()
+		a.modelRoot = ""
+		a.mu.Unlock()
 	}
 	if m, err := a.Metrics(ctx); err == nil {
 		if lbl, ok := m.Labels["vllm:cache_config_info"]; ok { // labels incl. block_size, num_gpu_blocks, ... (verify)

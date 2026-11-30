@@ -3,12 +3,102 @@ package main
 import (
 	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/inferometer/inferometer/client/internal/runner"
 	"github.com/inferometer/inferometer/schema"
 )
+
+// pathAdapter is an adapter whose probe reports a local model path hint.
+type pathAdapter struct {
+	quickAdapter
+	path  string
+	calls *int
+}
+
+func (p *pathAdapter) LocalModelPath() string {
+	if p.calls != nil {
+		*p.calls = *p.calls + 1
+	}
+	return p.path
+}
+
+func TestApplyLocalModelPrecision(t *testing.T) {
+	modelDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(modelDir, "config.json"), []byte(`{"torch_dtype":"bfloat16"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeSafetensorsHeader(t, filepath.Join(modelDir, "model.safetensors"), "model.embed_tokens.weight", "BF16")
+
+	t.Run("local path is detected before the prompt", func(t *testing.T) {
+		calls := 0
+		a := &pathAdapter{path: modelDir, calls: &calls}
+		id := schema.ModelIdentity{}
+		prec, ok := applyLocalModelPrecision(true, a, &id)
+		if !ok || id.Quant != "BF16" || id.Format != "safetensors" {
+			t.Fatalf("ok=%v id=%+v prec=%+v", ok, id, prec)
+		}
+		if prec.Source != "config.torch_dtype" || precisionSourceLabel(prec.Source) != "config.json" {
+			t.Fatalf("source = %q", prec.Source)
+		}
+		if calls != 1 {
+			t.Fatalf("path read %d times", calls)
+		}
+	})
+
+	t.Run("explicit quant is not overridden and no path is read", func(t *testing.T) {
+		calls := 0
+		a := &pathAdapter{path: modelDir, calls: &calls}
+		id := schema.ModelIdentity{Quant: "FP8"}
+		if _, ok := applyLocalModelPrecision(true, a, &id); ok {
+			t.Fatal("detection overrode --quant")
+		}
+		if id.Quant != "FP8" || calls != 0 {
+			t.Fatalf("id=%+v calls=%d", id, calls)
+		}
+	})
+
+	t.Run("missing path stays blank", func(t *testing.T) {
+		calls := 0
+		a := &pathAdapter{path: filepath.Join(t.TempDir(), "not-there"), calls: &calls}
+		id := schema.ModelIdentity{}
+		if _, ok := applyLocalModelPrecision(true, a, &id); ok {
+			t.Fatal("missing path detected")
+		}
+		if id.Quant != "" || id.Format != "" {
+			t.Fatalf("id=%+v", id)
+		}
+	})
+
+	t.Run("container path that is not on this host stays blank", func(t *testing.T) {
+		if _, err := os.Stat("/models"); err == nil {
+			t.Skip("/models exists on this host")
+		}
+		a := &pathAdapter{path: "/models"}
+		id := schema.ModelIdentity{}
+		if _, ok := applyLocalModelPrecision(true, a, &id); ok {
+			t.Fatal("container path detected")
+		}
+		if id.Quant != "" {
+			t.Fatalf("id=%+v", id)
+		}
+	})
+
+	t.Run("remote engine never touches the path", func(t *testing.T) {
+		calls := 0
+		a := &pathAdapter{path: modelDir, calls: &calls}
+		id := schema.ModelIdentity{}
+		if _, ok := applyLocalModelPrecision(false, a, &id); ok {
+			t.Fatal("remote engine detected a local model")
+		}
+		if id.Quant != "" || calls != 0 {
+			t.Fatalf("id=%+v calls=%d", id, calls)
+		}
+	})
+}
 
 func TestParseDepths(t *testing.T) {
 	got, err := parseDepths([]string{"0,4k", "16k", "256k", "4096"})

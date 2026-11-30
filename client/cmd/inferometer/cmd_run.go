@@ -25,6 +25,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/execx"
 	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/client/internal/model/precision"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/provenance"
@@ -319,6 +320,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	engineName := o.engineName
 	in := bufio.NewReader(stdin)
 	local := decideLocal(w, o)
+	if prec, ok := applyLocalModelPrecision(local, a, &id); ok {
+		fmt.Fprintf(w, "Model precision: %s (%s)\n", prec.Quant, precisionSourceLabel(prec.Source))
+	}
 	// Opt-in: identify a local engine from its serving process (some engines are indistinguishable
 	// by API) and the git checkout it runs from. Read-only, fail-soft, never on remote engines.
 	var src procinfo.Git
@@ -630,6 +634,47 @@ func checkRepo(u string) string {
 		}
 	}
 	return ""
+}
+
+// applyLocalModelPrecision fills id.Quant from a local safetensors directory
+// reported by the adapter probe. It never runs for a remote engine, never
+// overrides an explicit --quant, and never records the path. A container-internal
+// path that does not exist on this host simply fails the shape check.
+func applyLocalModelPrecision(local bool, a adapters.Adapter, id *schema.ModelIdentity) (precision.Result, bool) {
+	if !local || a == nil || id == nil || id.Quant != "" {
+		return precision.Result{}, false
+	}
+	p, ok := a.(adapters.LocalModelPathProvider)
+	if !ok {
+		return precision.Result{}, false
+	}
+	dir := p.LocalModelPath()
+	// IsSafetensorsDir also enforces that the path is a directory with shards, so
+	// a GGUF file path or a nonexistent container path is ignored before any read.
+	if !precision.IsSafetensorsDir(dir) {
+		return precision.Result{}, false
+	}
+	prec, err := precision.Detect(dir)
+	if err != nil || prec.Quant == "" {
+		return precision.Result{}, false
+	}
+	id.Quant = prec.Quant
+	if id.Format == "" {
+		id.Format = "safetensors"
+	}
+	return prec, true
+}
+
+// precisionSourceLabel makes the reader's source human-readable without exposing paths.
+func precisionSourceLabel(src string) string {
+	switch src {
+	case "config.torch_dtype", "config.quantization_config":
+		return "config.json"
+	case "header":
+		return "safetensors header"
+	default:
+		return src
+	}
 }
 
 // decideLocal answers "does the engine run on this machine?".

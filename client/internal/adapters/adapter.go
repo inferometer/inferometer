@@ -218,6 +218,15 @@ type Adapter interface {
 	ParseFlags(cmdline string) (flags map[string]any, extra map[string]any)
 }
 
+// LocalModelPathProvider is optionally implemented by adapters whose probe learns
+// where the engine loaded its model from (e.g. llama.cpp model_path, SGLang
+// model_path, vLLM /v1/models root). It is a hint, not identity: callers must
+// verify the path exists on this host before reading it and must never record it
+// in the run document.
+type LocalModelPathProvider interface {
+	LocalModelPath() string
+}
+
 // Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.
 type Factory func(baseURL, model string, hc *http.Client) Adapter
 
