@@ -144,7 +144,7 @@ func init() {
 	f.StringVar(&o.modelID, "model-id", "", "served model id (default: engine's)")
 	f.StringVar(&o.engineCmd, "engine-cmd", "", "command line the engine was launched with (paths are reduced to file names)")
 	f.StringVar(&o.baseModel, "base-model", "", "canonical base model slug, e.g. qwen3.6-35b-a3b")
-	f.StringVar(&o.quant, "quant", "", "quantization, e.g. Q4_K_M, AWQ, FP8")
+	f.StringVar(&o.quant, "quant", "", "quantization, e.g. Q4_K_M, AWQ, FP8, BF16")
 	f.StringVar(&o.format, "format", "", "gguf | safetensors | exl3 | mlx")
 	f.StringVar(&o.quantizer, "quantizer", "", "who quantized it, e.g. unsloth, bartowski, official")
 	f.BoolVar(&o.yes, "yes", false, "skip the interactive confirmation")

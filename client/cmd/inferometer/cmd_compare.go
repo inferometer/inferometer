@@ -21,6 +21,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/manifest"
+	"github.com/inferometer/inferometer/client/internal/model/precision"
 	"github.com/inferometer/inferometer/client/internal/orchestrator"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/provenance"
@@ -156,6 +157,18 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 	}
 	if format == orchestrator.FormatUnknown {
 		return fmt.Errorf("cannot determine the model format of %s (expected a GGUF file or a safetensors directory)", filepath.Base(o.model))
+	}
+	// A local safetensors directory lets us read the real weight precision even
+	// when the engine reports dtype "auto" and no quantization. Unknown stays
+	// empty: the run then honestly says the precision was not recorded.
+	quant := ""
+	if format == orchestrator.FormatSafetensors {
+		if prec, err := precision.Detect(o.model); err != nil {
+			fmt.Fprintf(w, "warning: model precision: %v\n", err)
+		} else if prec.Quant != "" {
+			quant = prec.Quant
+			fmt.Fprintf(w, "Model precision: %s (%s)\n", prec.Quant, prec.Source)
+		}
 	}
 	channel := o.engineChannel
 	if channel == "" {
@@ -300,7 +313,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		Model:     o.model, Ctx: ctxSize, GPUVendor: gpuVendor, Cooldown: o.cooldown, Log: w,
 		ReadyInterval: o.readyInterval, LaunchExtra: launchExtraArgs,
 	}
-	id := schema.ModelIdentity{BaseModel: modelSlug(o.model), Format: format}
+	id := schema.ModelIdentity{BaseModel: modelSlug(o.model), Format: format, Quant: quant}
 	var rows []compareRow
 	for i, j := range jobs {
 		if ctx.Err() != nil {
@@ -329,7 +342,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
 				adapter: a, engineName: j.e.Engine, manifestBackend: j.e.Backend,
 				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
-				baseModel: id.BaseModel, format: id.Format, out: out,
+				baseModel: id.BaseModel, quant: id.Quant, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
 				maxContext: o.maxContext, depths: o.depths}
 			os.Remove(out)

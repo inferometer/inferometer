@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -212,6 +213,96 @@ func TestCompareEndToEnd(t *testing.T) {
 		t.Error("ineligible engine listed")
 	}
 	_ = fmt.Sprint
+}
+
+// TestCompareSafetensorsPrecision checks that a local safetensors directory is
+// inspected for its real precision and that the detected quant reaches the run
+// identity (the field the server uses for the weighted lane).
+func TestCompareSafetensorsPrecision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip()
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fakeengine")
+	if b, err := exec.Command("go", "build", "-o", bin, "../../internal/orchestrator/testdata/fakeengine").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	model := filepath.Join(dir, "tiny-safetensors")
+	if err := os.MkdirAll(model, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"torch_dtype":"bfloat16"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeSafetensorsHeader(t, filepath.Join(model, "model.safetensors"), "model.embed_tokens.weight", "BF16")
+
+	mf := manifest.Manifest{Version: 1, SuiteVersion: "1.0", Engines: []manifest.Engine{
+		{ID: "vllm", Engine: "fakeng", Backend: "cpu", Install: manifest.Install{Kind: manifest.KindSystem},
+			Launch: "{exe} --port {port} --model {model} --ctx {ctx}", Ready: manifest.Ready{TimeoutS: 30}, Formats: []string{"safetensors"}},
+	}}
+	data, _ := json.Marshal(mf)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	mp := filepath.Join(dir, "manifest.json")
+	os.WriteFile(mp, data, 0o644)
+	os.WriteFile(mp+".sig", []byte(manifest.Sign(data, priv)), 0o644)
+
+	oldA, oldH, oldT, oldP := manifestAdapter, hardwareProbe, newTelemetry, extraPhases
+	defer func() { manifestAdapter, hardwareProbe, newTelemetry, extraPhases = oldA, oldH, oldT, oldP }()
+	hardwareProbe, newTelemetry, extraPhases = nil, nil, nil
+	manifestAdapter = func(string) (adapters.Factory, bool) {
+		return func(_, _ string, _ *http.Client) adapters.Adapter {
+			return &quickAdapter{pp: 3000, tg: 80}
+		}, true
+	}
+
+	out := filepath.Join(dir, "out")
+	var buf bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	err := runCompare(ctx, strings.NewReader(""), &buf, compareOpts{
+		model: model, profile: "quick", manifestSrc: mp, outDir: out, yes: true,
+		engineBin: map[string]string{"vllm": bin}, key: pub, readyInterval: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	b, err := os.ReadFile(filepath.Join(out, "vllm.run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r schema.Run
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Model.UserConfirmed == nil {
+		t.Fatal("run has no model identity")
+	}
+	if got := r.Model.UserConfirmed.Quant; got != "BF16" {
+		t.Fatalf("quant = %q, want BF16", got)
+	}
+	if got := r.Model.UserConfirmed.Format; got != "safetensors" {
+		t.Fatalf("format = %q, want safetensors", got)
+	}
+	if !strings.Contains(buf.String(), "Model precision: BF16") {
+		t.Errorf("compare did not report the detected precision:\n%s", buf.String())
+	}
+}
+
+func writeSafetensorsHeader(t *testing.T, path, tensor, dtype string) {
+	t.Helper()
+	h := map[string]any{
+		"__metadata__": map[string]string{"format": "pt"},
+		tensor:         map[string]any{"dtype": dtype, "shape": []int{1}, "data_offsets": []int{0, 2}},
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n [8]byte
+	binary.LittleEndian.PutUint64(n[:], uint64(len(b)))
+	if err := os.WriteFile(path, append(n[:], b...), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestCompareWithPrebuiltReference checks the --compare wiring of `refpack build`: the file pack is handed
