@@ -104,9 +104,16 @@ func Preflight(r Resources, n Need) Plan {
 	gpuP := Plan{Path: PathGPU, Device: "cuda", Dtype: gpuDtype, NeedVRAM: gpuVRAM, NeedRAM: minF(4, gpuVRAM/4) + 1,
 		NeedDisk: n.DownloadGB + 0.5, Minutes: maxF(3, 128*(24*2*params*1e9/(gpuTFLOPSEff*1e12))/60*3)}
 	gpuP.Notes = append(gpuP.Notes, "transformers device_map=\"auto\" across GPUs, safetensors loaded shard by shard (low_cpu_mem_usage); "+gpuDtype+" compute; recorded in the pack as device=cuda. Still valid for consensus (tolerance covers CPU/GPU numeric differences).")
-	offP := Plan{Path: PathOffload, Device: "cpu", Dtype: "float32", NeedRAM: 8, NeedDisk: n.DownloadGB + fp32GB + 0.5,
+	// Offload defaults to bfloat16: the GPU path already contributes bf16 packs (consensus tolerance covers the
+	// numeric difference), and fp32 doubles both the offload folder and the bytes streamed on every pass. An
+	// explicit --dtype float32 still selects the reference-exact, double-size offload.
+	offGB, offDtype := bf16GB, "bfloat16"
+	if n.Dtype == "float32" {
+		offGB, offDtype = fp32GB, "float32"
+	}
+	offP := Plan{Path: PathOffload, Device: "cpu", Dtype: offDtype, NeedRAM: 8, NeedDisk: n.DownloadGB + offGB + 0.5,
 		Minutes: 128 * (n.ModelGB / diskOffloadGBs) * 2 / 60}
-	offP.Notes = append(offP.Notes, "disk offload (accelerate) is very slow: every forward pass streams the weights from disk")
+	offP.Notes = append(offP.Notes, "disk offload (accelerate) is very slow: every forward pass streams the weights from disk; "+offDtype+" weights in the offload folder")
 	cpuOK := fits(r.FreeRAMGB, cpuP.NeedRAM)
 	gpuOK := len(r.FreeVRAMGB) > 0 && totalV >= gpuP.NeedVRAM && fits(r.FreeRAMGB, gpuP.NeedRAM)
 	offOK := n.AllowOffload && fits(r.FreeRAMGB, offP.NeedRAM)

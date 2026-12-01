@@ -239,6 +239,24 @@ func TestPreflightDtype(t *testing.T) {
 	}
 }
 
+func TestPreflightOffloadDtype(t *testing.T) {
+	r := Resources{FreeRAMGB: 16, FreeDiskGB: 500}
+	p := Preflight(r, Need{Kind: KindBase, ModelGB: 60, AllowOffload: true}) // 30B: no RAM fit, offload
+	if p.Path != PathOffload || p.Dtype != "bfloat16" {
+		t.Fatalf("default offload path=%s dtype=%s (%s), want offload/bfloat16", p.Path, p.Dtype, p.Refusal)
+	}
+	if !strings.Contains(strings.Join(p.Notes, " "), "bfloat16 weights") {
+		t.Errorf("note does not name the offload dtype: %v", p.Notes)
+	}
+	p32 := Preflight(r, Need{Kind: KindBase, ModelGB: 60, AllowOffload: true, Dtype: "float32"})
+	if p32.Path != PathOffload || p32.Dtype != "float32" {
+		t.Fatalf("explicit fp32 offload path=%s dtype=%s (%s), want offload/float32", p32.Path, p32.Dtype, p32.Refusal)
+	}
+	if p32.NeedDisk <= p.NeedDisk {
+		t.Errorf("fp32 offload disk %.1f not larger than bf16 %.1f", p32.NeedDisk, p.NeedDisk)
+	}
+}
+
 func TestUVCommandAndInstall(t *testing.T) {
 	bb := BaseBuild{UV: "/c/uv", Source: "/src/refpacks", Model: "/m/dir", Revision: strings.Repeat("a", 40), Slug: "q", Out: "/o/q@1.json.zst",
 		Device: "cpu", Dtype: "float32", Threads: 8}
