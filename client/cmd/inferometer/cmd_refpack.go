@@ -302,9 +302,7 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 	bb := refpack.BaseBuild{UV: uv, Source: src, Revision: o.revision, Slug: slug, Device: plan.Device, Dtype: plan.Dtype,
 		Threads: o.threads, NoChat: o.noChat}
 	if o.deps != "" {
-		for _, d := range strings.FieldsFunc(o.deps, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-			bb.Deps = append(bb.Deps, d)
-		}
+		bb.Deps = append(bb.Deps, strings.FieldsFunc(o.deps, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })...)
 	}
 	if plan.Path == refpack.PathOffload {
 		bb.OffloadDir = filepath.Join(o.cacheDir, "offload")

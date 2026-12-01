@@ -27,21 +27,20 @@ type UVAsset struct {
 	Archive  string `json:"archive"` // "tar.gz" | "zip"
 }
 
-// UVSpec pins the uv release. DefaultUV has EMPTY sha256 values on purpose: the real digests must be filled in
-// by a maintainer from the release's published checksums (or supplied with --uv-sha256 / --uv-bin);
-// EnsureUV refuses an unpinned download.
+// UVSpec pins the uv release. Every DefaultUV asset carries the digest published in the uv release's own
+// `.sha256` file; EnsureUV refuses an unpinned download. Update the digests together with Version.
 type UVSpec struct {
 	Version string    `json:"version"`
 	Assets  []UVAsset `json:"assets"`
 }
 
-// DefaultUV is the built-in pin set. TODO(maintainer): fill SHA256 from the uv release checksums.
+// DefaultUV is the built-in pin set (uv 0.5.11 release checksums).
 var DefaultUV = UVSpec{Version: "0.5.11", Assets: []UVAsset{
-	{Platform: "linux-amd64", Archive: "tar.gz", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-x86_64-unknown-linux-gnu.tar.gz"},
-	{Platform: "linux-arm64", Archive: "tar.gz", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-aarch64-unknown-linux-gnu.tar.gz"},
-	{Platform: "darwin-arm64", Archive: "tar.gz", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-aarch64-apple-darwin.tar.gz"},
-	{Platform: "darwin-amd64", Archive: "tar.gz", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-x86_64-apple-darwin.tar.gz"},
-	{Platform: "windows-amd64", Archive: "zip", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-x86_64-pc-windows-msvc.zip"},
+	{Platform: "linux-amd64", Archive: "tar.gz", SHA256: "14411de26cdea5f5139fafaf2b675b1c633e744dd49c6d6a9fc8817ec065158b", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-x86_64-unknown-linux-gnu.tar.gz"},
+	{Platform: "linux-arm64", Archive: "tar.gz", SHA256: "055c329c38a93c01d378349d51cb4d521d1998c8a79355ddc00f863ce451942f", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-aarch64-unknown-linux-gnu.tar.gz"},
+	{Platform: "darwin-arm64", Archive: "tar.gz", SHA256: "695f3640d5b1a4e28de7e36e3a2e14072852dcc6c70bf9e4deec6ada00d516b4", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-aarch64-apple-darwin.tar.gz"},
+	{Platform: "darwin-amd64", Archive: "tar.gz", SHA256: "7e23d1d892c23f9e74245c4fd3d3e246438ce9b34460f85eee61f784de137b0b", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-x86_64-apple-darwin.tar.gz"},
+	{Platform: "windows-amd64", Archive: "zip", SHA256: "3e8203e6434b45427f20824419f8d8d53f970a76d94ccdcad07f8498fa01a9d0", URL: "https://github.com/astral-sh/uv/releases/download/0.5.11/uv-x86_64-pc-windows-msvc.zip"},
 }}
 
 // EnsureUV returns the path of a verified uv binary in cacheDir, downloading it when needed.

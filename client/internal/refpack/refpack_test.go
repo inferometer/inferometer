@@ -314,6 +314,17 @@ func TestUVCommandAndInstall(t *testing.T) {
 	}
 }
 
+func TestDefaultUVAssetsPinned(t *testing.T) {
+	for _, a := range DefaultUV.Assets {
+		if len(a.SHA256) != 64 || strings.Trim(a.SHA256, "0123456789abcdef") != "" {
+			t.Errorf("%s: sha256 %q is not a pinned lowercase digest", a.Platform, a.SHA256)
+		}
+		if !strings.Contains(a.URL, "/"+DefaultUV.Version+"/") {
+			t.Errorf("%s: URL %q does not point at version %s", a.Platform, a.URL, DefaultUV.Version)
+		}
+	}
+}
+
 func TestUploadContract(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // isolate the real per-install key
 	var gotCT, gotInst, gotPath, gotPub, gotSig string
