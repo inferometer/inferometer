@@ -58,7 +58,7 @@ func init() {
 	f.BoolVar(&o.compare, "compare", false, "after building, run comparative mode on the same model with the new pack as reference")
 	f.BoolVar(&o.upload, "upload", false, "upload the pack as a candidate (shows what is sent, asks first unless --yes)")
 	f.BoolVar(&o.yes, "yes", false, "do not ask for confirmation")
-	f.StringVar(&o.device, "device", "auto", "base packs: auto | cpu | cuda (file packs always use the CPU)")
+	f.StringVar(&o.device, "device", "auto", "base packs: auto | cpu | cuda | offload (file packs always use the CPU)")
 	f.StringVar(&o.dtype, "dtype", "", "base packs: float32 | bfloat16 (default: chosen by the preflight plan)")
 	f.StringVar(&o.deps, "deps", "", "base packs: comma-separated Python deps overriding the pinned set, e.g. torch==2.15.0,transformers==5.24.1")
 	f.BoolVar(&o.noChat, "no-chat", false, "base packs: skip the optional chat-template reference pass")

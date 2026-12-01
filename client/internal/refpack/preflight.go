@@ -34,7 +34,7 @@ type Need struct {
 	ModelGB      float64 // size of the model file / weight files on disk
 	ParamsB      float64 // billions of parameters (base: estimated from weight bytes / 2 when unknown)
 	DownloadGB   float64 // bytes still to download (0 for local models)
-	Device       string  // "", "auto", "cpu", "cuda" (user override; ignored for kind=file)
+	Device       string  // "", "auto", "cpu", "cuda", "offload" (user override; ignored for kind=file)
 	AllowOffload bool
 	Dtype        string // "", "float32" or "bfloat16"; empty keeps the plan's per-path defaults
 }
@@ -116,7 +116,9 @@ func Preflight(r Resources, n Need) Plan {
 	offP.Notes = append(offP.Notes, "disk offload (accelerate) is very slow: every forward pass streams the weights from disk; "+offDtype+" weights in the offload folder")
 	cpuOK := fits(r.FreeRAMGB, cpuP.NeedRAM)
 	gpuOK := len(r.FreeVRAMGB) > 0 && totalV >= gpuP.NeedVRAM && fits(r.FreeRAMGB, gpuP.NeedRAM)
-	offOK := n.AllowOffload && fits(r.FreeRAMGB, offP.NeedRAM)
+	// `--device offload` is an explicit request, so it does not require --allow-offload as well.
+	offAllowed := n.AllowOffload || n.Device == PathOffload
+	offOK := offAllowed && fits(r.FreeRAMGB, offP.NeedRAM)
 	switch n.Device {
 	case "cpu":
 		switch {
@@ -132,6 +134,11 @@ func Preflight(r Resources, n Need) Plan {
 			return refuse(gpuP, fmt.Sprintf("--device cuda: needs %.1f GB of VRAM across GPUs (bf16) and %.1f GB of RAM; have %.1f GB VRAM over %d GPU(s), %.1f GB RAM", gpuP.NeedVRAM, gpuP.NeedRAM, totalV, len(r.FreeVRAMGB), r.FreeRAMGB))
 		}
 		p = gpuP
+	case PathOffload: // explicit request: skip the CPU/GPU fit checks entirely
+		if !fits(r.FreeRAMGB, offP.NeedRAM) {
+			return refuse(offP, fmt.Sprintf("--device offload: needs %.1f GB of RAM for the accelerate loader but %.1f GB is free", offP.NeedRAM, r.FreeRAMGB))
+		}
+		p = offP
 	default: // auto: CPU when RAM fits (reference-quality fp32), GPU when RAM is small, then offload
 		switch {
 		case cpuOK:

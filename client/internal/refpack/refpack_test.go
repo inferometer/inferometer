@@ -186,6 +186,7 @@ func TestPreflight(t *testing.T) {
 		{"cpu fits", Resources{FreeRAMGB: 32, FreeDiskGB: 50}, small, PathCPU},
 		{"gpu when ram small", Resources{FreeRAMGB: 16, FreeVRAMGB: []float64{70, 70, 70, 70}, FreeDiskGB: 500}, big, PathGPU},
 		{"offload", Resources{FreeRAMGB: 16, FreeDiskGB: 2000}, Need{Kind: KindBase, ModelGB: 140, AllowOffload: true}, PathOffload},
+		{"explicit offload beats a CPU fit", Resources{FreeRAMGB: 200, FreeDiskGB: 2000}, Need{Kind: KindBase, ModelGB: 60, Device: "offload"}, PathOffload},
 		{"refuse", Resources{FreeRAMGB: 16, FreeDiskGB: 2000}, big, PathNone},
 		{"disk refuse", Resources{FreeRAMGB: 64, FreeDiskGB: 0.1}, small, PathNone},
 		{"force cuda no gpu", Resources{FreeRAMGB: 64, FreeDiskGB: 50}, Need{Kind: KindBase, ModelGB: 1.2, Device: "cuda"}, PathNone},

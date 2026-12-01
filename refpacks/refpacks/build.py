@@ -207,6 +207,13 @@ def load_model(model_id: str, *, device: str, dtype: str, offload_dir: str | Non
     if offload_dir:
         os.makedirs(offload_dir, exist_ok=True)
         kw.update(device_map="auto", offload_folder=offload_dir, offload_state_dict=True)
+        if device == "cpu":
+            # A CPU offload pack must not spill onto a visible GPU: the pack records device=cpu, and a partial
+            # GPU split would mix devices. Give accelerate the host RAM budget and mark every GPU as 0 GiB, so
+            # the layers that do not fit in RAM go to offload_dir instead.
+            import psutil
+            host_gib = max(1, int(psutil.virtual_memory().available / (1 << 30)))
+            kw["max_memory"] = {"cpu": f"{host_gib}GiB", **{i: "0GiB" for i in range(torch.cuda.device_count())}}
     elif device.startswith("cuda") and ":" not in device:
         # GPU path: shard-by-shard load, layers spread over all visible GPUs (low_cpu_mem_usage keeps host RAM small)
         kw["device_map"] = "auto"
