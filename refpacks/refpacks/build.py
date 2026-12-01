@@ -220,19 +220,23 @@ def batch_size_for(total: int, raw: str | None) -> int:
     return min(size, total)
 
 
-def cpu_offload_budget_gib(available_gib: float, cap: str | None = None) -> int:
+def cpu_offload_budget_gib(available_gib: float, cap: str | None = None, exact: str | None = None) -> int:
     """RAM accelerate may use for a CPU offload pack.
 
     Half of what is free, not all of it: the 24-prompt generation pass needs its own working set, and
     filling every free gigabyte makes the last layers sit in RAM until the kernel kills the process
-    (observed on a 31 GB box). `REFPACKS_CPU_MAX_GIB` lowers the ceiling further for small machines.
+    (observed on a 31 GB box). `REFPACKS_CPU_MAX_GIB` lowers the ceiling further for small machines;
+    `REFPACKS_CPU_GIB` is an explicit budget for a machine whose disk, not RAM, is the constraint.
     """
     budget = max(1, int(available_gib) // 2)
-    if cap:
+    for raw, exact_setting in ((cap, False), (exact, True)):
+        if not raw:
+            continue
         try:
-            budget = min(budget, max(1, int(cap)))
+            n = max(1, int(raw))
         except ValueError:
-            pass
+            continue
+        budget = n if exact_setting else min(budget, n)
     return budget
 
 
@@ -253,7 +257,8 @@ def load_model(model_id: str, *, device: str, dtype: str, offload_dir: str | Non
             # 0 GiB, so the layers that do not fit in RAM go to offload_dir instead and the generation pass
             # still has a working set left.
             import psutil
-            host_gib = cpu_offload_budget_gib(psutil.virtual_memory().available / (1 << 30), os.environ.get("REFPACKS_CPU_MAX_GIB"))
+            host_gib = cpu_offload_budget_gib(psutil.virtual_memory().available / (1 << 30),
+                                              os.environ.get("REFPACKS_CPU_MAX_GIB"), os.environ.get("REFPACKS_CPU_GIB"))
             kw["max_memory"] = {"cpu": f"{host_gib}GiB", **{i: "0GiB" for i in range(torch.cuda.device_count())}}
     elif device.startswith("cuda") and ":" not in device:
         # GPU path: shard-by-shard load, layers spread over all visible GPUs (low_cpu_mem_usage keeps host RAM small)

@@ -17,3 +17,7 @@ def test_cpu_offload_budget_leaves_generation_headroom():
     assert cpu_offload_budget_gib(27, "8") == 8
     assert cpu_offload_budget_gib(27, "999") == 13
     assert cpu_offload_budget_gib(27, "nonsense") == 13
+    # An explicit budget may exceed the half-RAM default (the disk, not RAM, is the constraint).
+    assert cpu_offload_budget_gib(27, None, "20") == 20
+    assert cpu_offload_budget_gib(27, "8", "20") == 20
+    assert cpu_offload_budget_gib(27, None, "nonsense") == 13
