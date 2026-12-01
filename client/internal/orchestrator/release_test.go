@@ -26,13 +26,6 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
-func fileSHA(t *testing.T, name string) string {
-	t.Helper()
-	b := fixture(t, name)
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
 type releaseServerOpts struct {
 	releases       []byte
 	releasesStatus int

@@ -50,7 +50,6 @@ var (
 	newTelemetry func(ctx context.Context) (runner.TelemetrySampler, func() *schema.TelemetrySummary)
 	// telemetrySamples returns the raw samples collected by the sampler from newTelemetry (called
 	// after its stop func). If set and non-empty, they are saved as <out>.telemetry.jsonl.zst.
-	// TODO(coordinator): wire.go must set this when it creates the sampler in newTelemetry.
 	telemetrySamples func() []telemetry.Sample
 )
 

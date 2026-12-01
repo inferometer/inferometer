@@ -14,8 +14,6 @@ Add these to `inferometer/inferometer` (Settings -> Secrets and variables -> Act
 | `R2_ACCESS_KEY_ID` | R2 S3 access key id with object read/write on that bucket |
 | `R2_SECRET_ACCESS_KEY` | matching R2 secret access key |
 
-`INFEROMETER_RELEASE_TOKEN` is no longer used by this workflow.
-
 If the four R2 secrets are absent the checksum handoff step logs a warning and is skipped; the release and its
 downloadable archives still succeed. Add the secrets and re-run the job (or import the release's
 `binaries.sha256` manually) to finish registration.

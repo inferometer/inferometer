@@ -205,7 +205,7 @@ func TestOAIBodyChatVsCompletions(t *testing.T) {
 func TestOAIStreamErrors(t *testing.T) {
 	t.Run("http status", func(t *testing.T) {
 		f := fake(t, map[string]http.HandlerFunc{"/v1/chat/completions": func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, `{"error":"model not loaded"}`, 503)
+			http.Error(w, `{"error":"model not loaded"}`, http.StatusServiceUnavailable)
 		}})
 		_, err := mkAd(t, "generic", f.URL, "m").Complete(context.Background(), GenRequest{Messages: []Message{{Role: "user", Content: "x"}}})
 		var he *HTTPError

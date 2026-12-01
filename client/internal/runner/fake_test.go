@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strings"
 	"sync"
 	"time"
 
@@ -283,8 +282,6 @@ func newFake(pp, tg float64, nctx, slots int) (*fakeAdapter, *simClock) {
 	return &fakeAdapter{clk: c, pp: pp, tg: tg, ppDecay: 0.4, tgDecay: 0.3, nctx: nctx, slots: slots,
 		tokenize: true, raw: true, latency: 50 * time.Millisecond}, c
 }
-
-func hasPrefix(s, p string) bool { return strings.HasPrefix(s, p) }
 
 func (f *fakeAdapter) callsAtConc(c int) int {
 	f.mu.Lock()

@@ -12,8 +12,8 @@ __pycache__/
 *.pyc
 /tmp/
 *.test
-client/ui/dist/*
-!client/ui/dist/.keep
+refpacks/build/
+client/inferbench
 /inferometer
 /client/inferometer
 client/cmd/inferometer/inferometer

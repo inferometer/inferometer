@@ -92,7 +92,6 @@ type Sampler struct {
 	adlxStream io.Closer
 	amd        []amdCard
 	proc       *process.Process
-	done       bool
 
 	// AMD source bookkeeping, read by Warnings after Stop.
 	amdChecked   bool

@@ -48,7 +48,8 @@ func BufferSize(l3, free uint64) uint64 {
 	return n &^ 4095
 }
 
-var sink uint64 // defeats dead-code elimination
+//lint:ignore U1000 write-only on purpose: the stores keep the bandwidth loops from being optimized away
+var sink uint64
 
 // RAM measures read, write and copy bandwidth in GB/s (1e9 bytes/s). Copy follows the STREAM convention
 // and counts bytes read plus bytes written. One goroutine per physical core, each pinned to an OS thread,

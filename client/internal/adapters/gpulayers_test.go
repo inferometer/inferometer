@@ -3,7 +3,6 @@ package adapters
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"testing"
 
@@ -112,7 +111,7 @@ func TestOllamaGPULayersFrac(t *testing.T) {
 				"/api/tags":    fx(t, "ollama/tags.json", "application/json"),
 				"/api/show":    fx(t, "ollama/show.json", "application/json"),
 				"/api/ps": func(w http.ResponseWriter, r *http.Request) {
-					_, _ = io.WriteString(w, string(b))
+					_, _ = w.Write(b)
 				},
 			})
 			ei, mi, err := mkAd(t, "ollama", f.URL, "").Probe(context.Background())

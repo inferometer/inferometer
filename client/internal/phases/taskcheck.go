@@ -159,11 +159,8 @@ func templateSeed(env *runner.Env) uint64 {
 }
 
 type pairOutcome struct {
-	sErr, pErr       error
-	sRes, pRes       adapters.GenResult
-	skippedByEngine  bool
-	structuredHTTP   bool // structured request answered with an HTTP error status (counted as a structured fail)
-	structuredErrMsg string
+	sErr, pErr error
+	sRes, pRes adapters.GenResult
 }
 
 // scoreTemplatePairs folds per-pair outcomes of one structure into a TemplateCheck row.

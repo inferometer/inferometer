@@ -39,7 +39,8 @@ func TestTruncKLRemainderBucket(t *testing.T) {
 	// ref {a .6, b .2 | rest .2}, test {a .5, c .3 | rest .2}. c missing from ref gets min(.2,.2/1)=.2,
 	// b missing from test gets min(.3,.2)=.2; both remainders are used up.
 	got := TruncKL([]schema.TokenLogprob{lp("a", .6), lp("b", .2)}, []schema.TokenLogprob{lp("a", .5), lp("c", .3)})
-	near(t, got, .6*math.Log(.6/.5)+.2*math.Log(.2/.2)+.2*math.Log(.2/.3), 1e-9)
+	// b matches in both, so its term is log(1) = 0.
+	near(t, got, .6*math.Log(.6/.5)+.2*math.Log(.2/.3), 1e-9)
 
 	// Token the test never lists and no remainder anywhere: no log(0), finite result.
 	got = TruncKL([]schema.TokenLogprob{lp("a", .7), lp("b", .3)}, []schema.TokenLogprob{lp("a", 1)})
