@@ -73,5 +73,27 @@ class TestVllmGGUFEntry(unittest.TestCase):
         self.assertEqual(vllm["formats"], ["safetensors"])
 
 
+# The runner image ships the CUDA 12.4 runtime (llamacpp-cuda-linux b12833). A Prism CUDA asset built
+# for another CUDA minor dies at load ("libcudart.so.12: cannot open shared object file"), so the
+# default pinned asset must stay on the image's runtime.
+RUNNER_CUDA = "12.4"
+PRISM_CUDA_124_SHA256 = "b5750a2e4eb7369093d5ec7a1e82bf3e3772fefd5e398a46e8f245d4fb3490ed"
+
+
+class TestPrismCudaAsset(unittest.TestCase):
+    def test_prism_cuda_matches_runner_runtime(self):
+        proc, manifest = run_generator({})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        entry = next(e for e in manifest["engines"] if e["id"] == "llamacpp-prism-cuda-linux")
+        assets = [a for a in entry["install"]["assets"] if a["platform"] == "linux-amd64"]
+        self.assertEqual(len(assets), 1, "the Prism CUDA entry should pin exactly one Linux asset")
+        asset = assets[0]
+        self.assertIn(f"cuda-{RUNNER_CUDA}-", asset["name"])
+        self.assertIn(f"-cuda-{RUNNER_CUDA}-", asset["url"])
+        self.assertTrue(asset["url"].endswith(asset["name"]))
+        if RUNNER_CUDA == "12.4":
+            self.assertEqual(asset["sha256"], PRISM_CUDA_124_SHA256)
+
+
 if __name__ == "__main__":
     unittest.main()

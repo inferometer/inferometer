@@ -83,13 +83,17 @@ eng("llamacpp-prism-hip-win", "llamacpp-prism", "hip", "windows-amd64", {"gpu_ve
     [asset(PR, PRP, "windows-amd64", "llama-prism-b12232-f702476-bin-win-hip-radeon-x64.zip",
            "c897c13c16884129a4d89583adf8ef609d45fdc32b023b0392623ae3f5df1ddf")],
     prism % ".exe", kready, {}, channel="pinned")
+# CUDA 12.4, not 12.8: the runner image's CUDA runtime is 12.4 (llamacpp-cuda-linux b12833), so the
+# 12.8 build dies at load with "libcudart.so.12: cannot open shared object file". PrismML publishes no
+# Linux cudart archive, so this asset must be launched with the image's llama.cpp CUDA directory on
+# LD_LIBRARY_PATH (the Prism Salad groups add it before run.sh).
+PRISM_CUDA = "12.4"  # must match deploy/runner's CUDA runtime; asserted by scripts/tests/test_gen_manifest.py
 eng("llamacpp-prism-cuda-linux", "llamacpp-prism", "cuda", "linux-amd64", {"gpu_vendor": "nvidia"}, PR, PRP,
-    [asset(PR, PRP, "linux-amd64", "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
-           "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f")],
+    [asset(PR, PRP, "linux-amd64", f"llama-prism-b12232-f702476-bin-linux-cuda-{PRISM_CUDA}-x64.tar.gz",
+           "b5750a2e4eb7369093d5ec7a1e82bf3e3772fefd5e398a46e8f245d4fb3490ed")],
     prism % "", kready, {}, channel="pinned")
-# The CUDA asset above needs libcudart.so.12, which PrismML ships for Windows only (no Linux cudart asset);
-# on a box without a system CUDA 12 runtime it fails to start. The Vulkan build needs no CUDA runtime and is
-# the working Linux path (verified on the RTX 2070: 27B PTQ1_0 loads, --jinja puts the answer in content).
+# The Vulkan build needs no CUDA runtime and is another working Linux path (verified on the RTX 2070:
+# 27B PTQ1_0 loads, --jinja puts the answer in content).
 eng("llamacpp-prism-vulkan-linux", "llamacpp-prism", "vulkan", "linux-amd64", {"gpu_vendor": "amd"}, PR, PRP,
     [asset(PR, PRP, "linux-amd64", "llama-prism-b12232-f702476-bin-ubuntu-vulkan-x64.tar.gz",
            "c65f0134336b8c60cf18998cfd5ac0dd863340e756bcf9ed255c3e463d64f263")],
