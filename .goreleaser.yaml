@@ -47,7 +47,7 @@ archives:
       # Windows AMD telemetry helper, built by .github/workflows/ibgpu.yml. The client looks for it next to
       # inferometer.exe (client/internal/telemetry/adlx.go). The templated directory only exists for Windows
       # (the artifact is named `adlx-windows-amd64`), so the unmatched glob is ignored on Linux and macOS.
-      - src: "helpers-dist/adlx-{{ .Os }}-{{ .Arch }}/adlx-telemetry.exe"
+      - src: "helpers-dist/adlx-{{ .Os }}-{{ .Arch }}/adlx-telemetry*"
         strip_parent: true
         info:
           mode: 0755
