@@ -94,7 +94,9 @@ jobs:
           path: out/adlx-telemetry.exe
 
   metal:
-    runs-on: macos-latest
+    # Intel image: it cross-compiles the arm64 slice with swiftc and lipos both; the arm64 macos-latest pool
+    # was repeatedly cancelled for capacity, which skips the release. This label is a standard hosted image.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
       # One universal binary so the same file is correct in both darwin/amd64 and darwin/arm64 archives.
