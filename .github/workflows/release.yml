@@ -33,6 +33,11 @@ jobs:
         with:
           pattern: ibgpu-*
           path: helpers-dist
+      - name: Stage the Windows AMD telemetry helper for the archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: adlx-*
+          path: helpers-dist
       - name: Stage helper permissions
         run: |
           # Artifact upload/download does not preserve modes; goreleaser also forces 0755 in the archive.
@@ -106,6 +111,7 @@ jobs:
           for a in dist/inferometer_*.zip; do
             unzip -Z1 "$a" > /tmp/archive-list.txt
             grep -qx 'ibgpu.exe' /tmp/archive-list.txt || { echo "$a: missing ibgpu.exe"; exit 1; }
+            grep -qx 'adlx-telemetry.exe' /tmp/archive-list.txt || { echo "$a: missing adlx-telemetry.exe"; exit 1; }
           done
       - name: Binary checksums (the server matches clients' self-reported build_hash against these)
         env:
@@ -129,6 +135,13 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           set -euo pipefail
+          if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            # The release itself is complete at this point (assets + signed binaries.sha256 are on GitHub).
+            # Warn instead of failing so a missing R2 handoff never blocks the downloadable build; the
+            # operator can add the four secrets and re-run this job, or import binaries.sha256 manually.
+            echo "::warning::R2 release secrets are not configured; skipping the official-build checksum handoff. Add R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, then re-run this job."
+            exit 0
+          fi
           command -v aws >/dev/null || { echo "::error::aws CLI is required for the R2 upload"; exit 1; }
           version="${GITHUB_REF_NAME#v}"
           aws s3 cp dist/binaries.sha256 "s3://${R2_BUCKET}/official-builds/${version}/binaries.sha256" \

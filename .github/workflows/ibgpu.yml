@@ -60,6 +60,35 @@ jobs:
           name: ibgpu-windows-amd64
           path: out/ibgpu.exe
 
+  # Windows-only AMD telemetry helper (client/tools/adlx-telemetry). It needs only the ADLX headers, which
+  # are checked into the ADLX SDK repository, so no proprietary library or binary is downloaded. release.yml
+  # stages the .exe next to `inferometer` in the Windows archive, which is where client/internal/telemetry
+  # looks for it.
+  adlx:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check out the ADLX SDK headers
+        uses: actions/checkout@v5
+        with:
+          repository: GPUOpen-LibrariesAndSDKs/ADLX
+          ref: v2.0
+          path: adlx-sdk
+      - name: Configure
+        run: cmake -S client/tools/adlx-telemetry -B build-adlx "-DADLX_SDK=${{ github.workspace }}/adlx-sdk"
+      - name: Build
+        run: cmake --build build-adlx --config Release -j
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p out
+          cp build-adlx/Release/adlx-telemetry.exe out/adlx-telemetry.exe
+          file out/adlx-telemetry.exe || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adlx-windows-amd64
+          path: out/adlx-telemetry.exe
+
   metal:
     runs-on: macos-latest
     steps:

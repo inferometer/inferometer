@@ -78,4 +78,6 @@ One JSON object per GPU per tick, no wrapper. Only metrics ADLX actually reports
 - `GPUTemperature` is edge temperature, matching Linux `temp1_input`. Hotspot is reported separately
   and is not substituted for edge.
 - Power reads zero at idle on some drivers; a zero is omitted, not reported as 0 W.
-- The helper is not shipped as a prebuilt binary. Build it on the target machine from this source.
+- The helper is shipped as `adlx-telemetry.exe` inside the Windows release archive, next to
+  `inferometer.exe` (`.github/workflows/ibgpu.yml` builds it from this source with the ADLX v2.0 headers).
+  Build it from source here only for development or a platform the release does not cover.

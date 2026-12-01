@@ -38,12 +38,12 @@ type Phase interface {
 
 // Env is the shared state handed to phases.
 type Env struct {
-	Adapter adapters.Adapter
-	Prompts *prompt.Builder
-	Clock   Clock
-	Run     *schema.Run
-	RunID   string
-	Planner *Planner
+	Adapter  adapters.Adapter
+	Prompts  *prompt.Builder
+	Clock    Clock
+	Run      *schema.Run
+	RunID    string
+	Planner  *Planner
 	Profile  ProfileDef
 	Progress func(Event)
 	Tele     TelemetrySampler
