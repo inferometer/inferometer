@@ -24,7 +24,7 @@ func (DetectPhase) Run(ctx context.Context, e *Env) error {
 	if err != nil {
 		return wrap("probe", err)
 	}
-	// Keep fields the coordinator may have pre-filled (flags, launch cmd, user confirmation).
+	// Keep fields the caller may have pre-filled (flags, launch cmd, user confirmation).
 	pre := e.Run.Engine
 	e.Run.Engine = eng
 	if e.Run.Engine.LaunchCmdRaw == "" {

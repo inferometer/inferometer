@@ -771,7 +771,7 @@ def build_report(
     missing_limit: int = 25,
     resolved_repos: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the three lists the owner decides on."""
+    """Assemble the three lists a maintainer decides on."""
     resolved_repos = resolved_repos or {}
     matched = match_catalog(models, groups)
     covered = catalog_keys(models)
@@ -895,7 +895,7 @@ def render_markdown(report: dict[str, Any], top_repos: int = 3) -> str:
                 f"{row['hf_repo'] or '—'} |"
             )
     lines.append("")
-    lines.append("Nothing is deleted by this script. Delete entries only after the owner approves the list above.")
+    lines.append("Nothing is deleted by this script. Delete entries only after a maintainer approves the list above.")
     return "\n".join(lines) + "\n"
 
 

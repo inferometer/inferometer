@@ -37,7 +37,7 @@ import (
 	"github.com/inferometer/inferometer/schema"
 )
 
-// Wiring points the coordinator replaces with the real implementations.
+// Wiring points that wire.go fills with the real implementations (tests leave them nil).
 var (
 	// detectAdapter picks the adapter serving endpoint. want, when it names a registered adapter, is used
 	// as-is; otherwise the best Detect score among registered adapters wins.

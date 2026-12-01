@@ -10,7 +10,7 @@ import (
 	"github.com/inferometer/inferometer/schema"
 )
 
-// StubPhase is a no-op placeholder (P1, P6, P7 until the coordinator wires suite packages).
+// StubPhase is a no-op placeholder (P1, P6, P7 until the command layer wires the suite phases).
 type StubPhase struct{ Phase string }
 
 func (s StubPhase) ID() string                    { return s.Phase }

@@ -12,7 +12,7 @@ import (
 	"github.com/inferometer/inferometer/schema"
 )
 
-// TelemetrySampler is wired by the coordinator to the telemetry package.
+// TelemetrySampler is wired by the command layer to the telemetry package.
 type TelemetrySampler interface {
 	SetPhase(id string)
 	SetTokens(phase string, n int)
