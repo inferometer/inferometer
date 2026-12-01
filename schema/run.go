@@ -78,6 +78,12 @@ const (
 	FailUnsupportedModel = "unsupported_model"
 	FailCrash            = "crash"
 	FailTimeout          = "timeout"
+	// FailHarness marks a run that failed because of the benchmark harness or its configuration, not because
+	// the engine is unreliable or unsupported (for example, launching an engine with a flag it does not
+	// support, or pairing a model with an engine that cannot run it). It is assigned by server-side curation;
+	// clients never emit it. Such runs stay visible on their run page but are excluded from support and
+	// reliability verdicts and from engine failure counts.
+	FailHarness = "harness_error"
 )
 
 // Run is the full submission document.

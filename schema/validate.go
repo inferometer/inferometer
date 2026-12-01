@@ -21,7 +21,7 @@ var (
 	ValidModes          = []Mode{ModeRun, ModeCompare}
 	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning}
 	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted}
-	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout}
+	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
 
 const (

@@ -757,6 +757,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   (including `host_libs`) are not compatibility outcomes — the engine never ran — so they are shown in the failure
   breakdown and as an install note, but they do not count toward the support matrix verdict. They feed the matrix as
   evidence of an install problem, not as evidence about engine support.
+- **Curation class `harness_error`.** The server may reclassify a run as `harness_error` when the benchmark harness or
+  its configuration, not the engine, caused the failure (for example, a runner launched an engine without a flag it
+  requires, or paired a model with an engine that cannot run that architecture). Clients never emit this class. It is
+  recorded for audit and stays visible on the run page, but those runs are excluded from the support matrix, failure
+  counts and any engine reliability verdict; they are not evidence about engine support.
 - `--sweep`: for llama.cpp-family engines, run a small flag grid (flash attention on/off, KV q8_0 vs f16, ubatch
   512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile.
 - **Sweep restrictions (suite 1.6).** `--max-concurrency N`, `--concurrency 1,2,4`, `--depths 0,4k,16k`
