@@ -196,6 +196,22 @@ def auto_model_class(config):
     return transformers.AutoModelForCausalLM
 
 
+def cpu_offload_budget_gib(available_gib: float, cap: str | None = None) -> int:
+    """RAM accelerate may use for a CPU offload pack.
+
+    Half of what is free, not all of it: the 24-prompt generation pass needs its own working set, and
+    filling every free gigabyte makes the last layers sit in RAM until the kernel kills the process
+    (observed on a 31 GB box). `REFPACKS_CPU_MAX_GIB` lowers the ceiling further for small machines.
+    """
+    budget = max(1, int(available_gib) // 2)
+    if cap:
+        try:
+            budget = min(budget, max(1, int(cap)))
+        except ValueError:
+            pass
+    return budget
+
+
 def load_model(model_id: str, *, device: str, dtype: str, offload_dir: str | None, revision: str | None):
     import torch
     import transformers
@@ -209,10 +225,11 @@ def load_model(model_id: str, *, device: str, dtype: str, offload_dir: str | Non
         kw.update(device_map="auto", offload_folder=offload_dir, offload_state_dict=True)
         if device == "cpu":
             # A CPU offload pack must not spill onto a visible GPU: the pack records device=cpu, and a partial
-            # GPU split would mix devices. Give accelerate the host RAM budget and mark every GPU as 0 GiB, so
-            # the layers that do not fit in RAM go to offload_dir instead.
+            # GPU split would mix devices. Give accelerate half of the free host RAM and mark every GPU as
+            # 0 GiB, so the layers that do not fit in RAM go to offload_dir instead and the generation pass
+            # still has a working set left.
             import psutil
-            host_gib = max(1, int(psutil.virtual_memory().available / (1 << 30)))
+            host_gib = cpu_offload_budget_gib(psutil.virtual_memory().available / (1 << 30), os.environ.get("REFPACKS_CPU_MAX_GIB"))
             kw["max_memory"] = {"cpu": f"{host_gib}GiB", **{i: "0GiB" for i in range(torch.cuda.device_count())}}
     elif device.startswith("cuda") and ":" not in device:
         # GPU path: shard-by-shard load, layers spread over all visible GPUs (low_cpu_mem_usage keeps host RAM small)
