@@ -20,6 +20,8 @@ pip install -e '.[build,test]'
    ```
    - Models that do not fit in RAM: add `--offload-dir /fast/nvme/offload` (accelerate disk offload; ~25 s per pass per 70 GB on NVMe,
      so a 35B model takes about an hour).
+   - On a small machine, cap the weight budget with `REFPACKS_CPU_MAX_GIB=13` and split the generation with
+     `REFPACKS_BATCH=4`. They change peak memory and time, not the greedy tokens.
    - Use a local checkpoint directory for `--model` if you already downloaded it; pass the same sha via `--revision` for the record.
 3. Check it: `python -m refpacks inspect qwen3-0.6b@1.json.zst` (prints the file sha256 on build; the manifest needs it).
 4. Reproduction check (contributor or maintainer, SPEC §7.4): build again on another machine (or 2 prompts only) and run

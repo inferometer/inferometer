@@ -60,8 +60,21 @@ def chat_text(tokenizer, user: str) -> tuple[str, str]:
 
 def generate_batch(model, tokenizer, texts: list[str], *, max_new_tokens: int, top_k: int,
                    add_special_tokens: bool, log: Callable[[str], None] = lambda s: None):
-    """Batched greedy generation (left padding). Returns one list of positions {id,t,top} per text."""
+    """Batched greedy generation (left padding). Returns one list of positions {id,t,top} per text.
+
+    REFPACKS_BATCH splits the requests into chunks. Sequences are independent (left padding plus the
+    attention mask), so this only changes peak memory; greedy outputs match within the pack tolerance.
+    It is opt-in because the default one-batch pass is what existing packs were built with.
+    """
     import torch
+
+    batch_size = batch_size_for(len(texts), os.environ.get("REFPACKS_BATCH"))
+    if batch_size < len(texts):
+        out: list = []
+        for i in range(0, len(texts), batch_size):
+            out.extend(generate_batch(model, tokenizer, texts[i:i + batch_size], max_new_tokens=max_new_tokens,
+                                      top_k=top_k, add_special_tokens=add_special_tokens, log=log))
+        return out
 
     tokenizer.padding_side = "left"
     if tokenizer.pad_token is None:
@@ -194,6 +207,17 @@ def auto_model_class(config):
             except KeyError:
                 pass
     return transformers.AutoModelForCausalLM
+
+
+def batch_size_for(total: int, raw: str | None) -> int:
+    """Prompts per generation chunk: all of them by default, REFPACKS_BATCH to trade time for memory."""
+    if total <= 0:
+        return 1
+    try:
+        size = max(1, int(raw or total))
+    except ValueError:
+        size = total
+    return min(size, total)
 
 
 def cpu_offload_budget_gib(available_gib: float, cap: str | None = None) -> int:
