@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/benchinfo"
 	"github.com/inferometer/inferometer/client/internal/buildinfo"
 	"github.com/inferometer/inferometer/client/internal/execx"
 	"github.com/inferometer/inferometer/client/internal/install"
@@ -301,12 +302,26 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		fmt.Fprintf(w, "Detected: %s\n", a.Name())
 	}
 
+	// benchinfo first: an engine that describes itself is more reliable than /props, filenames
+	// and launch-command heuristics. The endpoint is optional and fail-soft; all existing
+	// probes stay in place when it is absent, unsupported or malformed.
+	doc, benchWarnings := benchinfo.Fetch(ctx, engineHTTPClient(), o.endpoint)
+	if doc != nil {
+		fmt.Fprintf(w, "benchinfo: engine metadata from the endpoint (v%s)\n", doc.Version)
+		a = benchinfo.Wrap(a, doc)
+	}
+	for _, msg := range benchWarnings {
+		fmt.Fprintf(w, "warning: %s\n", msg)
+	}
+
 	// Fail-soft pre-probe to prefill the confirmation step.
 	eng, mod, perr := a.Probe(ctx)
 	if perr != nil {
 		fmt.Fprintf(w, "warning: engine probe failed: %v\n", perr)
 	}
 	id := schema.ModelIdentity{BaseModel: o.baseModel, Quant: o.quant, Format: o.format, Quantizer: o.quantizer}
+	// Explicit --base-model/--quant/--format/--quantizer win: ApplyIdentity only fills empties.
+	benchinfo.ApplyIdentity(doc, &id)
 	if id.Format == "" && mod.Evidence.GGUF != nil {
 		id.Format = "gguf"
 	}
@@ -361,10 +376,20 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	if engineName == "" {
 		engineName = a.Name()
+		if doc != nil && eng.Name != "" {
+			// benchinfo names the serving build; show that in the confirmation prompt.
+			engineName = eng.Name
+		}
 	}
+	// The confirmation step is never skipped because benchinfo exists: the user still sees and
+	// can correct the detected values. nameDefault distinguishes the heuristic default from a
+	// value the user actually typed, so a user edit keeps priority over benchinfo later.
+	nameDefault := engineName
+	nameEdited := false
 	if !o.yes {
 		fmt.Fprintln(w, "Confirm what is being benchmarked (Enter keeps the value in brackets):")
 		engineName = ask(in, w, "  engine", engineName)
+		nameEdited = engineName != nameDefault
 		id.BaseModel = ask(in, w, "  base model", id.BaseModel)
 		id.Quant = ask(in, w, "  quantization", id.Quant)
 		id.Format = ask(in, w, "  format", id.Format)
@@ -401,6 +426,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	hw, err = hardwareFor(ctx, local, o, w)
 	if err != nil {
 		return err
+	}
+	if len(benchWarnings) > 0 {
+		hw.DetectionWarnings = append(hw.DetectionWarnings, benchWarnings...)
 	}
 	var tele runner.TelemetrySampler
 	var teleStop func() *schema.TelemetrySummary
@@ -469,7 +497,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if tw, ok := tele.(interface{ Warnings() []string }); ok {
 		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, tw.Warnings()...)
 	}
-	if engineName != "" && engineName != run.Engine.Name {
+	// Runtime settings with an existing home (canonical flags) are merged after the probe; the
+	// launch command still wins on conflicts because it describes the exact process.
+	benchinfo.MergeRuntime(doc, &run.Engine)
+	if engineName != "" && engineName != run.Engine.Name && (doc == nil || o.engineName != "" || nameEdited) {
+		// benchinfo names the serving build. A heuristic name (adapter or process detection) does
+		// not override it; an explicit --engine-name or a value typed at the prompt does.
 		// The protocol adapter stays the same; record the user-facing engine and what it wraps.
 		inner := schema.WrapperLink{Name: run.Engine.Name, Version: run.Engine.Version}
 		run.Engine.WrapperChain = append([]schema.WrapperLink{{Name: engineName}, inner}, run.Engine.WrapperChain...)
@@ -563,6 +596,17 @@ func askSource(in *bufio.Reader, w io.Writer, run *schema.Run, o runOpts, g proc
 	useGit := !o.yes || repo == "auto"
 	if repo == "auto" {
 		repo = ""
+	}
+	// benchinfo's self-reported source is a better default than a git checkout or the catalog
+	// upstream, but an explicit --engine-* flag (above) and a value typed at the prompt win.
+	if repo == "" {
+		repo = run.Engine.SourceURL
+	}
+	if branch == "" {
+		branch = run.Engine.SourceBranch
+	}
+	if tag == "" {
+		tag = run.Engine.SourceTag
 	}
 	if useGit {
 		if repo == "" {

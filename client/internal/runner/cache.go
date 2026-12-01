@@ -7,11 +7,12 @@ import (
 
 // checkCachePolicy warns when an engine needs a launch-time cache disable flag that the recorded launch
 // command does not contain. Resident-conversation engines (Strata/PolyStrata/RustingStrata) have no
-// per-request switch, so a missing flag means the perf sweep will measure cached prompts; detection still
-// marks those tests cache_hit and excludes them, but the run is wasted (BENCHMARK_SPEC §5).
+// per-request switch, so a missing flag means the perf sweep will measure cached prompts; benchinfo carries
+// the same disable_flags for engines that describe themselves. Detection still marks those tests cache_hit
+// and excludes them, but the run is wasted (BENCHMARK_SPEC §5).
 func (e *Env) checkCachePolicy() {
 	caps := e.Adapter.Capabilities()
-	if caps.CacheControl != "launch" || len(caps.CacheDisableArgs) == 0 {
+	if len(caps.CacheDisableArgs) == 0 {
 		return
 	}
 	missing := MissingLaunchArgs(e.Run.Engine.LaunchCmdRaw, caps.CacheDisableArgs)
