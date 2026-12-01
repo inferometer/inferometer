@@ -4,6 +4,10 @@ name: ibgpu
 # next to `inferometer` inside each archive, which is where client/internal/microbench/gpu.go looks for it.
 on:
   push:
+    # Main only: a v* tag is already built by release.yml's workflow_call. A tag push also matched the
+    # paths filter and queued a second macOS metal job, which competed for capacity and got cancelled,
+    # skipping the release.
+    branches: [main]
     paths: ['helpers/ibgpu/**', '.github/workflows/ibgpu.yml']
   pull_request:
     paths: ['helpers/ibgpu/**', '.github/workflows/ibgpu.yml']
