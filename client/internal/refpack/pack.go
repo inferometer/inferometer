@@ -69,7 +69,11 @@ func BuildFilePack(ctx context.Context, o FileOptions) (*FilePack, error) {
 	p.ReferenceEngineVersion = o.EngineVer
 	p.SuiteMajor = 1
 	p.CreatedAt = now().UTC().Format(time.RFC3339)
-	p.TokenizerID = "gguf:" + p.FileSHA256[:16]
+	tok := p.FileSHA256
+	if len(tok) > 16 {
+		tok = tok[:16]
+	}
+	p.TokenizerID = "gguf:" + tok
 	p.TopK, p.MaxNewTokens = 20, oracle.MaxTokens
 	p.Build = map[string]any{"threads": o.Prov.Threads, "device": "cpu", "ngl": 0, "cache_type": "f32",
 		"logprobs": "llama-server completion endpoint n_probs=20 post_sampling_probs=false"}

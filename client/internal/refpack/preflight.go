@@ -66,6 +66,9 @@ func Preflight(r Resources, n Need) Plan {
 	known := func(x float64) bool { return x >= 0 }
 	fits := func(have, need float64) bool { return !known(have) || have >= need }
 	var p Plan
+	if n.Device != "" && n.Device != "auto" && n.Device != "cpu" && n.Device != "cuda" && n.Device != PathOffload {
+		return refuse(Plan{Path: PathNone, Device: n.Device}, fmt.Sprintf("unknown device %q (auto|cpu|cuda|offload)", n.Device))
+	}
 	if n.Kind == KindFile {
 		p = Plan{Path: PathCPU, Device: "cpu", Dtype: "file", NeedRAM: n.ModelGB*1.1 + 1.5,
 			NeedDisk: n.DownloadGB + 0.5}

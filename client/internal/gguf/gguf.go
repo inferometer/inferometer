@@ -216,7 +216,18 @@ func readTensor(rd *reader) (TensorInfo, error) {
 		for _, d := range ti.Dims[1:] {
 			rows *= d // bounded by Elements check above
 		}
-		ti.Bytes = tt.RowBytes(ti.Dims[0]) * rows
+		bs, sz := uint64(tt.BlockSize), uint64(tt.TypeSize)
+		n := ti.Dims[0]
+		// A huge F32 dimension wraps either the block rounding or the row*rows product; both must be
+		// rejected before the uint64 multiplication, not after it silently produced a small number.
+		if bs == 0 || n > ^uint64(0)-(bs-1) || (n+bs-1)/bs > ^uint64(0)/sz {
+			return ti, bad("tensor %q byte size overflows", name)
+		}
+		row := tt.RowBytes(n)
+		if rows != 0 && (row > ^uint64(0)/rows || row*rows > 1<<63) {
+			return ti, bad("tensor %q byte size overflows", name)
+		}
+		ti.Bytes = row * rows
 	}
 	return ti, nil
 }

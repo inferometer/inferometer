@@ -261,6 +261,16 @@ func TestTraceRenderMatches(t *testing.T) {
 	}
 }
 
+func TestTraceGradeIgnoresWhitespace(t *testing.T) {
+	it := Item{Family: "trace", Answer: "5 | [1, 2, 3]"}
+	if !(traceFamily{}).Grade(it, "Final answer:  5 | [1,2, 3]") {
+		t.Fatal("whitespace-only difference rejected")
+	}
+	if (traceFamily{}).Grade(Item{Family: "trace", Answer: "5 | [1, 23]"}, "Final answer: 5 | [12, 3]") {
+		t.Fatal("different numbers accepted")
+	}
+}
+
 // ---- logic_grid ----
 
 func TestLogicGridUnique(t *testing.T) {

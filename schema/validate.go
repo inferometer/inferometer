@@ -456,7 +456,31 @@ func (r *Run) Validate() error {
 					v.add("fidelity.reference."+name, "must be within 0..1")
 				}
 			}
-			v.nonNeg("fidelity.reference.positions_scored", ref.PositionsScored, 0)
+			// A reference with no scored positions or no coverage cannot have measured a KL divergence:
+			// it is either a placeholder or an attempt to claim a comparison that did not happen.
+			if ref.PositionsScored <= 0 {
+				v.add("fidelity.reference.positions_scored", "must be > 0 when a reference is present")
+			}
+			if math.IsNaN(ref.Coverage) || ref.Coverage <= 0 {
+				v.add("fidelity.reference.coverage", "must be > 0 when a reference is present")
+			}
+			if ref.KLDMean == 0 && ref.PositionsScored == 0 {
+				v.add("fidelity.reference.kld_mean", "cannot be 0 with zero scored positions")
+			}
+			// A bootstrap interval must bracket the mean and stay non-negative.
+			switch len(ref.KLDCI) {
+			case 0:
+				// absent = the method does not provide an interval
+			case 2:
+				lo, hi := ref.KLDCI[0], ref.KLDCI[1]
+				if math.IsNaN(lo) || math.IsInf(lo, 0) || math.IsNaN(hi) || math.IsInf(hi, 0) {
+					v.add("fidelity.reference.kld_ci", "values must be finite")
+				} else if lo < 0 || lo > ref.KLDMean || ref.KLDMean > hi || lo > hi {
+					v.add("fidelity.reference.kld_ci", "must satisfy 0 <= lo <= kld_mean <= hi")
+				}
+			default:
+				v.add("fidelity.reference.kld_ci", "must have exactly 2 values")
+			}
 		}
 	}
 
@@ -555,6 +579,10 @@ func (r *Run) Validate() error {
 	if r.Failure != nil {
 		if !inStrings(ValidFailureClasses, r.Failure.Class) {
 			v.add("failure.class", "unknown failure class %q", r.Failure.Class)
+		}
+		if r.Failure.Class == FailHarness {
+			// Curation-only: a client cannot excuse its own failure from support/reliability verdicts.
+			v.add("failure.class", "harness_error is assigned by server-side curation, not by clients")
 		}
 		if len(r.Failure.LogTail) > maxLogTail {
 			v.add("failure.log_tail", "exceeds %d bytes", maxLogTail)

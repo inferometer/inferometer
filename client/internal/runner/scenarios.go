@@ -132,7 +132,15 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 		}
 		_, tp := Reported(Measure(plain, MeasureOpts{}))
 		_, tgm := Reported(Measure(gram, MeasureOpts{}))
-		out.Metrics["tg_plain"], out.Metrics["tg_grammar"] = tp, tgm
+		out.Metrics["tg_plain"] = tp
+		// A grammar-constrained reply that reports no tokens is not a rate of 0 tok/s: publishing 0
+		// would rank as an infinitely slow engine. Omit the metric and record why.
+		if tgm > 0 {
+			out.Metrics["tg_grammar"] = tgm
+		} else {
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+				"scenario json_constrained: grammar decode rate unavailable (engine reported no tokens); tg_grammar omitted")
+		}
 		v := 0.0
 		if json.Valid([]byte(gram.Text)) {
 			v = 1

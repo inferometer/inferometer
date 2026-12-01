@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ type refpackOpts struct {
 	dtype, deps                                                                string
 	compare, upload, yes, allowOffload, noChat                                 bool
 	threads                                                                    int
+	deviceSet                                                                  bool
 	// test hooks
 	key           []byte
 	readyInterval time.Duration
@@ -50,6 +52,7 @@ func init() {
 			"kind=base (HF directory or repo id with safetensors): runs the refpacks Python tool through a pinned uv.\n" +
 			"Weights are never uploaded. This command is never part of `run` or `compare`.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			o.deviceSet = cmd.Flags().Changed("device")
 			return runRefpackBuild(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), o)
 		},
 	}
@@ -75,7 +78,7 @@ func init() {
 	f.StringVar(&o.reusePack, "reuse-pack", "", "base packs: annotate and upload an existing .json.zst instead of rebuilding (needs --hf-repo)")
 	f.StringVar(&o.uvBin, "uv-bin", "", "use this uv binary instead of downloading the pinned one")
 	f.StringVar(&o.uvSHA, "uv-sha256", "", "sha256 to verify the downloaded uv against (overrides the built-in pin)")
-	f.StringVar(&o.source, "refpacks-src", "", "refpacks Python package: directory or wheel URL (default: ./refpacks or $INFEROMETER_REFPACKS_SRC)")
+	f.StringVar(&o.source, "refpacks-src", "", "refpacks Python package: directory or wheel URL (default: $INFEROMETER_REFPACKS_SRC or <binary dir>/refpacks)")
 	f.StringVar(&o.engines, "engines", "", "--compare: comma-separated engine ids (default: ask)")
 	f.StringVar(&o.profile, "profile", "quick", "--compare: quick | standard | full")
 	_ = b.MarkFlagRequired("model")
@@ -95,6 +98,25 @@ func looksLikeRepoID(s string) bool {
 		return false
 	}
 	return strings.Count(s, "/") == 1 && !strings.HasPrefix(s, ".") && !strings.HasPrefix(s, "/") && !strings.Contains(s, `\`)
+}
+
+var hexRevisionDir = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+// basePackSlug derives a model slug for a base pack. A local HF snapshot directory is named after the
+// commit hash, not the model, so it cannot supply a slug: use --slug or --hf-repo instead of publishing
+// a `<sha>@1` pack.
+func basePackSlug(model, hfRepo string, isRepo bool) (string, error) {
+	if isRepo {
+		return fileSlug(strings.ToLower(filepath.Base(strings.TrimSuffix(model, "/")))), nil
+	}
+	if hfRepo != "" {
+		return fileSlug(strings.ToLower(filepath.Base(strings.TrimSuffix(hfRepo, "/")))), nil
+	}
+	base := filepath.Base(strings.TrimSuffix(model, string(filepath.Separator)))
+	if hexRevisionDir.MatchString(base) {
+		return "", fmt.Errorf("local HF snapshot directory %q is named by revision, not model; pass --slug (or --hf-repo owner/name)", base)
+	}
+	return fileSlug(strings.ToLower(base)), nil
 }
 
 func confirm(in *bufio.Reader, w io.Writer, q string) bool {
@@ -137,6 +159,11 @@ func runRefpackBuild(ctx context.Context, stdin io.Reader, w io.Writer, o refpac
 	}
 	if o.kind != refpack.KindFile && o.kind != refpack.KindBase {
 		return fmt.Errorf("unknown --kind %q (base|file)", o.kind)
+	}
+	switch o.device {
+	case "", "auto", "cpu", "cuda", "offload":
+	default:
+		return fmt.Errorf("unknown --device %q (auto|cpu|cuda|offload)", o.device)
 	}
 	if o.cacheDir == "" {
 		d, err := os.UserCacheDir()
@@ -296,7 +323,10 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 	}
 	slug := o.slug
 	if slug == "" {
-		slug = fileSlug(strings.ToLower(filepath.Base(strings.TrimSuffix(o.model, "/"))))
+		var err error
+		if slug, err = basePackSlug(o.model, o.hfRepo, isRepo); err != nil {
+			return err
+		}
 	}
 	dir := o.model
 	bb := refpack.BaseBuild{UV: uv, Source: src, Revision: o.revision, Slug: slug, Device: plan.Device, Dtype: plan.Dtype,
@@ -368,13 +398,55 @@ func reuseBasePack(ctx context.Context, in *bufio.Reader, w io.Writer, o refpack
 	if err != nil {
 		return err
 	}
+	// Preserve the measurement identity of the original pack: rebuilding the annotation must not turn a
+	// CUDA reference into "cpu" or silently drop a pinned hf_revision. An explicit --device/--revision wins.
+	p, err := kld.Decode(raw)
+	if err != nil {
+		return err
+	}
+	var meta struct {
+		Provenance struct {
+			Device string `json:"device"`
+		} `json:"provenance"`
+	}
+	metaRaw, err := refpack.DecodeRaw(raw)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(metaRaw, &meta); err != nil {
+		return err
+	}
+	device := strings.TrimSpace(meta.Provenance.Device)
+	if o.deviceSet {
+		switch o.device {
+		case "cpu", "cuda", "offload":
+			device = o.device
+		case "auto":
+			if device == "" {
+				return errors.New("--reuse-pack: --device auto needs the original pack's device; it is missing, so pass --device cpu|cuda|offload")
+			}
+		default:
+			return fmt.Errorf("unknown --device %q (auto|cpu|cuda|offload)", o.device)
+		}
+	}
+	if device == "" {
+		return errors.New("--reuse-pack: the original pack has no provenance.device; pass --device cpu|cuda|offload")
+	}
+	revision := o.revision
+	if revision == "" {
+		revision = p.BaseModel.HFRevision
+	}
+	if revision == "" {
+		return errors.New("--reuse-pack: the original pack has no base_model.hf_revision; pass --revision so the pack pins its weights")
+	}
+	fmt.Fprintf(w, "preserving pack identity: device=%s revision=%s\n", device, revision)
 	fmt.Fprintln(w, "hashing weight files ...")
 	weights, err := refpack.WeightHashes(ctx, o.model, nil)
 	if err != nil {
 		return err
 	}
-	prov := refpack.ProvenanceFrom(hw, o.threads, version, "cpu")
-	data, err := refpack.AnnotateBase(raw, o.hfRepo, o.revision, weights, prov)
+	prov := refpack.ProvenanceFrom(hw, o.threads, version, device)
+	data, err := refpack.AnnotateBase(raw, o.hfRepo, revision, weights, prov)
 	if err != nil {
 		return err
 	}

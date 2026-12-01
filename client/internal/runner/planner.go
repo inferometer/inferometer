@@ -109,6 +109,24 @@ func (p *Planner) Remaining() time.Duration {
 // CapReached reports whether the hard cap leaves no room for more work.
 func (p *Planner) CapReached() bool { return p.Elapsed() >= p.cap() }
 
+// HardRemaining is the time left before the profile's hard wall-clock cap.
+func (p *Planner) HardRemaining() time.Duration { return p.capD - p.Elapsed() }
+
+// PhaseContext bounds a phase by what the planner has left: its phase budget (including rollover) and
+// the hard cap, whichever is sooner. grace lets the request already in flight finish; without this a
+// slow engine can spend far longer than the phase budget in a single request. The parent context still
+// wins, so an interrupt or a cap-driven cancel is not masked.
+func PhaseContext(ctx context.Context, p *Planner, grace time.Duration) (context.Context, context.CancelFunc) {
+	left := p.Remaining()
+	if hard := p.HardRemaining(); hard < left {
+		left = hard
+	}
+	if left < 0 {
+		left = 0
+	}
+	return context.WithTimeout(ctx, left+grace)
+}
+
 // SetBaseline sets pp/tg at depth 0 (after warmup).
 func (p *Planner) SetBaseline(pp, tg float64) {
 	if pp > 0 {

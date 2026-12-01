@@ -229,12 +229,19 @@ func RevisionFromPath(p string) string {
 	return ""
 }
 
-// DefaultSource finds the local refpacks package: $INFEROMETER_REFPACKS_SRC, ./refpacks, or ../refpacks.
+// DefaultSource finds the local refpacks package next to the executable: $INFEROMETER_REFPACKS_SRC,
+// <binary dir>/refpacks, or <binary dir>/../refpacks (the repo's bin/ layout). It deliberately does not
+// look in the current directory: a refpack build must not run an arbitrary ./refpacks found by cd.
 func DefaultSource() string {
 	if s := os.Getenv("INFEROMETER_REFPACKS_SRC"); s != "" {
 		return s
 	}
-	for _, c := range []string{"refpacks", "../refpacks"} {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	for _, c := range []string{filepath.Join(dir, "refpacks"), filepath.Join(dir, "..", "refpacks")} {
 		if _, err := os.Stat(filepath.Join(c, "pyproject.toml")); err == nil {
 			abs, _ := filepath.Abs(c)
 			return abs

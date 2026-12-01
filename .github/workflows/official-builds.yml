@@ -1,0 +1,50 @@
+name: official-builds
+
+# Register the official checksums only after the GitHub release is published. The release workflow
+# builds a *draft* (.goreleaser.yaml release.draft), and the jobs container's official_builds_sync
+# trusts everything under the R2 official-builds/ prefix. Uploading while the release was still a
+# draft let a draft's bytes be treated as official, so the handoff lives here instead.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: Download the published checksums
+        run: |
+          set -euo pipefail
+          test -n "${TAG:-}" || { echo "::error::no release tag"; exit 1; }
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern binaries.sha256 --pattern checksums.txt --dir dist
+          test -s dist/binaries.sha256 || { echo "::error::binaries.sha256 missing from the release"; exit 1; }
+      - name: Upload official build checksums to R2
+        # The jobs container's official_builds_sync job reads this prefix through the R2 S3 API and imports
+        # the hashes directly. No request goes to api.inferometer.fyi, so no Cloudflare rule or CI token is
+        # involved. Keep binaries.sha256 (bare binaries) first; checksums.txt is a fallback for old releases.
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            echo "::warning::R2 release secrets are not configured; skipping the official-build checksum handoff. Add R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, then re-run this workflow."
+            exit 0
+          fi
+          command -v aws >/dev/null || { echo "::error::aws CLI is required for the R2 upload"; exit 1; }
+          version="${TAG#v}"
+          aws s3 cp dist/binaries.sha256 "s3://${R2_BUCKET}/official-builds/${version}/binaries.sha256" \
+            --endpoint-url "$R2_ENDPOINT" --content-type text/plain
+          aws s3 cp dist/checksums.txt "s3://${R2_BUCKET}/official-builds/${version}/checksums.txt" \
+            --endpoint-url "$R2_ENDPOINT" --content-type text/plain
+          echo "uploaded official-builds/${version}/ to R2"

@@ -13,8 +13,11 @@ type traceFamily struct{}
 
 func init() { Register(traceFamily{}) }
 
-func (traceFamily) Name() string                   { return "trace" }
-func (traceFamily) Grade(it Item, out string) bool { return gradeFinal(it, out) }
+func (traceFamily) Name() string { return "trace" }
+func (traceFamily) Grade(it Item, out string) bool {
+	got, ok := ExtractFinal(out)
+	return ok && got != "" && normalizeTrace(got) == normalizeTrace(it.Answer)
+}
 
 // ---- AST ----
 

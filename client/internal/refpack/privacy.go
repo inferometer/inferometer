@@ -13,6 +13,10 @@ import (
 
 var pathLike = regexp.MustCompile(`(^|[\s=("'\[,])((?:~|[A-Za-z]:)?[/\\][^\s"')\],;]+)`)
 
+// winUser matches a Windows account name (DOMAIN\user or MACHINE\user) that the POSIX path regex misses
+// because it has no leading slash or drive letter.
+var winUser = regexp.MustCompile(`(^|[\s"'=:,])[A-Za-z0-9_.$-]+\\[A-Za-z0-9_.$-]+`)
+
 // CheckPrivacy decodes a pack and fails if any metadata field (everything except prompts and the
 // model-generated continuations, which are model output) contains a path, host name or user name.
 // Same principles as the run scrubber (client/internal/upload/scrub.go): never upload paths, hostnames, usernames.
@@ -65,6 +69,9 @@ func checkMeta(meta, id, host, uname string) error {
 			}
 			if pathLike.MatchString(t) {
 				bad = append(bad, path+" contains a path")
+			}
+			if winUser.MatchString(t) {
+				bad = append(bad, path+" contains a Windows account name")
 			}
 			for _, lit := range []string{host, uname} {
 				if len(lit) >= 3 && !strings.EqualFold(lit, "localhost") && strings.Contains(strings.ToLower(t), strings.ToLower(lit)) {

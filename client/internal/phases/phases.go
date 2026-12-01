@@ -98,7 +98,12 @@ func toOutput(id, mode string, r adapters.GenResult) schema.OracleOutput {
 }
 
 func (Oracle) Run(ctx context.Context, env *runner.Env) error {
-	selectManifestRefPack(ctx, env)
+	// The phase budget and the hard cap bound P6 too: oracle prompts are short, but reference KLD
+	// scoring can prefill long prompts on a slow CPU/offload engine. The bounded context cancels the
+	// request in flight, so a phase cannot run tens of minutes past its budget.
+	pctx, cancel := runner.PhaseContext(ctx, env.Planner, oracleGrace)
+	defer cancel()
+	selectManifestRefPack(pctx, env)
 	caps := env.Adapter.Capabilities()
 	ps := oracle.Prompts()
 	fid := &schema.Fidelity{}
@@ -112,24 +117,30 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 	first := map[string]string{} // chat-mode sha by id
 	var errs []string
 	for _, p := range ps {
+		if oracleStopped(ctx, pctx, env) {
+			break
+		}
 		if caps.RawCompletions {
 			req := adapters.GenRequest{Raw: true, Prompt: p.Raw}
 			greedy(&req, caps)
-			if r, err := completeWithAllowance(ctx, env, req); err == nil {
+			if r, err := completeWithAllowance(pctx, env, req); err == nil {
 				fid.Oracle = append(fid.Oracle, toOutput(p.ID, "raw", r))
-			} else {
+			} else if pctx.Err() == nil {
 				errs = append(errs, fmt.Sprintf("%s/raw: %v", p.ID, err))
 			}
 			done++
 			env.Emit("item", p.ID+" raw", "", done, total)
 		}
+		if oracleStopped(ctx, pctx, env) {
+			break
+		}
 		req := chatReq(p)
 		greedy(&req, caps)
-		if r, err := completeWithAllowance(ctx, env, req); err == nil {
+		if r, err := completeWithAllowance(pctx, env, req); err == nil {
 			o := toOutput(p.ID, "chat", r)
 			fid.Oracle = append(fid.Oracle, o)
 			first[p.ID] = o.SHA256
-		} else {
+		} else if pctx.Err() == nil {
 			errs = append(errs, fmt.Sprintf("%s/chat: %v", p.ID, err))
 		}
 		done++
@@ -143,12 +154,12 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 	for _, id := range oracle.SelfDeterminismIDs {
 		p, ok := oracle.ByID(id)
 		prev, had := first[id]
-		if !ok || !had {
+		if !ok || !had || oracleStopped(ctx, pctx, env) {
 			continue
 		}
 		req := chatReq(p)
 		greedy(&req, caps)
-		r, err := completeWithAllowance(ctx, env, req)
+		r, err := completeWithAllowance(pctx, env, req)
 		done++
 		env.Emit("item", id+" repeat", "", done, total)
 		if err != nil {
@@ -164,28 +175,54 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 		rate := float64(match) / float64(n)
 		fid.SelfMatchRate = &rate
 	}
-	if ch := env.Run.Challenge; ch != nil && ctx.Err() == nil {
+	if ch := env.Run.Challenge; ch != nil && ctx.Err() == nil && !oracleStopped(ctx, pctx, env) {
 		for _, idx := range oracle.CanaryIndexes(ch.Seed, oracle.CanaryCount) {
+			if oracleStopped(ctx, pctx, env) {
+				break
+			}
 			cp := oracle.CanaryFor(suiteMajor(), idx)
 			req := chatReq(cp.Prompt)
 			greedy(&req, caps)
 			req.MaxTokens, req.Logprobs, req.TopLogprobs = oracle.CanaryMaxTokens, false, 0
-			r, err := completeWithAllowance(ctx, env, req)
+			r, err := completeWithAllowance(pctx, env, req)
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", cp.ID, err))
+				if pctx.Err() == nil {
+					errs = append(errs, fmt.Sprintf("%s: %v", cp.ID, err))
+				}
 				continue
 			}
 			sum := sha256.Sum256([]byte(r.Text))
 			fid.Canaries = append(fid.Canaries, schema.CanaryOutput{Index: idx, Text: capUTF8(r.Text, schema.MaxOutputBytes), SHA256: hex.EncodeToString(sum[:]), CompletionTokens: r.CompletionTokens})
 		}
 	}
-	if (ReferencePack != "" || ReferenceFilePack != "") && ctx.Err() == nil {
-		scoreReference(ctx, env, fid)
+	if (ReferencePack != "" || ReferenceFilePack != "") && ctx.Err() == nil && !oracleStopped(ctx, pctx, env) {
+		scoreReference(pctx, env, fid)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if pctx.Err() != nil || env.Planner.CapReached() || env.Planner.Remaining() <= 0 {
+		// The phase budget (or the hard cap) ran out: keep the oracle answers that completed and say why
+		// the rest are missing. This is a partial phase, not a classified engine failure.
+		env.Run.Complete = false
+		msg := "oracle: phase budget reached; remaining fidelity requests were not run"
+		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
+		slog.Info(msg)
+		return nil
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("oracle: %d requests failed (first: %s)", len(errs), errs[0])
 	}
 	return nil
+}
+
+// oracleGrace is the small allowance after the planner's deadline for the request already in flight.
+const oracleGrace = 30 * time.Second
+
+// oracleStopped reports whether P6 must stop starting new requests: the parent context was cancelled,
+// the bounded phase context expired, or the planner has no budget/cap left.
+func oracleStopped(ctx, pctx context.Context, env *runner.Env) bool {
+	return ctx.Err() != nil || pctx.Err() != nil || env.Planner.CapReached() || env.Planner.Remaining() <= 0
 }
 
 // ReferencePack is a local path or http(s) URL of a reference pack (refpacks/FORMAT.md) for the base

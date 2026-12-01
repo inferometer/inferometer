@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Manifest is the signed document. The signature covers the exact bytes served.
@@ -16,19 +17,33 @@ type Manifest struct {
 	Engines          []Engine  `json:"engines"`
 	RefPacks         []RefPack `json:"refpacks,omitempty"`
 
-	// Set by Verify (never part of the signed document): sha256 of the verified bytes and the short
+	// Serial is monotonic across published manifests; IssuedAt/ExpiresAt are RFC3339. They are optional
+	// for backward compatibility with older signed documents, but when a cached manifest carries a serial
+	// an older replacement is rejected as a replay (manifest.Fetch).
+	Serial    int64  `json:"serial,omitempty"`
+	IssuedAt  string `json:"issued_at,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+
+	// Set by Verify/Fetch (never part of the signed document): sha256 of the verified bytes and the short
 	// fingerprint of the public key that verified them. Used for the run's audit trail.
 	SHA256 string `json:"-"`
 	KeyID  string `json:"-"`
+
+	// Set by Fetch when a verified copy came from the local cache because the network failed. Stale
+	// means it is older than the freshness bound (or past expires_at) and was still served for offline use.
+	FromCache bool          `json:"-"`
+	CacheAge  time.Duration `json:"-"`
+	Stale     bool          `json:"-"`
 }
 
 // RefPack points to a reference pack (BENCHMARK_SPEC §7.2); downloads are sha256 pinned.
 type RefPack struct {
-	ID        string `json:"id"`
-	BaseModel string `json:"base_model"`
-	URL       string `json:"url"`
-	SHA256    string `json:"sha256"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
+	ID        string   `json:"id"`
+	BaseModel string   `json:"base_model"`
+	Aliases   []string `json:"aliases,omitempty"` // extra exact model spellings this pack is valid for
+	URL       string   `json:"url"`
+	SHA256    string   `json:"sha256"`
+	SizeBytes int64    `json:"size_bytes,omitempty"`
 }
 
 // Engine is one installable, launchable engine configuration (one backend build).
@@ -174,6 +189,20 @@ func (m *Manifest) Validate() error {
 	if m.Version < 1 {
 		return fmt.Errorf("manifest version %d invalid", m.Version)
 	}
+	if m.Serial < 0 {
+		return fmt.Errorf("manifest serial %d invalid", m.Serial)
+	}
+	issued, err := m.Issued()
+	if err != nil {
+		return err
+	}
+	expires, err := m.Expires()
+	if err != nil {
+		return err
+	}
+	if !issued.IsZero() && !expires.IsZero() && !expires.After(issued) {
+		return fmt.Errorf("manifest expires_at %s is not after issued_at %s", m.ExpiresAt, m.IssuedAt)
+	}
 	seen := map[string]bool{}
 	for _, e := range m.Engines {
 		if e.ID == "" || seen[e.ID] {
@@ -229,6 +258,50 @@ func (m *Manifest) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Issued returns the signed issue time, or the zero time when the field is absent.
+func (m *Manifest) Issued() (time.Time, error) { return parseManifestTime(m.IssuedAt, "issued_at") }
+
+// Expires returns the signed expiry time, or the zero time when the field is absent.
+func (m *Manifest) Expires() (time.Time, error) { return parseManifestTime(m.ExpiresAt, "expires_at") }
+
+func parseManifestTime(s, field string) (time.Time, error) {
+	if strings.TrimSpace(s) == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("manifest %s %q is not RFC3339: %w", field, s, err)
+	}
+	return t, nil
+}
+
+// CheckFreshness rejects a manifest whose signed expires_at has passed. A manifest without an expiry
+// (older documents) is accepted; its age is handled by the cache freshness bound in Fetch.
+func (m *Manifest) CheckFreshness(now time.Time) error {
+	exp, err := m.Expires()
+	if err != nil {
+		return err
+	}
+	if !exp.IsZero() && !now.Before(exp) {
+		return fmt.Errorf("manifest expired at %s; refusing to use it", m.ExpiresAt)
+	}
+	return nil
+}
+
+// OlderThan reports whether signed manifest a is older than b: by serial when both carry one, else by
+// issued_at when both carry one. It returns false when the documents are not comparable.
+func OlderThan(a, b *Manifest) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if b.Serial > 0 {
+		return a.Serial < b.Serial
+	}
+	ai, aerr := a.Issued()
+	bi, berr := b.Issued()
+	return aerr == nil && berr == nil && !ai.IsZero() && !bi.IsZero() && ai.Before(bi)
 }
 
 // CheckClientVersion errors when clientVersion is older than min_client_version.

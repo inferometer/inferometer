@@ -78,6 +78,8 @@ type fakeAdapter struct {
 	coldFrom  time.Time
 	// speed, when set, scales the rate for one request (call is 1-based).
 	speed func(call, nPrompt int, r adapters.GenRequest) float64
+	// failCall, when set, makes Complete return its error instead of a result (call is 1-based).
+	failCall func(call int) error
 
 	// engineInfo/modelInfo are returned by Probe when set (tests that need model evidence/hardware).
 	engineInfo schema.EngineInfo
@@ -188,6 +190,11 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 		f.promptMax = nPrompt
 	}
 	f.mu.Unlock()
+	if f.failCall != nil {
+		if err := f.failCall(call); err != nil {
+			return adapters.GenResult{}, err
+		}
+	}
 	if f.failPromptOver > 0 && nPrompt > f.failPromptOver {
 		return adapters.GenResult{}, fmt.Errorf("CUDA error: out of memory at %d prompt tokens", nPrompt)
 	}

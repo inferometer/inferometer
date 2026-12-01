@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -201,6 +203,9 @@ func (c *Client) Upload(ctx context.Context, run *schema.Run, telemetry io.Reade
 		return nil, err
 	}
 	body := gz.Bytes()
+	// A retried POST can reach the server twice (the first response was lost). The same body always has
+	// the same key, so the server can deduplicate instead of creating a second submission.
+	idem := sha256.Sum256(body)
 	var pubkey, sig, chal string
 	if !c.NoSign {
 		if pk, perr := install.PublicKey(); perr == nil && (clean.Client.Pubkey == "" || clean.Client.Pubkey == pk) {
@@ -219,6 +224,7 @@ func (c *Client) Upload(ctx context.Context, run *schema.Run, telemetry io.Reade
 		}
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Content-Encoding", "gzip")
+		r.Header.Set("Idempotency-Key", hex.EncodeToString(idem[:]))
 		if sig != "" {
 			r.Header.Set(schema.HeaderPubkey, pubkey)
 			r.Header.Set(schema.HeaderSignature, sig)

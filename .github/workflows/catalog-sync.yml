@@ -57,20 +57,26 @@ jobs:
           python3 scripts/model_runs.py "$RUNNER_TEMP/public.parquet" --out "$RUNNER_TEMP/runs.json"
 
       - name: Discover popular models
+        env:
+          MIN_DOWNLOADS: ${{ inputs.min_downloads || '100000' }}
+          MISSING_LIMIT: ${{ inputs.missing_limit || '25' }}
         run: |
           set -euo pipefail
-          args=(--json "$RUNNER_TEMP/report.json" --min-downloads "${{ inputs.min_downloads || '100000' }}" --missing-limit "${{ inputs.missing_limit || '25' }}")
+          args=(--json "$RUNNER_TEMP/report.json" --min-downloads "$MIN_DOWNLOADS" --missing-limit "$MISSING_LIMIT")
           if [[ -f "$RUNNER_TEMP/runs.json" ]]; then args+=(--runs "$RUNNER_TEMP/runs.json"); fi
           python3 scripts/sync-models.py "${args[@]}"
 
       - name: Decide whether the catalog would change
         id: plan
+        env:
+          MISSING_LIMIT: ${{ inputs.missing_limit || '25' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           python3 scripts/catalog_pr.py --report "$RUNNER_TEMP/report.json" --catalog data/models.yaml \
             --body-out "$RUNNER_TEMP/pr-body.md" --plan-out "$RUNNER_TEMP/plan.json" \
-            --limit "${{ inputs.missing_limit || '25' }}" \
-            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            --limit "$MISSING_LIMIT" \
+            --run-url "$RUN_URL"
           python3 - "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT" <<'PY'
           import json, sys
           p = json.load(open(sys.argv[1]))
@@ -80,13 +86,15 @@ jobs:
 
       - name: Open or update the sync pull request
         if: steps.plan.outputs.changed == 'true'
+        env:
+          MISSING_LIMIT: ${{ inputs.missing_limit || '25' }}
         run: |
           set -euo pipefail
           git config user.name "inferometer-catalog-bot"
           git config user.email "41898272+inferometer-catalog-bot@users.noreply.github.com"
           git checkout -B "$BRANCH"
           python3 scripts/catalog_pr.py --report "$RUNNER_TEMP/report.json" --catalog data/models.yaml \
-            --limit "${{ inputs.missing_limit || '25' }}" --apply > /dev/null
+            --limit "$MISSING_LIMIT" --apply > /dev/null
           if git diff --quiet; then
             echo "The catalog is already up to date; nothing to commit."
             exit 0

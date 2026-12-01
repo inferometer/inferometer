@@ -1,6 +1,6 @@
 # `benchinfo`: a self-describing endpoint for inference engines
 
-Status: **proposal**, not implemented by any engine yet.
+Status: **client implemented** (suite 1.8); no engine serves it yet.
 Goal: let an inference engine describe its build, model, runtime and cache
 behaviour in one versioned JSON document, so Inferometer does not have to guess
 from `/v1/models`, `/props`, log tails, filenames, `ggml-*.dll` libraries or
@@ -9,6 +9,14 @@ process inspection.
 The client keeps every existing probe as a fallback. `benchinfo` is additive: if
 an engine serves it, the client trusts it over heuristics; if not, nothing
 breaks.
+
+**Effect on a measurement.** A verified document's `runtime.context_size` and
+`runtime.slots`/`parallel` override the probe and launch-flag guesses for
+`engine.n_ctx`/`engine.slots`; `capabilities.max_concurrency` bounds the P4
+sweep; and `cache.cache_control`/`cache_buster`/`disable_flags` drive the §5
+cache policy, including whether the nonce fallback is used. This changes how an
+existing test is run, not the test, prompt, item id or formula (see
+BENCHMARK_SPEC §2.2, §5, §6.4). The raw document is kept as evidence.
 
 ---
 

@@ -228,6 +228,7 @@ func TestMalicious(t *testing.T) {
 	// tensor with dims overflow, too many dims, 0 dims
 	for name, dims := range map[string][]uint64{
 		"overflow": {1 << 40, 1 << 40},
+		"f32wrap":  {1 << 62, 1},
 		"zero":     {},
 		"many":     {1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
 	} {

@@ -88,6 +88,18 @@ next to a local serving executable; left empty with a detection warning when non
 is never ranked as a separate "unknown backend" engine build), **wrapper chain** (for example
 `ollama 0.x → llama.cpp <commit>`), context size, parallel slots, and model metadata.
 
+**Engine self-report (`benchinfo`, suite 1.8).** An engine may serve `GET /.well-known/benchinfo` or
+`GET /benchinfo` (docs/BENCHINFO.md). When the document verifies and its major version is known, its
+`runtime.context_size`, `runtime.slots`/`parallel` and `capabilities.max_concurrency` take precedence over the
+heuristics and launch-flag parsing for `engine.n_ctx` and `engine.slots`, and `cache.cache_control`,
+`cache.cache_buster` and `cache.disable_flags` take precedence for the cache policy of §5. This is the same
+"the probe wins over guessed flags" rule as above, applied to the engine's own statement; the document is
+recorded as evidence, never trusted for hardware identity. The self-report can therefore change the context
+sizes that run, the concurrency levels that are skipped as `slots`, and whether the nonce fallback is used —
+it changes *how* an existing test is run, not the test, prompt, item id or formula. Engines that do not serve
+`benchinfo` fall back to the probes unchanged, so the suite stays MINOR 1.8 and results remain comparable
+under recorded provenance.
+
 When the engine can report it without guessing, the probe also records **GPU layer fraction** (`gpu_layers_frac`, 0..1):
 Ollama's measured `size_vram / size`; a llama.cpp-family `-ngl` / `--n-gpu-layers` / `--gpulayers` value divided by the
 GGUF `block_count` (`-1`, `999` or `all` means every layer); 1.0 for vLLM/SGLang/TGI unless `--cpu-offload-gb` is set
@@ -155,7 +167,10 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
   Otherwise **calibrate**: send 2 probe requests (about 1k and 4k chars, `max_tokens:1`), read `usage.prompt_tokens`, fit
   chars/token, then build prompts and record the *actual* `prompt_tokens` the engine reports. Metrics always use reported tokens.
 - **Cache policy (suite 1.4): a cache miss is the default.** Every perf request also asks the engine for a miss, using the
-  strongest control it has:
+  strongest control it has. An engine's verified `benchinfo` self-report may supply `cache_control`, `cache_buster`
+  and `disable_flags` (§2.2); those values are recorded and replace the profile's guess for this run, but the
+  policy below still applies — a reported `cache_control: none` means the nonce fallback, and `launch` means the
+  launch flags are checked against `engine.launch_cmd_raw`. The controls, strongest first:
   - **llama.cpp family** (llama.cpp, ik_llama.cpp, llamafile, KoboldCpp): `cache_prompt:false` in the request body.
   - **vLLM / SGLang**: a per-request `cache_salt` unique to the run and request, so prefix blocks cannot match.
   - **Resident-conversation engines** (Strata, PolyStrata, RustingStrata): there is no per-request switch; caching is fixed by
@@ -297,8 +312,9 @@ rankings must split by concurrency.
 publishing queueing as concurrency. The client reads the limit from the probe where the engine
 exposes it: llama.cpp `/props` `total_slots`/`n_slots`, vLLM config metrics (`max_num_seqs`),
 SGLang `/get_server_info` `max_running_requests`, TGI `/info` `max_concurrent_requests`, Ollama
-`/api/show` `num_parallel`, TabbyAPI `parameters.max_batch_size`, and the launch flags the client
-already parsed. If the limit is 1, only c=1 runs and c=2/4/8 are `skipped: slots`; the run stays
+`/api/show` `num_parallel`, TabbyAPI `parameters.max_batch_size`, the launch flags the client
+already parsed, and a verified `benchinfo` self-report (`runtime.slots`/`parallel` or
+`capabilities.max_concurrency`, §2.2). If the limit is 1, only c=1 runs and c=2/4/8 are `skipped: slots`; the run stays
 `complete` for the levels it ran and prints `concurrency: engine limit 1; c=2,4,8 skipped`. An
 external engine's configuration is never changed; the limit is detected, respected and explained
 (`engine.slots` plus a detection warning "limited by engine configuration"). When the limit is
@@ -332,7 +348,7 @@ Each scenario is a fixed script of requests built from the corpus, about 20–40
 | `rag_long` | 8k context + question, 64-token answer | TTFT, E2E |
 | `agent_tools` | 3k-token system prompt + tool schema, 5 sequential tool-call rounds with JSON outputs | E2E per round, tool-call JSON validity rate |
 | `summarize` | 4k doc → 256-token summary | E2E, tg |
-| `json_constrained` | `response_format: json_schema` (where supported) | tg with grammar vs without, validity |
+| `json_constrained` | `response_format: json_schema` (where supported) | tg with grammar vs without, validity (a grammar reply that reports no tokens omits `tg_grammar` and adds a detection warning instead of publishing 0 tok/s) |
 
 ### 6.6 Measurement validity (suite 1.3)
 These checks make each number say how far it can be trusted. They add fields; they do not change how existing numbers are computed.
@@ -416,7 +432,9 @@ For each oracle prompt, the server keeps a **medoid output** per (base model, qu
 
 ### 7.4 Coverage: models without a maintainer reference pack
 A reference pack is per **base model**, never per quant. One pack scores every quant, format and engine of that model, so
-cost grows with the number of base models only. Fidelity is reported at the best level available, and the level is shown on every number:
+cost grows with the number of base models only. A manifest entry is selected only by an exact normalized base slug or an
+explicit alias published on the entry; a prefix is never a match (`qwen3-8b` must not pick a `qwen3-8b-base`/`-instruct`
+pack, which are different weights). Fidelity is reported at the best level available, and the level is shown on every number:
 
 | Level | Condition | What is shown |
 |---|---|---|
@@ -802,6 +820,17 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   cheap. This is MINOR: prompts, item ids and formulas are unchanged. It corrects d0 numbers that were measured before
   the engine reached steady state, and replaces a stalled two-rep median with a stable one or an explicit unstable skip;
   those corrections stay comparable within MAJOR 1 under the same rule as suites 1.3 and 1.4.
+- **Suite 1.6** makes the run durable on home GPUs. The risky sweeps move to the end of the profile:
+  base perf stays in P3, then P5/P6/P7 (accuracy), then P3b deep context and P4 concurrency. Each
+  concurrency level and depth gets a conservative memory preflight (`skipped: vram`, recorded in
+  `concurrency_plan`/`depth_plan`) and runs as an ascending staircase: the first failure marks that
+  level and all higher/deeper levels `engine_limit` instead of aborting the phase. Engine-configured
+  concurrency is respected (`engine.slots`; `skipped: slots`), and a level the engine cannot actually
+  reach is `concurrency_not_reached`, not published as a c-level result. New flags
+  `--max-concurrency`, `--concurrency`, `--max-context` and `--depths` are recorded in
+  `provenance.restrictions`. This is MINOR: no prompt, test id or formula changes; it changes the
+  order of measurement and replaces crashes with explainable skips, so existing numbers stay
+  comparable within MAJOR 1 under the same rule as suites 1.3–1.5.
 - **Suite 1.7** fixes the engine template/answer-channel path on KoboldCpp and similar engines. The client adds
   `--jinja` to a compare launch when the manifest lacks it (recorded in `engine.flags`/`provenance.launch_argv`), so
   `chat_template_kwargs.enable_thinking=false` reaches the model's chat template. When a model still answers only in
@@ -814,17 +843,6 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   This is MINOR: prompts, item ids and answers are unchanged; it changes which
   engine field is graded or how often one item is requested only in the previously empty/truncated case, and the mode
   is recorded so the channels and retries can be compared separately within MAJOR 1.
-- **Suite 1.6** makes the run durable on home GPUs. The risky sweeps move to the end of the profile:
-  base perf stays in P3, then P5/P6/P7 (accuracy), then P3b deep context and P4 concurrency. Each
-  concurrency level and depth gets a conservative memory preflight (`skipped: vram`, recorded in
-  `concurrency_plan`/`depth_plan`) and runs as an ascending staircase: the first failure marks that
-  level and all higher/deeper levels `engine_limit` instead of aborting the phase. Engine-configured
-  concurrency is respected (`engine.slots`; `skipped: slots`), and a level the engine cannot actually
-  reach is `concurrency_not_reached`, not published as a c-level result. New flags
-  `--max-concurrency`, `--concurrency`, `--max-context` and `--depths` are recorded in
-  `provenance.restrictions`. This is MINOR: no prompt, test id or formula changes; it changes the
-  order of measurement and replaces crashes with explainable skips, so existing numbers stay
-  comparable within MAJOR 1 under the same rule as suites 1.3–1.5.
 - **Suite 1.8** withholds task scores from partial task suites (§8.3). A score is published only when the stored profile
   is `standard`/`full`, all eight suite families have a publishable score, and every family has at least 8 items. Runs
   stopped by the hard cap, quick runs with an old task score, and runs with a withheld family keep their score on the

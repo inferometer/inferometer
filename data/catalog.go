@@ -212,6 +212,10 @@ func Load() (*Catalog, error) {
 		if err := decode(n, &e); err != nil {
 			return nil, err
 		}
+		want := strings.TrimSuffix(strings.TrimPrefix(n, "engines/"), ".yaml")
+		if e.ID != want {
+			return nil, fmt.Errorf("engine file %s declares id %q (want %q)", n, e.ID, want)
+		}
 		c.Engines = append(c.Engines, e)
 	}
 	if err := c.Validate(); err != nil {

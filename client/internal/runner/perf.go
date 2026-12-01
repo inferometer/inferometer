@@ -507,12 +507,17 @@ const (
 )
 
 // measureReps runs the reps of one perf item and returns what was measured, plus any metric that is
-// still too wild to publish. A cap hit after some reps returns the partial reps with errCapPartial; a
-// failed request after some reps keeps them and returns nil.
+// still too wild to publish. A pre-rep cap hit after some reps returns the partial reps with
+// errCapPartial; a failed request or context cancellation is returned as itself so the scheduler can
+// classify it instead of mistaking it for the hard cap.
 func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep, []Samples, map[string]string, error) {
 	var out []schema.Rep
 	var smp []Samples
 	measure := func() error {
+		// Cancellation wins over the cap: a stopped run is a timeout/interrupt, not "budget reached".
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() {
 			return ErrCap
 		}
@@ -548,16 +553,26 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	run := func(n int) error {
 		for i := 0; i < n; i++ {
 			if err := measure(); err != nil {
-				if len(out) == 0 {
-					return err
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
+				if errors.Is(err, ErrCap) {
+					if len(out) == 0 {
+						return err
+					}
+					e.Run.Complete = false
+					return errCapPartial
 				}
 				e.Run.Complete = false
-				return errCapPartial
+				return err
 			}
 		}
 		return nil
 	}
 	if err := run(reps); err != nil {
+		if ctx.Err() == nil && !errors.Is(err, ErrCap) {
+			out, smp = nil, nil // a failed request is not a measurement; do not publish partial reps
+		}
 		return out, smp, nil, err
 	}
 
@@ -568,7 +583,14 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		if e.Planner.Elapsed()+e.Planner.RepCost(it) <= e.Planner.cap() {
 			out, smp = out[1:], smp[1:]
 			if err := run(1); err != nil {
-				return out, smp, nil, err
+				switch {
+				case ctx.Err() != nil:
+					return out, smp, nil, err
+				case errors.Is(err, ErrCap):
+					return out, smp, coldReasons(out, it), nil
+				default:
+					return nil, nil, nil, err // a failed replacement is not a measurement
+				}
 			}
 		} else {
 			return out, smp, coldReasons(out, it), nil
@@ -582,6 +604,10 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 			return out, smp, wildReasons(out, it, "time cap reached before an extra rep"), nil
 		}
 		if err := run(1); err != nil {
+			if ctx.Err() != nil { // interrupted: let the runner classify the run
+				return out, smp, nil, err
+			}
+			// The reps already taken are valid; a failed extra rep only leaves the spread unexplained.
 			return out, smp, wildReasons(out, it, "request failed before an extra rep"), nil
 		}
 		extra++

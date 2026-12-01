@@ -215,6 +215,13 @@ func Normalize(s string) string {
 	return t
 }
 
+// normalizeTrace compares the trace answer's numbers/lists with whitespace treated as insignificant:
+// "5 | [1, 2, 3]" and "5|[1,2, 3]" are the same output, while "5 | [1, 23]" and "5 | [12, 3]" stay
+// distinct because the separators are preserved.
+func normalizeTrace(s string) string {
+	return strings.ReplaceAll(Normalize(s), " ", "")
+}
+
 func isDigits(s string) bool {
 	if s == "" {
 		return false

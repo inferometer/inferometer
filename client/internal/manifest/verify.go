@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,7 +35,17 @@ var PublicKeyB64 = PlaceholderKeyB64
 // ErrBadSignature is returned when the detached signature does not verify.
 var ErrBadSignature = errors.New("manifest signature verification failed")
 
+// ErrInsecureURL is returned for a plain-http manifest URL outside loopback.
+var ErrInsecureURL = errors.New("manifest URL must use https (http is allowed only for loopback)")
+
+// ErrReplay is returned when a fetched signed manifest is older than the verified cached one.
+var ErrReplay = errors.New("manifest replay rejected")
+
 const maxManifestBytes = 8 << 20
+
+// MaxCachedManifestAge bounds how stale a cached manifest may be before Fetch warns that it is being
+// used offline. It is still returned (and re-verified) so an offline client keeps working.
+const MaxCachedManifestAge = 7 * 24 * time.Hour
 
 // DefaultKey decodes the compiled-in public key, refusing the development placeholder.
 func DefaultKey() (ed25519.PublicKey, error) { return ValidatePublicKeyB64(PublicKeyB64) }
@@ -114,10 +126,14 @@ type FetchOptions struct {
 	CacheDir      string            // default: os.UserCacheDir()/inferometer/manifest
 	HTTP          *http.Client
 	ClientVersion string // checked against min_client_version when non-empty
+	AllowHTTP     bool   // allow plain http for non-loopback (tests/enterprise mirrors); default: https only
+	Now           func() time.Time
 }
 
 // Fetch loads the manifest from src (http(s) URL or local file; the signature is src+".sig"),
-// verifies it and caches the verified bytes. If the network fetch fails, the cached copy (re-verified) is used.
+// verifies it and caches the verified bytes. If the network fetch fails, the cached copy (re-verified) is used
+// and marked stale when it is older than MaxCachedManifestAge or past its signed expiry. A fetched manifest with
+// an older serial/issued_at than the cached one is rejected as a replay.
 func Fetch(ctx context.Context, src string, o FetchOptions) (*Manifest, error) {
 	key := o.Key
 	if key == nil {
@@ -132,16 +148,27 @@ func Fetch(ctx context.Context, src string, o FetchOptions) (*Manifest, error) {
 			cache = filepath.Join(d, "inferometer", "manifest")
 		}
 	}
-	data, sig, err := load(ctx, src, o.HTTP)
+	now := time.Now
+	if o.Now != nil {
+		now = o.Now
+	}
+	cached, cachedErr := loadCached(cache, src, key)
+	data, sig, err := load(ctx, src, o.HTTP, o.AllowHTTP)
 	if err != nil {
-		if cm, cerr := loadCached(cache, src, key); cerr == nil {
-			return finish(cm, o)
+		if cachedErr == nil {
+			return serveCached(cached, cache, src, o, now, err)
 		}
 		return nil, err
 	}
 	m, err := Verify(data, sig, key)
 	if err != nil {
 		return nil, err // never fall back to cache on a bad signature: that would mask tampering
+	}
+	if cachedErr == nil && OlderThan(m, cached) {
+		return nil, fmt.Errorf("%w: fetched serial %d is older than cached serial %d", ErrReplay, m.Serial, cached.Serial)
+	}
+	if err := finish(m, o, now()); err != nil {
+		return nil, err
 	}
 	if cache != "" {
 		p := cachePath(cache, src)
@@ -150,16 +177,54 @@ func Fetch(ctx context.Context, src string, o FetchOptions) (*Manifest, error) {
 			_ = os.WriteFile(p+".sig", sig, 0o644)
 		}
 	}
-	return finish(m, o)
+	return m, nil
 }
 
-func finish(m *Manifest, o FetchOptions) (*Manifest, error) {
-	if o.ClientVersion != "" {
-		if err := m.CheckClientVersion(o.ClientVersion); err != nil {
-			return nil, err
-		}
+// serveCached returns a re-verified cached manifest after a fetch failure, bounded by an explicit
+// freshness warning instead of being trusted forever and silently.
+func serveCached(m *Manifest, cache, src string, o FetchOptions, now func() time.Time, cause error) (*Manifest, error) {
+	m.FromCache = true
+	age := cachedAge(m, cache, src, now())
+	m.CacheAge = age
+	if err := m.CheckFreshness(now()); err != nil || age > MaxCachedManifestAge {
+		m.Stale = true
+	}
+	if err := m.CheckClientVersion(o.ClientVersion); err != nil {
+		return nil, err
+	}
+	if m.Stale {
+		slog.Warn("using a stale cached signed manifest: the network fetch failed and the cache is old",
+			"src", src, "age", age.Round(time.Minute), "stale", true, "err", cause)
+	} else {
+		slog.Info("using the cached signed manifest: the network fetch failed", "src", src, "age", age.Round(time.Minute), "err", cause)
 	}
 	return m, nil
+}
+
+func cachedAge(m *Manifest, cache, src string, now time.Time) time.Duration {
+	if issued, err := m.Issued(); err == nil && !issued.IsZero() {
+		if d := now.Sub(issued); d > 0 {
+			return d
+		}
+		return 0
+	}
+	if cache != "" {
+		if fi, err := os.Stat(cachePath(cache, src)); err == nil {
+			if d := now.Sub(fi.ModTime()); d > 0 {
+				return d
+			}
+		}
+	}
+	return 0
+}
+
+func finish(m *Manifest, o FetchOptions, now time.Time) error {
+	if o.ClientVersion != "" {
+		if err := m.CheckClientVersion(o.ClientVersion); err != nil {
+			return err
+		}
+	}
+	return m.CheckFreshness(now)
 }
 
 func cachePath(dir, src string) string {
@@ -183,8 +248,11 @@ func loadCached(dir, src string, key ed25519.PublicKey) (*Manifest, error) {
 	return Verify(d, s, key)
 }
 
-func load(ctx context.Context, src string, hc *http.Client) (data, sig []byte, err error) {
+func load(ctx context.Context, src string, hc *http.Client, allowHTTP bool) (data, sig []byte, err error) {
 	if u, perr := url.Parse(src); perr == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		if u.Scheme == "http" && !allowHTTP && !isLoopbackHost(u.Hostname()) {
+			return nil, nil, fmt.Errorf("%w: %s", ErrInsecureURL, src)
+		}
 		if hc == nil {
 			hc = &http.Client{Timeout: 30 * time.Second}
 		}
@@ -199,6 +267,15 @@ func load(ctx context.Context, src string, hc *http.Client) (data, sig []byte, e
 	}
 	sig, err = os.ReadFile(src + ".sig")
 	return data, sig, err
+}
+
+// isLoopbackHost reports whether host names this machine (localhost or a loopback IP literal).
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(strings.TrimSpace(host), "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func httpGet(ctx context.Context, hc *http.Client, u string) ([]byte, error) {

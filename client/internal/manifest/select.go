@@ -5,8 +5,9 @@ import "strings"
 // SelectRefPack finds the signed manifest's reference pack for a base model. It is used by `run`/`compare`
 // to set phases.ReferencePack without a user flag; an explicit --reference-pack still wins.
 //
-// Matching is deliberately conservative: an exact normalized slug wins, then a pack whose slug starts
-// with the base model followed by '-' and a quant/format suffix (e.g. qwen3-8b -> qwen3-8b-Q8_0).
+// Matching is exact after normalization, or against an explicit alias published in the entry. A prefix
+// is deliberately not a match: `qwen3-8b` must not score against `qwen3-8b-base` or `qwen3-8b-instruct`
+// (different weights), and a quantized file pack needs its own entry/alias.
 func SelectRefPack(m *Manifest, baseModel string) (RefPack, bool) {
 	if m == nil || baseModel == "" {
 		return RefPack{}, false
@@ -15,20 +16,20 @@ func SelectRefPack(m *Manifest, baseModel string) (RefPack, bool) {
 	if want == "" {
 		return RefPack{}, false
 	}
-	var prefix RefPack
 	for _, rp := range m.RefPacks {
 		if rp.BaseModel == "" || rp.URL == "" || len(rp.SHA256) != 64 {
 			continue // never select an unusable/unsigned-pinned entry
 		}
-		got := NormalizeBaseModel(rp.BaseModel)
-		if got == want {
+		if NormalizeBaseModel(rp.BaseModel) == want {
 			return rp, true
 		}
-		if prefix.ID == "" && strings.HasPrefix(got, want+"-") {
-			prefix = rp
+		for _, alias := range rp.Aliases {
+			if NormalizeBaseModel(alias) == want {
+				return rp, true
+			}
 		}
 	}
-	return prefix, prefix.ID != ""
+	return RefPack{}, false
 }
 
 // NormalizeBaseModel lowercases a model slug for comparison, turning separators into '-'. It never

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -328,6 +329,36 @@ func TestRetry429(t *testing.T) {
 	}
 	if f.posts.Load() != 3 || len(slept) != 2 || slept[0] != time.Second {
 		t.Fatalf("posts=%d slept=%v", f.posts.Load(), slept)
+	}
+}
+
+// A retried POST must carry the same idempotency key so the server can collapse the duplicate.
+func TestRetrySendsStableIdempotencyKey(t *testing.T) {
+	tmpConfig(t)
+	var mu sync.Mutex
+	var keys []string
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		n++
+		fail := n < 3
+		mu.Unlock()
+		if fail {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]string{"id": "abc123"})
+	}))
+	defer srv.Close()
+	c := newClient(srv.URL)
+	c.Sleep = func(time.Duration) {}
+	if _, err := c.Upload(context.Background(), goldenRun(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 3 || keys[0] == "" || keys[0] != keys[1] || keys[1] != keys[2] {
+		t.Fatalf("idempotency keys = %v", keys)
 	}
 }
 

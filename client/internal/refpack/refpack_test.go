@@ -172,6 +172,12 @@ func TestPrivacyRejectsPaths(t *testing.T) {
 	if err := checkMeta(`{"base_model":{"hf_repo":"/mnt/models/q"}}`, "p", "", ""); err == nil {
 		t.Fatal("local hf_repo accepted")
 	}
+	if err := checkMeta(`{"provenance":{"cpu_model":"CONTOSO\\alice"}}`, "p", "", ""); err == nil {
+		t.Fatal("DOMAIN\\user accepted")
+	}
+	if err := checkMeta(`{"provenance":{"cpu_model":"Qwen3 on CPU"}}`, "p", "", ""); err != nil {
+		t.Fatalf("plain model name rejected: %v", err)
+	}
 }
 
 func TestPreflight(t *testing.T) {
@@ -191,6 +197,7 @@ func TestPreflight(t *testing.T) {
 		{"disk refuse", Resources{FreeRAMGB: 64, FreeDiskGB: 0.1}, small, PathNone},
 		{"force cuda no gpu", Resources{FreeRAMGB: 64, FreeDiskGB: 50}, Need{Kind: KindBase, ModelGB: 1.2, Device: "cuda"}, PathNone},
 		{"force cpu", Resources{FreeRAMGB: 64, FreeVRAMGB: []float64{80}, FreeDiskGB: 50}, Need{Kind: KindBase, ModelGB: 1.2, Device: "cpu"}, PathCPU},
+		{"unknown device is refused", Resources{FreeRAMGB: 64, FreeDiskGB: 50}, Need{Kind: KindBase, ModelGB: 1.2, Device: "tpu"}, PathNone},
 		{"file cpu", Resources{FreeRAMGB: 8, FreeDiskGB: 10}, Need{Kind: KindFile, ModelGB: 4, Device: "cuda"}, PathCPU},
 		{"file no ram", Resources{FreeRAMGB: 3, FreeVRAMGB: []float64{80}, FreeDiskGB: 10}, Need{Kind: KindFile, ModelGB: 4}, PathNone},
 		{"unknown resources", Resources{FreeRAMGB: -1, FreeDiskGB: -1}, small, PathCPU},

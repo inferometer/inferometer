@@ -5,12 +5,14 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const sample = `{"version":1,"min_client_version":"0.1.0","suite_version":"1.0.0","engines":[
@@ -82,6 +84,95 @@ func TestFetchCacheAndOffline(t *testing.T) {
 	os.WriteFile(f, []byte(strings.Replace(sample, "gguf", "exl2", 1)), 0o644)
 	if _, err := Fetch(context.Background(), f, FetchOptions{Key: pub, CacheDir: cache}); err == nil {
 		t.Fatal("tampered file accepted")
+	}
+}
+
+func TestFetchRejectsInsecureHTTP(t *testing.T) {
+	pub, _ := keys(t)
+	_, err := Fetch(context.Background(), "http://example.com/manifest.json", FetchOptions{Key: pub})
+	if !errors.Is(err, ErrInsecureURL) {
+		t.Fatalf("err = %v, want ErrInsecureURL", err)
+	}
+}
+
+// A signed older manifest served after a newer one must not roll the client back.
+func TestFetchRejectsReplay(t *testing.T) {
+	pub, priv := keys(t)
+	var current string
+	sig := func() string { return Sign([]byte(current), priv) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			w.Write([]byte(sig()))
+			return
+		}
+		w.Write([]byte(current))
+	}))
+	defer srv.Close()
+	o := FetchOptions{Key: pub, CacheDir: t.TempDir()}
+	current = `{"version":1,"serial":2,"suite_version":"1.0","engines":[]}`
+	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); err != nil {
+		t.Fatal(err)
+	}
+	current = `{"version":1,"serial":1,"suite_version":"1.0","engines":[]}`
+	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); !errors.Is(err, ErrReplay) {
+		t.Fatalf("err = %v, want ErrReplay", err)
+	}
+	// A manifest that drops the serial is also older than the cached serialized one.
+	current = `{"version":1,"suite_version":"1.0","engines":[]}`
+	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); !errors.Is(err, ErrReplay) {
+		t.Fatalf("no-serial rollback: err = %v, want ErrReplay", err)
+	}
+}
+
+func TestFetchRejectsExpiredManifest(t *testing.T) {
+	pub, priv := keys(t)
+	doc := `{"version":1,"serial":1,"issued_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z","suite_version":"1.0","engines":[]}`
+	sig := Sign([]byte(doc), priv)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			w.Write([]byte(sig))
+			return
+		}
+		w.Write([]byte(doc))
+	}))
+	defer srv.Close()
+	o := FetchOptions{Key: pub, CacheDir: t.TempDir(), Now: func() time.Time { return time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) }}
+	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("err = %v, want an expiry error", err)
+	}
+}
+
+// Offline use of a very old cached manifest is allowed but explicitly marked stale and bounded.
+func TestFetchMarksOldCacheStale(t *testing.T) {
+	pub, priv := keys(t)
+	doc := `{"version":1,"serial":1,"issued_at":"2026-01-01T00:00:00Z","suite_version":"1.0","engines":[]}`
+	sig := Sign([]byte(doc), priv)
+	up := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up {
+			http.Error(w, "down", 500)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			w.Write([]byte(sig))
+			return
+		}
+		w.Write([]byte(doc))
+	}))
+	defer srv.Close()
+	cache := t.TempDir()
+	o := FetchOptions{Key: pub, CacheDir: cache, Now: func() time.Time { return time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC) }}
+	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); err != nil {
+		t.Fatal(err)
+	}
+	up = false
+	o.Now = func() time.Time { return time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC) }
+	m, err := Fetch(context.Background(), srv.URL+"/m.json", o)
+	if err != nil {
+		t.Fatalf("offline cache should still work: %v", err)
+	}
+	if !m.FromCache || !m.Stale {
+		t.Fatalf("cached manifest not marked stale: fromCache=%v stale=%v age=%v", m.FromCache, m.Stale, m.CacheAge)
 	}
 }
 

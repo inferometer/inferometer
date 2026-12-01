@@ -80,6 +80,16 @@ func TestInvalid(t *testing.T) {
 		{"bad perf skip", func(r *Run) { r.Perf[7].Skipped = sp("lazy") }, "perf[7].skipped"},
 		{"bad skip reason", func(r *Run) { r.Skips[0].Reason = "nope" }, "skips[0].reason"},
 		{"bad failure class", func(r *Run) { r.Failure = &Failure{Class: "meh"} }, "failure.class"},
+		{"client harness error", func(r *Run) { r.Failure = &Failure{Class: FailHarness} }, "failure.class"},
+		{"reference without positions", func(r *Run) { r.Fidelity.Reference.PositionsScored = 0 }, "fidelity.reference.positions_scored"},
+		{"reference without coverage", func(r *Run) { r.Fidelity.Reference.Coverage = 0 }, "fidelity.reference.coverage"},
+		{"kld zero with no positions", func(r *Run) {
+			r.Fidelity.Reference.KLDMean, r.Fidelity.Reference.PositionsScored = 0, 0
+		}, "fidelity.reference.kld_mean"},
+		{"kld ci one value", func(r *Run) { r.Fidelity.Reference.KLDCI = []float64{0.01} }, "fidelity.reference.kld_ci"},
+		{"kld ci three values", func(r *Run) { r.Fidelity.Reference.KLDCI = []float64{0, 0.01, 0.05} }, "fidelity.reference.kld_ci"},
+		{"kld ci does not bracket mean", func(r *Run) { r.Fidelity.Reference.KLDCI = []float64{0.05, 0.2} }, "fidelity.reference.kld_ci"},
+		{"kld ci negative", func(r *Run) { r.Fidelity.Reference.KLDCI = []float64{-0.1, 0.05} }, "fidelity.reference.kld_ci"},
 		{"oracle too long", func(r *Run) { r.Fidelity.Oracle[0].Text = big }, "fidelity.oracle[0].text"},
 		{"task too long", func(r *Run) { r.Tasks.Items[1].Output = big }, "tasks.items[1].output"},
 		{"file path unix", func(r *Run) { r.Model.Evidence.FileName = "/home/bob/m.gguf" }, "model.evidence.file_name"},
@@ -139,6 +149,11 @@ func TestValidVariants(t *testing.T) {
 	r.Mode, r.SessionID = ModeCompare, sp("s-1")
 	if err := r.Validate(); err != nil {
 		t.Fatalf("compare: %v", err)
+	}
+	r = loadGolden(t)
+	r.Fidelity.Reference.KLDCI = []float64{0.02, 0.04} // brackets kld_mean 0.031
+	if err := r.Validate(); err != nil {
+		t.Fatalf("valid kld interval: %v", err)
 	}
 }
 

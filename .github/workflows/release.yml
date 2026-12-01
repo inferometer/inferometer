@@ -20,21 +20,21 @@ jobs:
     needs: ibgpu
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: client/go.mod
           cache-dependency-path: client/go.sum
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
       - name: Stage ibgpu helper binaries for the archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: ibgpu-*
           path: helpers-dist
       - name: Stage the Windows AMD telemetry helper for the archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: adlx-*
           path: helpers-dist
@@ -65,7 +65,7 @@ jobs:
               sys.exit("::error::MANIFEST_PUBKEY_B64 is the all-zero placeholder")
           print("manifest public key:", base64.b64encode(raw).decode())
           PY
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a
         with:
           version: "~> v2"
           args: release --clean
@@ -123,40 +123,21 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" binaries.sha256 binaries.sha256.pem binaries.sha256.sig
           # NOTE: platform signing (windows-sign / macos-notarize jobs) changes binary bytes; those jobs must
           # publish their own post-signing hashes, and the admin imports those into /v1/admin/official-builds.
-      - name: Upload official build checksums to R2
-        # The jobs container's official_builds_sync job reads this prefix through the R2 S3 API and imports
-        # the hashes directly. No request goes to api.inferometer.fyi, so no Cloudflare rule or CI token is
-        # involved. Keep binaries.sha256 (bare binaries) first; checksums.txt is a fallback for old releases.
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      - name: Official-build registration is deferred until publish
+        # goreleaser creates the release as a draft (.goreleaser.yaml release.draft). Never register
+        # official checksums for bytes that are not public yet: the jobs container's official_builds_sync
+        # reads the R2 prefix and would trust a draft's hashes. .github/workflows/official-builds.yml
+        # runs on `release: published` and uploads binaries.sha256/checksums.txt then.
         run: |
-          set -euo pipefail
-          if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-            # The release itself is complete at this point (assets + signed binaries.sha256 are on GitHub).
-            # Warn instead of failing so a missing R2 handoff never blocks the downloadable build; the
-            # operator can add the four secrets and re-run this job, or import binaries.sha256 manually.
-            echo "::warning::R2 release secrets are not configured; skipping the official-build checksum handoff. Add R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, then re-run this job."
-            exit 0
-          fi
-          command -v aws >/dev/null || { echo "::error::aws CLI is required for the R2 upload"; exit 1; }
-          version="${GITHUB_REF_NAME#v}"
-          aws s3 cp dist/binaries.sha256 "s3://${R2_BUCKET}/official-builds/${version}/binaries.sha256" \
-            --endpoint-url "$R2_ENDPOINT" --content-type text/plain
-          aws s3 cp dist/checksums.txt "s3://${R2_BUCKET}/official-builds/${version}/checksums.txt" \
-            --endpoint-url "$R2_ENDPOINT" --content-type text/plain
-          echo "uploaded official-builds/${version}/ to R2"
+          echo "draft release: official build checksums will be uploaded by the publish workflow"
       - name: Build provenance (SLSA) for every archive
         # GitHub only offers artifact attestations to public repos (or paid plans); a private repo must not fail the
         # release because of it. Once the repo is public this step starts producing attestations.
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
         with:
           subject-path: "dist/*.tar.gz, dist/*.zip, dist/checksums.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dist
           path: dist/
@@ -167,10 +148,10 @@ jobs:
     if: ${{ vars.WINDOWS_SIGNING == 'true' }}
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { name: dist, path: dist }
       - name: Azure Trusted Signing
-        uses: azure/trusted-signing-action@v0.5.0
+        uses: azure/trusted-signing-action@07c81171dd46a04e1b9f382b6c693815828bbbf7
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -187,7 +168,7 @@ jobs:
     if: ${{ vars.MACOS_SIGNING == 'true' }}
     runs-on: ubuntu-latest   # rcodesign signs + notarizes Mach-O binaries from Linux
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { name: dist, path: dist }
       - name: Sign and notarize darwin binaries
         env:
