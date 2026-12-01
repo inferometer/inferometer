@@ -19,7 +19,8 @@ pip install -e '.[build,test]'
    python -m refpacks build --model Qwen/Qwen3-0.6B --revision <sha> --slug qwen3-0.6b --out qwen3-0.6b@1.json.zst --threads 8
    ```
    - Models that do not fit in RAM: add `--offload-dir /fast/nvme/offload` (accelerate disk offload; ~25 s per pass per 70 GB on NVMe,
-     so a 35B model takes about an hour).
+     so a 35B model takes about an hour). Offload is fp32 by default: `--dtype bfloat16` is faster, but bf16
+     builds from different CPUs flip greedy tokens, so it cannot form a shared consensus pack.
    - On a small machine, cap the weight budget with `REFPACKS_CPU_MAX_GIB=13` and split the generation with
      `REFPACKS_BATCH=4`. They change peak memory and time, not the greedy tokens.
    - Use a local checkpoint directory for `--model` if you already downloaded it; pass the same sha via `--revision` for the record.
