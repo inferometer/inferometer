@@ -19,7 +19,9 @@ func WeightHashes(ctx context.Context, dir string, progress func(name string, do
 	}
 	for _, e := range ents {
 		n := e.Name()
-		if e.IsDir() || !(strings.HasSuffix(n, ".safetensors") || strings.HasSuffix(n, ".safetensors.index.json")) {
+		// Only actual weight shards. The .safetensors.index.json is repo metadata, not an LFS weight file,
+		// and the server's VerifyWeights rejects any name that is not an official LFS file.
+		if e.IsDir() || !strings.HasSuffix(n, ".safetensors") {
 			continue
 		}
 		name := n

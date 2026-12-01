@@ -324,6 +324,30 @@ func TestUVCommandAndInstall(t *testing.T) {
 	}
 }
 
+func TestWeightHashesOnlyShards(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"model-00001-of-00001.safetensors": "weights",
+		"mtp.safetensors":                  "mtp",
+		"model.safetensors.index.json":     "{}",
+		"config.json":                      "{}",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := WeightHashes(context.Background(), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["model-00001-of-00001.safetensors"] == "" || got["mtp.safetensors"] == "" {
+		t.Fatalf("weights %v", got)
+	}
+	if _, ok := got["model.safetensors.index.json"]; ok {
+		t.Fatal("index.json is metadata, not an official LFS weight file")
+	}
+}
+
 func TestDefaultUVAssetsPinned(t *testing.T) {
 	for _, a := range DefaultUV.Assets {
 		if len(a.SHA256) != 64 || strings.Trim(a.SHA256, "0123456789abcdef") != "" {
