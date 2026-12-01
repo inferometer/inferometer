@@ -28,6 +28,7 @@ import (
 type refpackOpts struct {
 	model, kind, device, manifestSrc, cacheDir, server, outDir, revision, slug string
 	uvBin, uvSHA, source, engines, profile, hfRepo                             string
+	reusePack                                                                  string
 	dtype, deps                                                                string
 	compare, upload, yes, allowOffload, noChat                                 bool
 	threads                                                                    int
@@ -71,6 +72,7 @@ func init() {
 	f.StringVar(&o.revision, "revision", "", "base packs: HF revision (commit sha) to pin")
 	f.StringVar(&o.slug, "slug", "", "model slug (default: derived from --model)")
 	f.StringVar(&o.hfRepo, "hf-repo", "", "base packs from a local directory: the HF repo id to record")
+	f.StringVar(&o.reusePack, "reuse-pack", "", "base packs: annotate and upload an existing .json.zst instead of rebuilding (needs --hf-repo)")
 	f.StringVar(&o.uvBin, "uv-bin", "", "use this uv binary instead of downloading the pinned one")
 	f.StringVar(&o.uvSHA, "uv-sha256", "", "sha256 to verify the downloaded uv against (overrides the built-in pin)")
 	f.StringVar(&o.source, "refpacks-src", "", "refpacks Python package: directory or wheel URL (default: ./refpacks or $INFEROMETER_REFPACKS_SRC)")
@@ -227,6 +229,9 @@ func buildFileKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 }
 
 func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.Writer, o refpackOpts, hw schema.Hardware, res refpack.Resources) error {
+	if o.reusePack != "" {
+		return reuseBasePack(ctx, in, w, o, hw)
+	}
 	if o.compare {
 		fmt.Fprintln(w, "note: --compare scores safetensors engines against the base pack; it needs the model directory to be served by them")
 	}
@@ -351,6 +356,34 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 			return fmt.Errorf("compare: %w", err)
 		}
 	}
+	return maybeUpload(ctx, in, w, o, data)
+}
+
+// reuseBasePack re-annotates an already-built base pack and uploads it. It exists for the case where the
+// expensive reference pass finished before a metadata flag (for example --hf-repo for a local directory) was
+// known: rebuilding the pack would cost the same hours again.
+func reuseBasePack(ctx context.Context, in *bufio.Reader, w io.Writer, o refpackOpts, hw schema.Hardware) error {
+	if o.hfRepo == "" {
+		return errors.New("--reuse-pack needs --hf-repo owner/name so the pack records its source")
+	}
+	raw, err := os.ReadFile(o.reusePack)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "hashing weight files ...")
+	weights, err := refpack.WeightHashes(ctx, o.model, nil)
+	if err != nil {
+		return err
+	}
+	prov := refpack.ProvenanceFrom(hw, o.threads, version, "cpu")
+	data, err := refpack.AnnotateBase(raw, o.hfRepo, o.revision, weights, prov)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(o.reusePack, data, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "annotated %s (%d bytes)\npack file sha256 %s\n", filepath.Base(o.reusePack), len(data), refpack.SHA256Hex(data))
 	return maybeUpload(ctx, in, w, o, data)
 }
 
