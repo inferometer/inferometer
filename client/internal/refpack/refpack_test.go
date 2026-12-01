@@ -281,6 +281,16 @@ func TestUVCommandAndInstall(t *testing.T) {
 		t.Error("revision from path")
 	}
 
+	// A local checkout is editable, so uv cannot keep a stale cached wheel.
+	srcDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(srcDir, "pyproject.toml"), []byte("[project]\nname='refpacks'\nversion='0.1.0'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bb.Source = srcDir
+	if got := strings.Join(bb.Command(), " "); !strings.Contains(got, "--with-editable "+srcDir) {
+		t.Errorf("local checkout not editable: %s", got)
+	}
+
 	// EnsureUV: download, verify, extract
 	var buf strings.Builder
 	gz := gzip.NewWriter(&buf)

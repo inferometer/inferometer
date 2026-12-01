@@ -165,7 +165,13 @@ func (b BaseBuild) withArgs() []string {
 	if deps == nil {
 		deps = PinnedDeps
 	}
-	a := []string{"run", "--no-project", "--with", b.Source}
+	// A local checkout is installed editable: uv otherwise caches the wheel by name+version and silently
+	// keeps running an older build after the source changes (observed with a patched offload budget).
+	req := "--with"
+	if fi, err := os.Stat(b.Source); err == nil && fi.IsDir() {
+		req = "--with-editable"
+	}
+	a := []string{"run", "--no-project", req, b.Source}
 	for _, d := range deps {
 		a = append(a, "--with", d)
 	}
