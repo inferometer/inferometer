@@ -287,13 +287,25 @@ func TestSelectPack(t *testing.T) {
 	base := &Pack{Pack: "m@1"}
 	f1 := &Pack{Pack: "file:aa@1", Kind: "file", FileSHA256: "AA"}
 	f2 := &Pack{Pack: "file:bb@1", Kind: "file", FileSHA256: "bb"}
-	if got := SelectPack([]*Pack{base, f1, f2}, "aa"); got != f1 {
-		t.Fatal("matching file pack must win")
-	}
-	if got := SelectPack([]*Pack{f1, base}, "cc"); got != base {
-		t.Fatal("fall back to base")
-	}
-	if got := SelectPack([]*Pack{f1}, ""); got != nil {
-		t.Fatal("file pack alone, no hash: nothing applies")
+	for _, tc := range []struct {
+		name  string
+		packs []*Pack
+		sha   string
+		want  *Pack
+	}{
+		{"exact hash wins over base", []*Pack{base, f1, f2}, "aa", f1},
+		{"exact hash wins regardless of pack order", []*Pack{f1, base}, "aa", f1},
+		{"known non-matching hash falls back to base", []*Pack{f1, base}, "cc", base},
+		{"known non-matching hash alone selects nothing", []*Pack{f1}, "cc", nil},
+		{"no hash prefers base over a file candidate", []*Pack{f1, base}, "", base},
+		{"no hash uses the single explicit file candidate", []*Pack{f1}, "", f1},
+		{"no hash with two file candidates is unresolved", []*Pack{f1, f2}, "", nil},
+		{"nothing applies", []*Pack{nil}, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SelectPack(tc.packs, tc.sha); got != tc.want {
+				t.Fatalf("SelectPack(%v, %q) = %+v, want %+v", tc.packs, tc.sha, got, tc.want)
+			}
+		})
 	}
 }

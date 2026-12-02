@@ -239,7 +239,8 @@ func oracleStopped(ctx, pctx context.Context, env *runner.Env) bool {
 var ReferencePack string
 
 // ReferenceFilePack is an optional file pack (kind=file, keyed by the quantized file's sha256). It is used
-// instead of ReferencePack only when its file_sha256 equals the local model file's hash (kld.SelectPack).
+// when its file_sha256 equals the local model file's hash; that exact hash is the strongest identity. A
+// sole file pack is also used when the run could not report a hash (the manifest matched it by alias).
 var ReferenceFilePack, ReferenceFilePackSHA256 string
 
 // ReferencePackSHA256 optionally pins the pack file hash (from the manifest).

@@ -11,7 +11,8 @@ import (
 	"github.com/inferometer/inferometer/data"
 )
 
-// selectManifestRefPack pins the KLD pack from the signed manifest for the model's base slug (SPEC §7.4).
+// selectManifestRefPack pins the KLD pack from the signed manifest for the model's identity (SPEC §7.4):
+// its base-model spelling, a published alias (e.g. a quantized file's name) or the exact weight-file hash.
 // It runs in P6 so both `run` and `compare` get the same behaviour without either command having to know
 // about the manifest: the CLI has already set ReferencePack/ReferenceFilePack when the user was explicit,
 // and those always win. Everything else is fail-soft: no manifest, no network or no matching pack simply
@@ -27,7 +28,8 @@ func selectManifestRefPack(ctx context.Context, env *runner.Env) {
 	if base == "" && len(env.Run.Model.Evidence.ServedIDs) > 0 {
 		base = env.Run.Model.Evidence.ServedIDs[0]
 	}
-	if base == "" {
+	fileSHA := env.Run.Model.Evidence.FileSHA256
+	if base == "" && fileSHA == "" {
 		return
 	}
 	src := strings.TrimSpace(os.Getenv("MANIFEST_SRC"))
@@ -49,21 +51,35 @@ func selectManifestRefPack(ctx context.Context, env *runner.Env) {
 		slog.Warn("reference pack unavailable: signed manifest could not be loaded", "src", src, "err", err)
 		return
 	}
-	setFromManifest(m, refPackCandidates(base, env.Run.Model.Evidence.FileName))
+	setFromManifest(m, refPackCandidates(base, env.Run.Model.Evidence.FileName), env.Run.Model.Evidence.FileSHA256)
 }
 
-// setFromManifest sets the globals only when no pack was explicitly supplied.
-func setFromManifest(m *manifest.Manifest, candidates []string) bool {
+// setFromManifest sets the globals only when no pack was explicitly supplied. A known file hash is
+// passed through to the matcher so a kind=file pack for that exact file wins over a base pack; a file
+// pack selected by its alias/filename goes in the file-pack slot, where it is scored as a file pack.
+func setFromManifest(m *manifest.Manifest, candidates []string, fileSHA256 ...string) bool {
 	if ReferencePack != "" || ReferenceFilePack != "" {
 		return false
 	}
+	// A run may know only the file hash (no name). Add it as an identity so the exact-hash match does
+	// not depend on some other candidate being present.
+	if len(fileSHA256) > 0 {
+		if h := strings.TrimSpace(strings.ToLower(fileSHA256[0])); h != "" {
+			candidates = append(append([]string(nil), candidates...), "file:"+strings.TrimPrefix(h, "file:"))
+		}
+	}
 	for _, c := range candidates {
-		rp, ok := manifest.SelectRefPack(m, c)
+		rp, ok := manifest.SelectRefPack(m, c, fileSHA256...)
 		if !ok {
 			continue
 		}
-		ReferencePack, ReferencePackSHA256 = rp.URL, rp.SHA256
-		slog.Info("reference pack selected from signed manifest", "pack", rp.ID, "base_model", c)
+		filePack := manifest.IsFileRefPack(rp)
+		if filePack {
+			ReferenceFilePack, ReferenceFilePackSHA256 = rp.URL, rp.SHA256
+		} else {
+			ReferencePack, ReferencePackSHA256 = rp.URL, rp.SHA256
+		}
+		slog.Info("reference pack selected from signed manifest", "pack", rp.ID, "identity", c, "file_pack", filePack)
 		return true
 	}
 	return false
