@@ -255,11 +255,12 @@ func DefaultSource() string {
 			}
 		}
 	}
-	// A `go run` binary lives in a temporary build directory; runtime.Caller still points at the
-	// package source on this machine (and stays empty in -trimpath release builds).
+	// A `go run` binary lives in a temporary build directory; runtime.Caller points at the package source on
+	// this machine. A -trimpath build returns a module-relative path: never resolve that against the current
+	// directory, or any ./refpacks would be selected and executed.
 	if _, file, _, ok := runtime.Caller(0); ok {
-		if d := findUp(filepath.Dir(file), func(dir string) bool { return refpacksDir(filepath.Join(dir, "refpacks")) != "" }); d != "" {
-			return refpacksDir(filepath.Join(d, "refpacks"))
+		if d := sourceFromCaller(file); d != "" {
+			return d
 		}
 	}
 	if wd, err := os.Getwd(); err == nil {
@@ -284,11 +285,30 @@ func refpacksDir(dir string) string {
 	return abs
 }
 
-// findUp walks from start to the filesystem root and returns the first directory matching ok.
+// sourceFromCaller resolves the refpacks package from a runtime.Caller file name. Only an absolute source
+// path is trustworthy: -trimpath builds return a module-relative path, which must never be resolved against
+// the current working directory.
+func sourceFromCaller(file string) string {
+	if !filepath.IsAbs(file) {
+		return ""
+	}
+	root := findUp(filepath.Dir(file), func(dir string) bool { return refpacksDir(filepath.Join(dir, "refpacks")) != "" })
+	if root == "" {
+		return ""
+	}
+	return refpacksDir(filepath.Join(root, "refpacks"))
+}
+
+// findUp walks from start towards the filesystem root and returns the first directory matching ok. It stops at
+// the first repository root, so a source-tree lookup cannot climb past the checkout into a user's $HOME and
+// pick up an unrelated ./refpacks.
 func findUp(start string, ok func(string) bool) string {
 	for d := start; ; {
 		if ok(d) {
 			return d
+		}
+		if isRepoCheckout(d) {
+			return ""
 		}
 		parent := filepath.Dir(d)
 		if parent == d {

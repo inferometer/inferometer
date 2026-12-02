@@ -446,6 +446,49 @@ func TestRefpacksDirAndFindUp(t *testing.T) {
 	}
 }
 
+func TestSourceFromCallerRejectsRelativePath(t *testing.T) {
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "refpacks"), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "refpacks", "pyproject.toml"), []byte("[project]\nname='refpacks'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	// A -trimpath Caller gives a module-relative path; resolving it against cwd would run this ./refpacks.
+	if got := sourceFromCaller("client/internal/refpack/uv.go"); got != "" {
+		t.Fatalf("relative Caller path selected %q", got)
+	}
+}
+
+func TestFindUpStopsAtRepoRoot(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "repo")
+	nested := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A refpacks package above the repo root must not be picked up.
+	if err := os.MkdirAll(filepath.Join(parent, "refpacks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "refpacks", "pyproject.toml"), []byte("[project]\nname='refpacks'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := findUp(nested, func(dir string) bool { return refpacksDir(filepath.Join(dir, "refpacks")) != "" })
+	if got != "" {
+		t.Fatalf("findUp climbed past the repo root to %q", got)
+	}
+}
+
 // DefaultSource still finds the checked-out refpacks package in a dev build (the source path is used for
 // `go run`, where the executable lives in a temporary build directory).
 func TestDefaultSourceFindsRepo(t *testing.T) {
