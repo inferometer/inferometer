@@ -170,6 +170,12 @@ func Fetch(ctx context.Context, src string, o FetchOptions) (*Manifest, error) {
 		return nil, err // never fall back to cache on a bad signature: that would mask tampering
 	}
 	if cachedErr == nil && OlderThan(m, cached) {
+		// A bootstrap/manifest-volume reset can serve an older signed document for a while. The cached copy is
+		// verified and newer; keep using it rather than failing every run until the next publish. Never do this
+		// for a bad signature (handled above) or an expired cache (serveCached would otherwise serve it stale).
+		if err := cached.CheckFreshness(now()); err == nil {
+			return serveCached(cached, cache, src, o, now, ErrReplay)
+		}
 		return nil, fmt.Errorf("%w: fetched serial %d is older than cached serial %d", ErrReplay, m.Serial, cached.Serial)
 	}
 	if err := finish(m, o, now()); err != nil {
@@ -197,11 +203,15 @@ func serveCached(m *Manifest, cache, src string, o FetchOptions, now func() time
 	if err := m.CheckClientVersion(o.ClientVersion); err != nil {
 		return nil, err
 	}
+	why := "the network fetch failed"
+	if errors.Is(cause, ErrReplay) {
+		why = "the served manifest is older than the cache"
+	}
 	if m.Stale {
-		slog.Warn("using a stale cached signed manifest: the network fetch failed and the cache is old",
+		slog.Warn("using a stale cached signed manifest: "+why+" and the cache is old",
 			"src", src, "age", age.Round(time.Minute), "stale", true, "err", cause)
 	} else {
-		slog.Info("using the cached signed manifest: the network fetch failed", "src", src, "age", age.Round(time.Minute), "err", cause)
+		slog.Info("using the cached signed manifest: "+why, "src", src, "age", age.Round(time.Minute), "err", cause)
 	}
 	return m, nil
 }

@@ -95,8 +95,9 @@ func TestFetchRejectsInsecureHTTP(t *testing.T) {
 	}
 }
 
-// A signed older manifest served after a newer one must not roll the client back.
-func TestFetchRejectsReplay(t *testing.T) {
+// A signed older manifest served after a newer one must not roll the client back; the verified, unexpired
+// cache wins so a bootstrap/volume reset does not break every run until the next publish.
+func TestFetchUsesNewerCacheOnReplay(t *testing.T) {
 	pub, priv := keys(t)
 	var current string
 	sig := func() string { return Sign([]byte(current), priv) }
@@ -114,13 +115,17 @@ func TestFetchRejectsReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	current = `{"version":1,"serial":1,"suite_version":"1.0","engines":[]}`
-	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); !errors.Is(err, ErrReplay) {
-		t.Fatalf("err = %v, want ErrReplay", err)
+	got, err := Fetch(context.Background(), srv.URL+"/m.json", o)
+	if err != nil {
+		t.Fatalf("replay with a newer cache: %v", err)
+	}
+	if got.Serial != 2 || !got.FromCache {
+		t.Fatalf("got serial %d fromCache=%v, want cached serial 2", got.Serial, got.FromCache)
 	}
 	// A manifest that drops the serial is also older than the cached serialized one.
 	current = `{"version":1,"suite_version":"1.0","engines":[]}`
-	if _, err := Fetch(context.Background(), srv.URL+"/m.json", o); !errors.Is(err, ErrReplay) {
-		t.Fatalf("no-serial rollback: err = %v, want ErrReplay", err)
+	if got, err := Fetch(context.Background(), srv.URL+"/m.json", o); err != nil || got.Serial != 2 {
+		t.Fatalf("no-serial rollback: serial=%d err=%v, want cached serial 2", got.Serial, err)
 	}
 }
 
