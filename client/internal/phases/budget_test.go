@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/kld"
 	"github.com/inferometer/inferometer/client/internal/runner"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -151,6 +152,29 @@ func TestOracleIgnoresPhaseBudget(t *testing.T) {
 		if strings.Contains(w, "hard cap") {
 			t.Fatalf("hard-cap truncation reported before the hard cap: %q", w)
 		}
+	}
+}
+
+// The caller owns the pause around the whole refpack load. An inner Resume used to end the outer pause after
+// the first candidate, so a second candidate's download counted against the cap again.
+func TestLoadReferencePacksKeepsTheOuterPauseForEveryCandidate(t *testing.T) {
+	oldLoad, oldBase, oldBaseSHA, oldFile, oldFileSHA := loadReferencePack, ReferencePack, ReferencePackSHA256, ReferenceFilePack, ReferenceFilePackSHA256
+	defer func() {
+		loadReferencePack, ReferencePack, ReferencePackSHA256, ReferenceFilePack, ReferenceFilePackSHA256 = oldLoad, oldBase, oldBaseSHA, oldFile, oldFileSHA
+	}()
+	ReferenceFilePack, ReferenceFilePackSHA256 = "", ""
+	ReferencePack, ReferencePackSHA256 = "pack", ""
+	clk := &fakeClock{t: time.Unix(0, 0)}
+	pl := runner.NewPlanner(clk, runner.Profiles(schema.ProfileQuick))
+	loadReferencePack = func(context.Context, string, string, string) (*kld.Pack, error) {
+		clk.Advance(10 * time.Second)
+		return &kld.Pack{}, nil
+	}
+	pl.Pause()
+	_ = loadReferencePacks(context.Background(), &runner.Env{Planner: pl})
+	pl.Resume()
+	if got := pl.Elapsed(); got != 0 {
+		t.Fatalf("download time leaked into the cap: %s", got)
 	}
 }
 

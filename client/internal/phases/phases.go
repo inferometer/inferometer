@@ -245,9 +245,13 @@ var ReferenceFilePack, ReferenceFilePackSHA256 string
 // ReferencePackSHA256 optionally pins the pack file hash (from the manifest).
 var ReferencePackSHA256 string
 
+// loadReferencePack is kld.Load in production; tests replace it to advance a fake clock deterministically.
+var loadReferencePack = kld.Load
+
 // loadReferencePacks resolves and verifies the optional reference pack(s). Download/cache verification is
-// setup, not measured work: the planner clock is paused around it and the caller derives P6's hard-cap
-// context only after this returns, so a slow network cannot shorten the actual run.
+// setup, not measured work: the caller pauses the planner around the whole call and derives P6's hard-cap
+// context only after this returns, so a slow network cannot shorten the actual run. Do not pause inside the
+// loop: a nested Resume would end the caller's pause after the first candidate.
 func loadReferencePacks(ctx context.Context, env *runner.Env) []*kld.Pack {
 	cache := ""
 	if d, err := os.UserCacheDir(); err == nil {
@@ -258,9 +262,7 @@ func loadReferencePacks(ctx context.Context, env *runner.Env) []*kld.Pack {
 		if c[0] == "" {
 			continue
 		}
-		env.Planner.Pause()
-		p, err := kld.Load(ctx, c[0], cache, c[1])
-		env.Planner.Resume()
+		p, err := loadReferencePack(ctx, c[0], cache, c[1])
 		if err != nil {
 			slog.Warn("reference pack unavailable", "err", err)
 			continue
