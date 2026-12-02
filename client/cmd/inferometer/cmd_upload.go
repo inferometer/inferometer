@@ -65,9 +65,6 @@ type uploadOpts struct {
 // uploadRun scrubs, previews, confirms (unless --yes) and uploads the run file.
 func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath string, o uploadOpts) error {
 	server := serverURL(o.server)
-	if server == "" && !o.dryRun {
-		return upload.ErrDisabled
-	}
 	f, err := os.Open(runPath)
 	if err != nil {
 		return err

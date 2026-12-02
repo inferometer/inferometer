@@ -473,9 +473,6 @@ func maybeUpload(ctx context.Context, in *bufio.Reader, w io.Writer, o refpackOp
 		return nil
 	}
 	server := serverURL(o.server)
-	if server == "" {
-		return errors.New("upload is disabled: no server URL configured")
-	}
 	if err := refpack.CheckPrivacy(data); err != nil {
 		return err
 	}
