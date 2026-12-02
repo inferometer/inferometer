@@ -3,6 +3,7 @@ id: "lmstudio"
 engine: "lmstudio"
 name: "LM Studio"
 repo_url: "https://github.com/lmstudio-ai/lms"
+color_index: 5
 core_engine: "llamacpp"
 relation: "wrapper"
 backends: ["cuda", "rocm", "vulkan", "metal", "cpu"]

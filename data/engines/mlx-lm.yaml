@@ -3,6 +3,7 @@ id: "mlx-lm"
 engine: "mlx-lm"
 name: "MLX-LM"
 repo_url: "https://github.com/ml-explore/mlx-lm"
+color_index: 6
 core_engine: ""
 backends: ["metal", "cpu"]
 formats: ["mlx", "safetensors"]

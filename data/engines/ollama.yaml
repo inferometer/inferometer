@@ -4,6 +4,7 @@ id: "ollama"
 engine: "ollama"
 name: "Ollama"
 repo_url: "https://github.com/ollama/ollama"
+color_index: 4
 core_engine: "llamacpp"
 relation: "wrapper"
 backends: ["cuda", "rocm", "metal", "vulkan", "cpu"]

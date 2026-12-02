@@ -8,6 +8,7 @@ id: "llamafile"
 engine: "llamafile"
 name: "llamafile"
 repo_url: "https://github.com/Mozilla-Ocho/llamafile"
+color_index: 7
 core_engine: "llamacpp"
 relation: "wrapper"
 backends: ["cpu", "cuda", "rocm", "metal", "vulkan"]

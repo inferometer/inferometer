@@ -3,6 +3,7 @@ id: "llamacpp"
 engine: "llama.cpp"
 name: "llama.cpp (llama-server)"
 repo_url: "https://github.com/ggml-org/llama.cpp"
+color_index: 0
 core_engine: ""
 backends: ["cuda", "rocm", "vulkan", "metal", "sycl", "cpu", "opencl", "musa", "cann"]
 formats: ["gguf"]

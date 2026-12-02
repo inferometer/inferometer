@@ -3,6 +3,7 @@ id: "vllm"
 engine: "vllm"
 name: "vLLM"
 repo_url: "https://github.com/vllm-project/vllm"
+color_index: 1
 core_engine: ""
 backends: ["cuda", "rocm", "cpu", "sycl"]
 formats: ["safetensors"]

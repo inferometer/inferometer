@@ -3,6 +3,7 @@ id: "sglang"
 engine: "sglang"
 name: "SGLang"
 repo_url: "https://github.com/sgl-project/sglang"
+color_index: 2
 core_engine: ""
 backends: ["cuda", "rocm", "cpu", "sycl"]
 formats: ["safetensors"]

@@ -4,6 +4,7 @@ id: "koboldcpp"
 engine: "koboldcpp"
 name: "KoboldCpp"
 repo_url: "https://github.com/LostRuins/koboldcpp"
+color_index: 3
 core_engine: "llamacpp"
 relation: "fork"
 backends: ["cuda", "rocm", "vulkan", "cpu", "metal"]

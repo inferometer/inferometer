@@ -15,6 +15,49 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+// The site gives a stable palette slot only to this explicit set. The slots live in the YAML (not in the
+// alphabetical load order), so adding an engine cannot shift or silently take another engine's colour.
+func TestEngineColorIndexes(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{
+		"llamacpp": 0, "vllm": 1, "sglang": 2, "koboldcpp": 3,
+		"ollama": 4, "lmstudio": 5, "mlx-lm": 6, "llamafile": 7,
+	}
+	got := map[string]int{}
+	for _, e := range c.Engines {
+		if e.ColorIndex == nil {
+			if _, ok := want[e.ID]; ok {
+				t.Errorf("engine %s: missing color_index", e.ID)
+			}
+			continue
+		}
+		if _, ok := want[e.ID]; !ok {
+			t.Errorf("engine %s: unexpected color_index %d (only the core set may have one)", e.ID, *e.ColorIndex)
+			continue
+		}
+		got[e.ID] = *e.ColorIndex
+	}
+	for id, idx := range want {
+		if gotIdx, ok := got[id]; !ok || gotIdx != idx {
+			t.Errorf("engine %s: color_index = %d (present=%v), want %d", id, gotIdx, ok, idx)
+		}
+	}
+	seen := map[int]string{}
+	for id, idx := range got {
+		if other, ok := seen[idx]; ok {
+			t.Errorf("engines %s and %s share color_index %d", other, id, idx)
+		}
+		seen[idx] = id
+	}
+	// Slot 0 must belong to llama.cpp only: an unset index must never fall through to the first slot.
+	if seen[0] != "llamacpp" {
+		t.Errorf("color_index 0 belongs to %q, want llamacpp", seen[0])
+	}
+}
+
 func TestRequiredEntries(t *testing.T) {
 	c, err := Load()
 	if err != nil {
