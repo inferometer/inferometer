@@ -283,9 +283,6 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if o.upload && !o.noUpload && serverURL(o.server) == "" {
-		return errors.New("--upload needs a server: omit --upload for a local run, or set --server/INFEROMETER_SERVER")
-	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 

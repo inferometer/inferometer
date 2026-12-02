@@ -107,17 +107,17 @@ func TestUploadDropsRemoteTelemetry(t *testing.T) {
 	}
 }
 
-func TestServerURLDefaultsToProductionAndCanBeDisabled(t *testing.T) {
+func TestServerURLDefaultsToProductionAndHonoursOverrides(t *testing.T) {
 	t.Setenv("INFEROMETER_SERVER", "")
 	if got := serverURL(""); got != DefaultServer {
 		t.Fatalf("default server = %q, want %q", got, DefaultServer)
 	}
-	if got := serverURL("off"); got != "" {
-		t.Fatalf("off = %q, want disabled", got)
+	if got := serverURL("https://staging.example"); got != "https://staging.example" {
+		t.Fatalf("flag server = %q", got)
 	}
-	t.Setenv("INFEROMETER_SERVER", "none")
-	if got := serverURL(""); got != "" {
-		t.Fatalf("env none = %q, want disabled", got)
+	t.Setenv("INFEROMETER_SERVER", "https://env.example")
+	if got := serverURL(""); got != "https://env.example" {
+		t.Fatalf("env server = %q", got)
 	}
 }
 

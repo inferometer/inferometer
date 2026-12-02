@@ -23,28 +23,18 @@ const DefaultServer = "https://api.inferometer.fyi"
 // contact production for a local-only run.
 func explicitServerURL(flag string) string {
 	if s := strings.TrimSpace(flag); s != "" {
-		return normalizeServer(s)
+		return s
 	}
-	return normalizeServer(os.Getenv("INFEROMETER_SERVER"))
+	return strings.TrimSpace(os.Getenv("INFEROMETER_SERVER"))
 }
 
-// serverURL resolves the API base: flag, then INFEROMETER_SERVER, then the public server. "off"/"none" disables upload.
+// serverURL resolves the API base: flag, then INFEROMETER_SERVER, then the public server. There is no "disabled"
+// sentinel: a local run simply omits --upload, and `upload --dry-run` previews without contacting anything.
 func serverURL(flag string) string {
-	if s := strings.TrimSpace(flag); s != "" {
-		return normalizeServer(s)
-	}
-	if s := strings.TrimSpace(os.Getenv("INFEROMETER_SERVER")); s != "" {
-		return normalizeServer(s)
+	if s := explicitServerURL(flag); s != "" {
+		return s
 	}
 	return DefaultServer
-}
-
-func normalizeServer(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "off", "none", "-":
-		return ""
-	}
-	return s
 }
 
 // telemetryPathFor is where `inferometer run` saves the telemetry blob next to out.
@@ -203,7 +193,7 @@ func init() {
 	f.BoolVar(&o.yes, "yes", false, "skip the confirmation prompt")
 	f.BoolVar(&o.showJSON, "show-json", false, "print the full JSON document that will be sent")
 	f.BoolVar(&o.open, "open", false, "open the report page in your browser after a successful upload")
-	f.StringVar(&o.server, "server", "", "Inferometer server base URL (default: https://api.inferometer.fyi; set off to disable)")
+	f.StringVar(&o.server, "server", "", "Inferometer server base URL (default: https://api.inferometer.fyi)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "prepare and preview the upload, save the exact document it would send, and send nothing")
 	f.StringVar(&o.dryRunOut, "out", "", "with --dry-run: file for the document (default: <run>.upload.json)")
 	rootCmd.AddCommand(up)
