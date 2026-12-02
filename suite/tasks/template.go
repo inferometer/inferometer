@@ -157,8 +157,15 @@ func ForbiddenHits(item Item, output string, extra []string) []string {
 	return hits
 }
 
-// GradeTwoSided passes only when the answer matches AND no forbidden string appears. hits is nil when none did.
+// GradeTwoSided passes only when the answer matches AND no forbidden string appears. It uses the
+// original strict grader; use GradeTwoSidedAt when the suite version is known. hits is nil when none did.
 func GradeTwoSided(item Item, output string, extra []string) (correct bool, hits []string) {
 	hits = ForbiddenHits(item, output, extra)
 	return Grade(item, output) && len(hits) == 0, hits
+}
+
+// GradeTwoSidedAt is GradeTwoSided for a specific suite version (see GradeAt).
+func GradeTwoSidedAt(suiteMajor, suiteMinor int, item Item, output string, extra []string) (correct bool, hits []string) {
+	hits = ForbiddenHits(item, output, extra)
+	return GradeAt(suiteMajor, suiteMinor, item, output) && len(hits) == 0, hits
 }

@@ -421,6 +421,47 @@ func TestAnnotateBase(t *testing.T) {
 	}
 }
 
+func TestRefpacksDirAndFindUp(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(root, "refpacks")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "pyproject.toml"), []byte("[project]\nname='refpacks'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := refpacksDir(pkg); got == "" || !filepath.IsAbs(got) {
+		t.Fatalf("refpacksDir(%q) = %q", pkg, got)
+	}
+	if got := refpacksDir(filepath.Join(root, "missing")); got != "" {
+		t.Fatalf("missing refpacks dir accepted: %q", got)
+	}
+	nested := filepath.Join(root, "client", "internal", "refpack")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := findUp(nested, func(dir string) bool { return refpacksDir(filepath.Join(dir, "refpacks")) != "" })
+	if got != root {
+		t.Fatalf("findUp = %q, want %q", got, root)
+	}
+}
+
+// DefaultSource still finds the checked-out refpacks package in a dev build (the source path is used for
+// `go run`, where the executable lives in a temporary build directory).
+func TestDefaultSourceFindsRepo(t *testing.T) {
+	old, had := os.LookupEnv("INFEROMETER_REFPACKS_SRC")
+	os.Unsetenv("INFEROMETER_REFPACKS_SRC")
+	defer func() {
+		if had {
+			os.Setenv("INFEROMETER_REFPACKS_SRC", old)
+		}
+	}()
+	got := DefaultSource()
+	if got == "" || refpacksDir(got) == "" {
+		t.Fatalf("DefaultSource did not find refpacks (got %q)", got)
+	}
+}
+
 func TestBuildFileViaFakeLlama(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip()

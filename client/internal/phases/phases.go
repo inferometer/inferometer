@@ -98,12 +98,15 @@ func toOutput(id, mode string, r adapters.GenResult) schema.OracleOutput {
 }
 
 func (Oracle) Run(ctx context.Context, env *runner.Env) error {
-	// The phase budget and the hard cap bound P6 too: oracle prompts are short, but reference KLD
-	// scoring can prefill long prompts on a slow CPU/offload engine. The bounded context cancels the
-	// request in flight, so a phase cannot run tens of minutes past its budget.
-	pctx, cancel := runner.PhaseContext(ctx, env.Planner, oracleGrace)
+	// P6 is bounded by the hard cap only. Oracle prompts are short, but reference-KLD scoring can
+	// prefill long prompts on a slow CPU or an offloaded engine: cancelling that at the ordinary phase
+	// budget would silently lose reference KLD and change the measured result. The parent context still
+	// wins, so an interrupt or the hard cap cancels the request in flight.
+	pctx, cancel := runner.HardCapContext(ctx, env.Planner, oracleGrace)
 	defer cancel()
-	selectManifestRefPack(pctx, env)
+	// The manifest/refpack download is setup, not oracle measurement: it uses the parent context so it
+	// is not charged to P6's budget (and a phase-only deadline cannot abort it half way).
+	selectManifestRefPack(ctx, env)
 	caps := env.Adapter.Capabilities()
 	ps := oracle.Prompts()
 	fid := &schema.Fidelity{}
@@ -201,11 +204,11 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if pctx.Err() != nil || env.Planner.CapReached() || env.Planner.Remaining() <= 0 {
-		// The phase budget (or the hard cap) ran out: keep the oracle answers that completed and say why
-		// the rest are missing. This is a partial phase, not a classified engine failure.
+	if pctx.Err() != nil || env.Planner.HardCapReached() {
+		// The hard cap ran out: keep the oracle answers that completed and say why the rest are missing.
+		// This is a partial phase, not a classified engine failure.
 		env.Run.Complete = false
-		msg := "oracle: phase budget reached; remaining fidelity requests were not run"
+		msg := "oracle: hard cap reached; remaining fidelity requests were not run"
 		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 		slog.Info(msg)
 		return nil
@@ -220,9 +223,9 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 const oracleGrace = 30 * time.Second
 
 // oracleStopped reports whether P6 must stop starting new requests: the parent context was cancelled,
-// the bounded phase context expired, or the planner has no budget/cap left.
+// the hard-cap context expired, or the hard cap was reached. The ordinary phase budget does not stop P6.
 func oracleStopped(ctx, pctx context.Context, env *runner.Env) bool {
-	return ctx.Err() != nil || pctx.Err() != nil || env.Planner.CapReached() || env.Planner.Remaining() <= 0
+	return ctx.Err() != nil || pctx.Err() != nil || env.Planner.HardCapReached()
 }
 
 // ReferencePack is a local path or http(s) URL of a reference pack (refpacks/FORMAT.md) for the base
@@ -237,8 +240,8 @@ var ReferenceFilePack, ReferenceFilePackSHA256 string
 var ReferencePackSHA256 string
 
 // scoreReference runs teacher-forced reference KLD scoring and stores it in fid.Reference. It stops when
-// the phase budget or hard cap is exhausted and reports positions_scored honestly. Failures are soft:
-// the oracle result stands without a Reference block.
+// the hard cap (or the context it was given) expires and reports positions_scored honestly. Failures are
+// soft: the oracle result stands without a Reference block.
 func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) {
 	cache := ""
 	if d, err := os.UserCacheDir(); err == nil {
@@ -261,7 +264,7 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) 
 		return
 	}
 	res, err := kld.Score(ctx, env.Adapter, pack, kld.Options{
-		Stop:     func() bool { return env.Planner.Remaining() <= 0 || env.Planner.CapReached() },
+		Stop:     func() bool { return env.Planner.HardCapReached() },
 		Progress: func(done, total int) { env.Emit("item", "reference kld", "", done, total) },
 	})
 	if err != nil {
@@ -391,12 +394,16 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	return ctx.Err()
 }
 
-func suiteMajor() int {
-	var maj, minr int
-	if _, err := fmt.Sscanf(schema.SuiteVersion, "%d.%d", &maj, &minr); err != nil || maj < 1 {
-		return 1
+func suiteVersion() (major, minor int) {
+	if _, err := fmt.Sscanf(schema.SuiteVersion, "%d.%d", &major, &minor); err != nil || major < 1 {
+		return 1, 0
 	}
-	return maj
+	return major, minor
+}
+
+func suiteMajor() int {
+	major, _ := suiteVersion()
+	return major
 }
 
 func capUTF8(s string, n int) string {

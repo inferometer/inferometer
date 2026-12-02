@@ -146,8 +146,28 @@ func TestGreedyProbeEstimateTracksTrueKLD(t *testing.T) {
 		if rel > 0.30 {
 			t.Errorf("sigma %.2f: estimate %.5f vs true %.5f (%.0f%% off)", sigma, ref.KLDMean, trueKLD, 100*rel)
 		}
+		if !(ref.KLDCI[0] <= ref.KLDMean && ref.KLDMean <= ref.KLDCI[1]) {
+			t.Errorf("CI %v does not bracket the point estimate %.5f", ref.KLDCI, ref.KLDMean)
+		}
 		if !(ref.KLDCI[0] <= ref.KLDMean*1.2 && ref.KLDCI[1] >= ref.KLDMean*0.8) {
-			t.Errorf("CI %v does not bracket %.5f", ref.KLDCI, ref.KLDMean)
+			t.Errorf("CI %v is too narrow around %.5f", ref.KLDCI, ref.KLDMean)
+		}
+	}
+}
+
+// A percentile bootstrap can in principle exclude its own point estimate; the client clamps it instead
+// of letting schema validation reject the whole run.
+func TestClampCIToMean(t *testing.T) {
+	cases := []struct{ lo, hi, mean, wantLo, wantHi float64 }{
+		{0.04, 0.06, 0.05, 0.04, 0.06},
+		{0.06, 0.08, 0.05, 0.05, 0.08}, // entire interval above the mean
+		{0.01, 0.04, 0.05, 0.01, 0.05}, // entire interval below the mean
+		{-0.01, 0.02, 0.01, 0, 0.02},   // clamp the lower bound non-negative too
+	}
+	for _, c := range cases {
+		lo, hi := clampCIToMean(c.lo, c.hi, c.mean)
+		if lo != c.wantLo || hi != c.wantHi {
+			t.Errorf("clampCIToMean(%v,%v,%v) = [%v,%v], want [%v,%v]", c.lo, c.hi, c.mean, lo, hi, c.wantLo, c.wantHi)
 		}
 	}
 }

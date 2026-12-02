@@ -261,13 +261,30 @@ func TestTraceRenderMatches(t *testing.T) {
 	}
 }
 
-func TestTraceGradeIgnoresWhitespace(t *testing.T) {
+func TestTraceGradeVersionedWhitespace(t *testing.T) {
 	it := Item{Family: "trace", Answer: "5 | [1, 2, 3]"}
-	if !(traceFamily{}).Grade(it, "Final answer:  5 | [1,2, 3]") {
-		t.Fatal("whitespace-only difference rejected")
+	out := "Final answer:  5 | [1,2, 3]"
+	if GradeAt(1, 8, it, out) {
+		t.Fatal("suite 1.8 trace grading must stay whitespace-strict")
 	}
-	if (traceFamily{}).Grade(Item{Family: "trace", Answer: "5 | [1, 23]"}, "Final answer: 5 | [12, 3]") {
+	if !GradeAt(1, 9, it, out) {
+		t.Fatal("suite 1.9 trace grading must ignore whitespace")
+	}
+	if !GradeAt(2, 0, it, out) {
+		t.Fatal("a later suite major must keep the 1.9+ behaviour")
+	}
+	// The unversioned grader keeps the original (1.8) behaviour for callers with no version.
+	if (traceFamily{}).Grade(it, out) {
+		t.Fatal("unversioned trace Grade must be strict")
+	}
+	if GradeAt(1, 9, Item{Family: "trace", Answer: "5 | [1, 23]"}, "Final answer: 5 | [12, 3]") {
 		t.Fatal("different numbers accepted")
+	}
+	if ok, _ := GradeTwoSidedAt(1, 9, it, out, nil); !ok {
+		t.Fatal("GradeTwoSidedAt did not apply the 1.9 grader")
+	}
+	if ok, _ := GradeTwoSidedAt(1, 8, it, out, nil); ok {
+		t.Fatal("GradeTwoSidedAt did not preserve the 1.8 grader")
 	}
 }
 

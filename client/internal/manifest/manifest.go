@@ -277,14 +277,15 @@ func parseManifestTime(s, field string) (time.Time, error) {
 	return t, nil
 }
 
-// CheckFreshness rejects a manifest whose signed expires_at has passed. A manifest without an expiry
-// (older documents) is accepted; its age is handled by the cache freshness bound in Fetch.
+// CheckFreshness rejects a manifest whose signed expires_at has passed by more than ManifestExpirySkew.
+// The small allowance absorbs clock skew between the signing host and this client. A manifest without an
+// expiry (older documents) is accepted; its age is handled by the cache freshness bound in Fetch.
 func (m *Manifest) CheckFreshness(now time.Time) error {
 	exp, err := m.Expires()
 	if err != nil {
 		return err
 	}
-	if !exp.IsZero() && !now.Before(exp) {
+	if !exp.IsZero() && now.After(exp.Add(ManifestExpirySkew)) {
 		return fmt.Errorf("manifest expired at %s; refusing to use it", m.ExpiresAt)
 	}
 	return nil

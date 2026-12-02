@@ -509,7 +509,9 @@ const (
 // measureReps runs the reps of one perf item and returns what was measured, plus any metric that is
 // still too wild to publish. A pre-rep cap hit after some reps returns the partial reps with
 // errCapPartial; a failed request or context cancellation is returned as itself so the scheduler can
-// classify it instead of mistaking it for the hard cap.
+// classify it instead of mistaking it for the hard cap. An ordinary request failure is an item-level
+// error (the scheduler records skipped: error) and does not mark the whole run incomplete; only a cap
+// truncation does, because that is a real budget decision.
 func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep, []Samples, map[string]string, error) {
 	var out []schema.Rep
 	var smp []Samples
@@ -563,7 +565,8 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 					e.Run.Complete = false
 					return errCapPartial
 				}
-				e.Run.Complete = false
+				// An ordinary request failure is recorded by Planner.Schedule as skipped: error and
+				// the run stays complete. Only the cap/context/engine-dead paths may fail the run.
 				return err
 			}
 		}

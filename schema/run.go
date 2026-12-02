@@ -12,17 +12,21 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.7: task grading records the answer channel and grades reasoning_content when the engine leaves
-	// content empty (BENCHMARK_SPEC §8.3, §12). 1.6: the risky deep-context and concurrency sweeps run last, with a VRAM preflight, ascending
-	// staircase and engine-configured slot limits (BENCHMARK_SPEC §6.3, §6.4, §12). 1.5: steady-state P2
-	// warmup and the depth-0 / noisy-rep rules (§6.2, §6.3); quick uses 3 base reps. 1.4: prompt-cache prevention is the default (§5, §12): engine cache switches/salts are
-	// always set for perf requests, resident engines must be launched with their cache-disable flag, and a
-	// nonce is the last-resort fallback. Detection (cache_hit) stays as the self-check. 1.3: measurement-validity
-	// fields (other GPU work, cache-miss verification, percentile validity + CIs, repeatability, peak in-flight,
-	// foreign-traffic checks, task harness errors, template checks). All additive and optional, so SchemaVersion
-	// stays 1. 1.2: canary prompts redesigned around seeded high-entropy content with output validity gates
-	// (additive: only fidelity.canaries changes). 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.8"
+	// 1.9: trace task grading ignores whitespace from this version on; suite/tasks.GradeAt keeps the
+	// strict 1.8 comparison for regrading older runs (BENCHMARK_SPEC §8.3, §12). 1.8: benchinfo engine
+	// self-report and task-suite coverage gating. 1.7: task grading records the answer channel and grades
+	// reasoning_content when the engine leaves content empty (§8.3, §12). 1.6: the risky deep-context and
+	// concurrency sweeps run last, with a VRAM preflight, ascending staircase and engine-configured slot
+	// limits (§6.3, §6.4, §12). 1.5: steady-state P2 warmup and the depth-0 / noisy-rep rules (§6.2, §6.3);
+	// quick uses 3 base reps. 1.4: prompt-cache prevention is the default (§5, §12): engine cache
+	// switches/salts are always set for perf requests, resident engines must be launched with their
+	// cache-disable flag, and a nonce is the last-resort fallback. Detection (cache_hit) stays as the
+	// self-check. 1.3: measurement-validity fields (other GPU work, cache-miss verification, percentile
+	// validity + CIs, repeatability, peak in-flight, foreign-traffic checks, task harness errors, template
+	// checks). All additive and optional, so SchemaVersion stays 1. 1.2: canary prompts redesigned around
+	// seeded high-entropy content with output validity gates (additive: only fidelity.canaries changes).
+	// 1.1: seeded challenge items + canary prompts.
+	SuiteVersion = "1.9"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.

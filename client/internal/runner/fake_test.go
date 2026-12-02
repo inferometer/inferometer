@@ -80,6 +80,8 @@ type fakeAdapter struct {
 	speed func(call, nPrompt int, r adapters.GenRequest) float64
 	// failCall, when set, makes Complete return its error instead of a result (call is 1-based).
 	failCall func(call int) error
+	// failReq, when set, can fail a request based on its shape (prompt/max tokens) instead of call order.
+	failReq func(adapters.GenRequest) error
 
 	// engineInfo/modelInfo are returned by Probe when set (tests that need model evidence/hardware).
 	engineInfo schema.EngineInfo
@@ -190,6 +192,11 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 		f.promptMax = nPrompt
 	}
 	f.mu.Unlock()
+	if f.failReq != nil {
+		if err := f.failReq(r); err != nil {
+			return adapters.GenResult{}, err
+		}
+	}
 	if f.failCall != nil {
 		if err := f.failCall(call); err != nil {
 			return adapters.GenResult{}, err

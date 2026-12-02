@@ -106,8 +106,13 @@ func (p *Planner) Remaining() time.Duration {
 	return p.curBudget - p.clk.Now().Sub(p.curStart)
 }
 
-// CapReached reports whether the hard cap leaves no room for more work.
+// CapReached reports whether the hard cap (less any reserve held for the tail phases) leaves no room
+// for more work.
 func (p *Planner) CapReached() bool { return p.Elapsed() >= p.cap() }
+
+// HardCapReached reports whether the profile's full hard wall-clock cap is reached. P6 uses it instead
+// of CapReached: the tail reserve must not truncate reference KLD on a slow engine.
+func (p *Planner) HardCapReached() bool { return p.Elapsed() >= p.capD }
 
 // HardRemaining is the time left before the profile's hard wall-clock cap.
 func (p *Planner) HardRemaining() time.Duration { return p.capD - p.Elapsed() }
@@ -121,6 +126,19 @@ func PhaseContext(ctx context.Context, p *Planner, grace time.Duration) (context
 	if hard := p.HardRemaining(); hard < left {
 		left = hard
 	}
+	if left < 0 {
+		left = 0
+	}
+	return context.WithTimeout(ctx, left+grace)
+}
+
+// HardCapContext bounds a phase by the profile's hard wall-clock cap only (and the parent context).
+// P6 uses it: the oracle prompts are short, but reference-KLD scoring can prefill long prompts on a
+// slow CPU or an offloaded engine. Truncating that to the ordinary phase budget loses reference KLD
+// and changes the measured result, so only the hard cap may cancel it. grace lets a request already in
+// flight finish; the parent context still wins.
+func HardCapContext(ctx context.Context, p *Planner, grace time.Duration) (context.Context, context.CancelFunc) {
+	left := p.HardRemaining()
 	if left < 0 {
 		left = 0
 	}

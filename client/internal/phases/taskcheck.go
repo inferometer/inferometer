@@ -64,7 +64,8 @@ func gradeTask(it tasks.Item, r adapters.GenResult, ctrl []string) schema.TaskIt
 		ti.Output = answer
 		ti.AnswerChannel = schema.AnswerChannelReasoning
 	}
-	ti.ClientCorrect, ti.ForbiddenHit = tasks.GradeTwoSided(it, answer, ctrl)
+	major, minor := suiteVersion()
+	ti.ClientCorrect, ti.ForbiddenHit = tasks.GradeTwoSidedAt(major, minor, it, answer, ctrl)
 	ti.AnswerInReasoning = r.Text == "" && r.Reasoning != ""
 	return ti
 }

@@ -97,8 +97,8 @@ heuristics and launch-flag parsing for `engine.n_ctx` and `engine.slots`, and `c
 recorded as evidence, never trusted for hardware identity. The self-report can therefore change the context
 sizes that run, the concurrency levels that are skipped as `slots`, and whether the nonce fallback is used —
 it changes *how* an existing test is run, not the test, prompt, item id or formula. Engines that do not serve
-`benchinfo` fall back to the probes unchanged, so the suite stays MINOR 1.8 and results remain comparable
-under recorded provenance.
+`benchinfo` fall back to the probes unchanged, so it landed as a MINOR addition (suite 1.8) and results remain
+comparable under recorded provenance.
 
 When the engine can report it without guessing, the probe also records **GPU layer fraction** (`gpu_layers_frac`, 0..1):
 Ollama's measured `size_vram / size`; a llama.cpp-family `-ngl` / `--n-gpu-layers` / `--gpulayers` value divided by the
@@ -606,6 +606,11 @@ before bundling.
 - **Two-sided grading (suite 1.3).** An item can list forbidden strings next to the expected answer; it passes only when the
   answer matches and none of them appears. Every item forbids the model's own chat-template control tokens (read from the engine's
   `/props` or GGUF header; a leaked `<|im_end|>` means a broken template).
+- **Trace whitespace (suite 1.9).** The `trace` family's answer is a sequence of printed lines. From suite 1.9 the client and
+  server compare it with whitespace treated as insignificant (`5 | [1, 2, 3]` equals `5|[1,2, 3]`), while numbers and the
+  separators that keep `5 | [1, 23]` distinct from `5 | [12, 3]` are preserved. Suite 1.8 and earlier keep the strict
+  normalized comparison, so regrading a stored run never changes its score. `tasks.GradeAt`/`tasks.GradeTwoSidedAt` take the
+  run's suite version; the unversioned `tasks.Grade` keeps the 1.8 rule.
 - **Server re-grading (suite 1.3).** The server regenerates each item and grades it two-sided itself, using the item's own forbidden
   list, its own generic control-token list and a bounded subset of `tasks.forbidden_tokens` (at most 64 control-token-shaped strings
   of 3-128 bytes; any that occurs in the expected answer is ignored). Errored items are not graded: a family is verified when its
@@ -850,6 +855,13 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   item, answer, id or formula changes, and a full suite's number is unchanged; only which runs are aggregated changes, under
   the same rule as the suite 1.3 validity flags and the suite 1.7 suite-minor/jinja split. Like those flags, the raw run
   keeps its score — the gate only decides whether that score enters cross-run comparisons.
+- **Suite 1.9** makes trace grading whitespace-insensitive (§8.3) for new runs. The `trace` answer is a printed-line
+  sequence, and a correct reply that differs only in spaces around the ` | ` and `, ` separators is the same output; the
+  old comparison scored it wrong. Numbers and separators are still compared, so different outputs stay distinct. The
+  grader takes the run's suite version and applies the whitespace-insensitive rule only at 1.9 or later; 1.8 and earlier
+  runs are regraded with the strict rule, so this is MINOR: no prompt, item, answer, id or formula changes, and a 1.9
+  run's task score changes only for replies that previously failed on whitespace alone, under the same comparability rule
+  as the suite 1.3–1.8 measurement fixes.
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

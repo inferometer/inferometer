@@ -229,25 +229,82 @@ func RevisionFromPath(p string) string {
 	return ""
 }
 
-// DefaultSource finds the local refpacks package next to the executable: $INFEROMETER_REFPACKS_SRC,
-// <binary dir>/refpacks, or <binary dir>/../refpacks (the repo's bin/ layout). It deliberately does not
-// look in the current directory: a refpack build must not run an arbitrary ./refpacks found by cd.
+// DefaultSource finds the local refpacks package:
+//   - $INFEROMETER_REFPACKS_SRC;
+//   - <binary dir>/refpacks or <binary dir>/../refpacks (the repo's bin/ layout), also following a
+//     symlinked executable;
+//   - the source tree of a `go run` / `go install` build, from the compiled-in source path;
+//   - a repository checkout in the current directory, but only when it actually looks like one (a
+//     go.work or .git next to refpacks/pyproject.toml), so a refpack build cannot run an arbitrary
+//     ./refpacks found by cd.
 func DefaultSource() string {
 	if s := os.Getenv("INFEROMETER_REFPACKS_SRC"); s != "" {
 		return s
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
+	if exe, err := os.Executable(); err == nil {
+		paths := []string{exe}
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != exe {
+			paths = append(paths, resolved)
+		}
+		for _, p := range paths {
+			dir := filepath.Dir(p)
+			for _, c := range []string{filepath.Join(dir, "refpacks"), filepath.Join(dir, "..", "refpacks")} {
+				if d := refpacksDir(c); d != "" {
+					return d
+				}
+			}
+		}
 	}
-	dir := filepath.Dir(exe)
-	for _, c := range []string{filepath.Join(dir, "refpacks"), filepath.Join(dir, "..", "refpacks")} {
-		if _, err := os.Stat(filepath.Join(c, "pyproject.toml")); err == nil {
-			abs, _ := filepath.Abs(c)
-			return abs
+	// A `go run` binary lives in a temporary build directory; runtime.Caller still points at the
+	// package source on this machine (and stays empty in -trimpath release builds).
+	if _, file, _, ok := runtime.Caller(0); ok {
+		if d := findUp(filepath.Dir(file), func(dir string) bool { return refpacksDir(filepath.Join(dir, "refpacks")) != "" }); d != "" {
+			return refpacksDir(filepath.Join(d, "refpacks"))
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		if isRepoCheckout(wd) {
+			if d := refpacksDir(filepath.Join(wd, "refpacks")); d != "" {
+				return d
+			}
 		}
 	}
 	return ""
 }
 
-var _ = runtime.GOOS
+// refpacksDir returns the absolute path of a refpacks package directory, or "".
+func refpacksDir(dir string) string {
+	if fi, err := os.Stat(filepath.Join(dir, "pyproject.toml")); err != nil || fi.IsDir() {
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
+// findUp walks from start to the filesystem root and returns the first directory matching ok.
+func findUp(start string, ok func(string) bool) string {
+	for d := start; ; {
+		if ok(d) {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
+	}
+}
+
+// isRepoCheckout reports whether dir is the repository root (rather than any directory that happens to
+// contain a refpacks folder).
+func isRepoCheckout(dir string) bool {
+	for _, marker := range []string{"go.work", ".git"} {
+		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+			return true
+		}
+	}
+	return false
+}

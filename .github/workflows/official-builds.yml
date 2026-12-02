@@ -4,6 +4,9 @@ name: official-builds
 # builds a *draft* (.goreleaser.yaml release.draft), and the jobs container's official_builds_sync
 # trusts everything under the R2 official-builds/ prefix. Uploading while the release was still a
 # draft let a draft's bytes be treated as official, so the handoff lives here instead.
+#
+# Only a release built by release.yml qualifies: the checksum files must carry its keyless Sigstore
+# signature. Prereleases, drafts and hand-made releases are skipped rather than registered.
 on:
   release:
     types: [published]
@@ -13,6 +16,7 @@ permissions:
 
 jobs:
   upload:
+    if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -23,15 +27,49 @@ jobs:
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
-      - name: Download the published checksums
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
+      - name: Download the published checksums and their signatures
+        # Download only the assets that exist: a hand-made release may have none of them, and the verify
+        # step below turns that into a skip instead of a failure.
         run: |
           set -euo pipefail
           test -n "${TAG:-}" || { echo "::error::no release tag"; exit 1; }
           mkdir -p dist
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern binaries.sha256 --pattern checksums.txt --dir dist
-          test -s dist/binaries.sha256 || { echo "::error::binaries.sha256 missing from the release"; exit 1; }
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
+          for f in binaries.sha256 binaries.sha256.pem binaries.sha256.sig \
+                   checksums.txt checksums.txt.pem checksums.txt.sig; do
+            if grep -qxF "$f" assets.txt; then
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$f" --dir dist
+            fi
+          done
+      - name: Verify the checksums with the release workflow's Sigstore identity
+        id: verify
+        # binaries.sha256 is signed by release.yml; checksums.txt is signed by goreleaser. A release
+        # without both signatures is not one this workflow should register (prerelease/hand-made).
+        run: |
+          set -euo pipefail
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+          case "${TAG:-}" in
+            v*) ;;
+            *) echo "::warning::tag ${TAG:-} is not a v* release tag; skipping official-build registration"; exit 0 ;;
+          esac
+          for f in binaries.sha256 checksums.txt; do
+            if [ ! -s "dist/$f" ] || [ ! -s "dist/$f.pem" ] || [ ! -s "dist/$f.sig" ]; then
+              echo "::warning::release $TAG has no Sigstore signature for $f; not a release-workflow build, skipping"
+              exit 0
+            fi
+          done
+          for f in binaries.sha256 checksums.txt; do
+            cosign verify-blob \
+              --certificate "dist/$f.pem" \
+              --signature "dist/$f.sig" \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/${TAG}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "dist/$f"
+          done
+          echo "ok=true" >> "$GITHUB_OUTPUT"
       - name: Upload official build checksums to R2
+        if: steps.verify.outputs.ok == 'true'
         # The jobs container's official_builds_sync job reads this prefix through the R2 S3 API and imports
         # the hashes directly. No request goes to api.inferometer.fyi, so no Cloudflare rule or CI token is
         # involved. Keep binaries.sha256 (bare binaries) first; checksums.txt is a fallback for old releases.

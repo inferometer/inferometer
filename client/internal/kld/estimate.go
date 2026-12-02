@@ -212,6 +212,27 @@ func EstimateKLD(obs []ProbeObs, seed uint64) Estimate {
 		bs = append(bs, k)
 	}
 	sort.Float64s(bs)
-	est.CI = [2]float64{bs[int(0.025*float64(len(bs)))], bs[int(0.975*float64(len(bs)))-1]}
+	lo, hi := bs[int(0.025*float64(len(bs)))], bs[int(0.975*float64(len(bs)))-1]
+	lo, hi = clampCIToMean(lo, hi, est.KLD)
+	est.CI = [2]float64{lo, hi}
 	return est
+}
+
+// clampCIToMean widens a bootstrap interval to include the point estimate. A percentile interval can,
+// very rarely, exclude its own full-sample mean because each resample refits sigma; the schema requires
+// 0 <= lo <= mean <= hi and a tiny exclusion is not a reason to discard an otherwise valid run.
+func clampCIToMean(lo, hi, mean float64) (float64, float64) {
+	if lo > mean {
+		lo = mean
+	}
+	if hi < mean {
+		hi = mean
+	}
+	if lo < 0 {
+		lo = 0
+	}
+	if hi < 0 {
+		hi = 0
+	}
+	return lo, hi
 }

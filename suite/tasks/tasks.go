@@ -4,8 +4,10 @@
 // here must be bit-for-bit reproducible across OS/arch: a local PRNG, no map
 // iteration order dependence, no floating point in answers, no math/rand.
 //
-// Any change to a generator, template, vocabulary, seed salt or grader changes
-// items and therefore requires a suite MAJOR bump (SPEC §12).
+// Any change to a generator, template, vocabulary or seed salt changes
+// items and therefore requires a suite MAJOR bump (SPEC §12). A grader change that
+// applies only to new suite versions (GradeAt) can be MINOR; changing how an old
+// version grades requires a MAJOR bump.
 package tasks
 
 import (
@@ -84,11 +86,32 @@ func Items(suiteMajor int, family string, n int) []Item {
 	return out
 }
 
-// Grade dispatches to the item's family grader.
+// versionedFamily is implemented by a family whose grader changed in a suite MINOR. Callers that replay
+// or regrade a stored run must use GradeAt so the version it was measured under is honoured.
+type versionedFamily interface {
+	GradeAt(suiteMajor, suiteMinor int, item Item, output string) bool
+}
+
+// Grade dispatches to the item's family grader with the original (strict) behaviour. It is kept for
+// callers that have no suite version; new code should use GradeAt.
 func Grade(item Item, output string) bool {
 	f, ok := registry[item.Family]
 	if !ok {
 		return false
+	}
+	return f.Grade(item, output)
+}
+
+// GradeAt grades for a specific suite version. Whitespace-insensitive trace grading starts at suite 1.9;
+// earlier versions keep their original strict comparison so regrading an old submission cannot rewrite
+// its history. Families without a version-dependent grader ignore the version.
+func GradeAt(suiteMajor, suiteMinor int, item Item, output string) bool {
+	f, ok := registry[item.Family]
+	if !ok {
+		return false
+	}
+	if v, ok := f.(versionedFamily); ok {
+		return v.GradeAt(suiteMajor, suiteMinor, item, output)
 	}
 	return f.Grade(item, output)
 }
@@ -215,9 +238,10 @@ func Normalize(s string) string {
 	return t
 }
 
-// normalizeTrace compares the trace answer's numbers/lists with whitespace treated as insignificant:
-// "5 | [1, 2, 3]" and "5|[1,2, 3]" are the same output, while "5 | [1, 23]" and "5 | [12, 3]" stay
-// distinct because the separators are preserved.
+// normalizeTrace compares the trace answer's numbers/lists with whitespace treated as insignificant
+// (suite 1.9): "5 | [1, 2, 3]" and "5|[1,2, 3]" are the same output, while "5 | [1, 23]" and
+// "5 | [12, 3]" stay distinct because the separators are preserved. Earlier suite versions use the
+// strict Normalize comparison (see traceFamily.GradeAt).
 func normalizeTrace(s string) string {
 	return strings.ReplaceAll(Normalize(s), " ", "")
 }

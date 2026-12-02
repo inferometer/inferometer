@@ -56,6 +56,16 @@ func TestGoldenRoundTrip(t *testing.T) {
 	}
 }
 
+// The current public suite version must be accepted by the validator (MAJOR.MINOR is the only rule);
+// the server's supported-version ceiling is derived from this constant.
+func TestCurrentSuiteVersionAccepted(t *testing.T) {
+	r := loadGolden(t)
+	r.SuiteVersion = SuiteVersion
+	if err := r.Validate(); err != nil {
+		t.Fatalf("current suite version %s rejected: %v", SuiteVersion, err)
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	big := strings.Repeat("x", MaxOutputBytes+1)
 	cases := []struct {

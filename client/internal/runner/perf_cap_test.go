@@ -3,9 +3,11 @@ package runner
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/prompt"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -15,7 +17,7 @@ func measureEnv(t *testing.T) (*Env, *fakeAdapter, *simClock) {
 	f, clk := newFake(3000, 80, 65536, 8)
 	def := Profiles(schema.ProfileQuick)
 	env := &Env{
-		Adapter: f, Prompts: prompt.New(), Clock: clk, Run: &schema.Run{}, RunID: "cap-test",
+		Adapter: f, Prompts: prompt.New(), Clock: clk, Run: &schema.Run{Complete: true}, RunID: "cap-test",
 		Planner: NewPlanner(clk, def), Profile: def,
 	}
 	env.Planner.BeginPhase(P3)
@@ -48,8 +50,49 @@ func TestMeasureRepsRequestFailureIsNotCap(t *testing.T) {
 	if len(out) != 0 || len(smp) != 0 {
 		t.Fatalf("published %d reps/%d samples from a failed item", len(out), len(smp))
 	}
-	if env.Run.Complete {
-		t.Fatal("run marked complete after a failed request")
+	if !env.Run.Complete {
+		t.Fatal("an ordinary request failure must not mark the run incomplete")
+	}
+}
+
+// A single failed perf request is recorded as an item-level error skip; the run stays complete and is
+// uploaded with the rest of the measurements.
+func TestSinglePerfRequestFailureKeepsRunComplete(t *testing.T) {
+	f, clk := newFake(3000, 80, 65536, 8)
+	f.native = true
+	var failed atomic.Bool
+	f.failReq = func(r adapters.GenRequest) error {
+		if r.MaxTokens == 1 && len(r.Messages) == 0 && failed.CompareAndSwap(false, true) {
+			return errors.New("engine returned HTTP 500")
+		}
+		return nil
+	}
+	r := New(Config{Adapter: f, Profile: schema.ProfileQuick, Clock: clk, RunID: "perf-error"})
+	run, err := r.Run(context.Background())
+	if err != nil {
+		t.Fatalf("a single failed perf item must not fail the run: %v", err)
+	}
+	if !run.Complete {
+		t.Fatal("run marked incomplete after one failed perf item")
+	}
+	pp := perfByTest(run)["pp512"]
+	if pp.Skipped == nil || *pp.Skipped != schema.SkipError {
+		t.Fatalf("pp512 should be recorded as skipped: error, got %+v", pp.Skipped)
+	}
+	if len(pp.Reps) != 0 {
+		t.Fatalf("failed item published %d reps", len(pp.Reps))
+	}
+	if tg := perfByTest(run)["tg128"]; tg.Skipped != nil || tg.TG == nil || tg.TG.Median <= 0 {
+		t.Fatalf("a later good item was lost: %+v", tg)
+	}
+	found := false
+	for _, s := range run.Skips {
+		if s.Test == "pp512" && s.Reason == schema.SkipError {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("pp512 error skip missing from run.Skips")
 	}
 }
 

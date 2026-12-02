@@ -14,9 +14,21 @@ type traceFamily struct{}
 func init() { Register(traceFamily{}) }
 
 func (traceFamily) Name() string { return "trace" }
-func (traceFamily) Grade(it Item, out string) bool {
+
+// Grade keeps the pre-1.9 strict comparison; use GradeAt for a versioned grade.
+func (traceFamily) Grade(it Item, out string) bool { return (traceFamily{}).GradeAt(1, 8, it, out) }
+
+// GradeAt applies the whitespace-insensitive comparison from suite 1.9 only. Suite 1.8 and earlier
+// compare the normalized strings exactly, so replaying an old run gives exactly the old score.
+func (traceFamily) GradeAt(major, minor int, it Item, out string) bool {
 	got, ok := ExtractFinal(out)
-	return ok && got != "" && normalizeTrace(got) == normalizeTrace(it.Answer)
+	if !ok || got == "" {
+		return false
+	}
+	if major > 1 || (major == 1 && minor >= 9) {
+		return normalizeTrace(got) == normalizeTrace(it.Answer)
+	}
+	return Normalize(got) == Normalize(it.Answer)
 }
 
 // ---- AST ----

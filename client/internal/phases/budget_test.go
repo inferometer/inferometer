@@ -2,6 +2,7 @@ package phases
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -48,6 +49,23 @@ func (a *blockingAdapter) Complete(ctx context.Context, _ adapters.GenRequest) (
 	return adapters.GenResult{}, ctx.Err()
 }
 
+// releaseAdapter is a slow request that only finishes when the test releases it (or its context is
+// cancelled): the engine is busy long past P6's ordinary phase budget but well before the hard cap.
+type releaseAdapter struct {
+	*blockingAdapter
+	release chan struct{}
+}
+
+func (a *releaseAdapter) Complete(ctx context.Context, _ adapters.GenRequest) (adapters.GenResult, error) {
+	a.once.Do(func() { close(a.started) })
+	select {
+	case <-a.release:
+		return adapters.GenResult{Text: "ok", FinishReason: "stop", CompletionTokens: 1}, nil
+	case <-ctx.Done():
+		return adapters.GenResult{}, ctx.Err()
+	}
+}
+
 // A phase whose request is slower than its budget is cancelled at the deadline instead of running on
 // for tens of minutes.
 func TestPhaseContextCancelsSlowPhase(t *testing.T) {
@@ -79,17 +97,73 @@ func TestPhaseContextCancelsSlowPhase(t *testing.T) {
 	}
 }
 
-// An exhausted P6 budget starts no new request and records why instead of silently producing fidelity
-// with no oracle outputs.
-func TestOracleStopsWhenPhaseBudgetIsGone(t *testing.T) {
+// The P6 helper is bound by the hard cap, not the spent ordinary phase budget.
+func TestHardCapContextIgnoresPhaseBudget(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(0, 0)}
+	def := runner.Profiles(schema.ProfileQuick)
+	def.Budgets[runner.P6] = time.Second
+	pl := runner.NewPlanner(clk, def)
+	pl.BeginPhase(runner.P6)
+	clk.Advance(2 * time.Second) // phase budget gone, hard cap (minutes) far away
+	ctx, cancel := runner.HardCapContext(context.Background(), pl, time.Minute)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		t.Fatal("hard-cap context expired at the ordinary phase budget")
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+// P6 is bounded by the hard cap, not the ordinary phase budget: a slow oracle/reference request that
+// outlives the phase budget still finishes, and the run stays complete with its oracle outputs.
+func TestOracleIgnoresPhaseBudget(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(0, 0)}
 	def := runner.Profiles(schema.ProfileQuick)
 	def.Budgets[runner.P6] = 1 * time.Second
 	pl := runner.NewPlanner(clk, def)
 	pl.BeginPhase(runner.P6)
-	clk.Advance(2 * time.Second)
+	clk.Advance(2 * time.Second) // phase budget gone, hard cap (minutes) far away
+	a := &releaseAdapter{blockingAdapter: &blockingAdapter{started: make(chan struct{})}, release: make(chan struct{})}
+	env := &runner.Env{Adapter: a, Clock: clk, Run: &schema.Run{Complete: true}, RunID: "oracle-budget", Planner: pl, Profile: def}
+	done := make(chan error, 1)
+	go func() { done <- Oracle{}.Run(context.Background(), env) }()
+	select {
+	case <-a.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("oracle did not start a request after its ordinary phase budget expired")
+	}
+	close(a.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("oracle: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("oracle did not finish")
+	}
+	if !env.Run.Complete {
+		t.Fatal("run marked incomplete because the ordinary P6 budget expired")
+	}
+	if env.Run.Fidelity == nil || len(env.Run.Fidelity.Oracle) == 0 {
+		t.Fatal("no oracle outputs were recorded")
+	}
+	for _, w := range env.Run.Hardware.DetectionWarnings {
+		if strings.Contains(w, "hard cap") {
+			t.Fatalf("hard-cap truncation reported before the hard cap: %q", w)
+		}
+	}
+}
+
+// At the hard cap P6 starts no new request and records why instead of silently producing fidelity with
+// no oracle outputs.
+func TestOracleStopsAtHardCap(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(0, 0)}
+	def := runner.Profiles(schema.ProfileQuick)
+	pl := runner.NewPlanner(clk, def)
+	pl.BeginPhase(runner.P6)
+	clk.Advance(def.Cap + time.Second)
 	a := &blockingAdapter{started: make(chan struct{})}
-	env := &runner.Env{Adapter: a, Clock: clk, Run: &schema.Run{}, RunID: "oracle-budget", Planner: pl, Profile: def}
+	env := &runner.Env{Adapter: a, Clock: clk, Run: &schema.Run{Complete: true}, RunID: "oracle-budget", Planner: pl, Profile: def}
 	done := make(chan error, 1)
 	go func() { done <- Oracle{}.Run(context.Background(), env) }()
 	select {
@@ -98,14 +172,23 @@ func TestOracleStopsWhenPhaseBudgetIsGone(t *testing.T) {
 			t.Fatalf("oracle: %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("oracle ran after its phase budget was exhausted")
+		t.Fatal("oracle ran after the hard cap")
 	}
 	select {
 	case <-a.started:
-		t.Fatal("oracle started a request after its phase budget was exhausted")
+		t.Fatal("oracle started a request after the hard cap")
 	default:
 	}
-	if len(env.Run.Hardware.DetectionWarnings) == 0 {
-		t.Fatal("budget truncation was not recorded")
+	if env.Run.Complete {
+		t.Fatal("hard-cap truncation left the run complete")
+	}
+	found := false
+	for _, w := range env.Run.Hardware.DetectionWarnings {
+		if strings.Contains(w, "hard cap") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("hard-cap truncation was not recorded")
 	}
 }

@@ -47,6 +47,11 @@ const maxManifestBytes = 8 << 20
 // used offline. It is still returned (and re-verified) so an offline client keeps working.
 const MaxCachedManifestAge = 7 * 24 * time.Hour
 
+// ManifestExpirySkew tolerates a small clock difference between the signing host and this client when
+// checking a signed expiry. It is far shorter than any manifest lifetime, so it cannot keep a genuinely
+// stale manifest alive, but a client whose clock is a few minutes fast no longer rejects every fetch.
+const ManifestExpirySkew = 5 * time.Minute
+
 // DefaultKey decodes the compiled-in public key, refusing the development placeholder.
 func DefaultKey() (ed25519.PublicKey, error) { return ValidatePublicKeyB64(PublicKeyB64) }
 

@@ -142,6 +142,22 @@ func TestFetchRejectsExpiredManifest(t *testing.T) {
 	}
 }
 
+// A small clock-skew allowance keeps a client whose clock is a few minutes fast from rejecting every
+// fetch, while a genuinely expired manifest is still refused.
+func TestCheckFreshnessClockSkew(t *testing.T) {
+	m := &Manifest{ExpiresAt: "2026-01-02T00:00:00Z"}
+	exp := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	if err := m.CheckFreshness(exp); err != nil {
+		t.Fatalf("exact expiry rejected: %v", err)
+	}
+	if err := m.CheckFreshness(exp.Add(ManifestExpirySkew)); err != nil {
+		t.Fatalf("expiry within the skew rejected: %v", err)
+	}
+	if err := m.CheckFreshness(exp.Add(ManifestExpirySkew + time.Second)); err == nil {
+		t.Fatal("expiry past the skew accepted")
+	}
+}
+
 // Offline use of a very old cached manifest is allowed but explicitly marked stale and bounded.
 func TestFetchMarksOldCacheStale(t *testing.T) {
 	pub, priv := keys(t)
