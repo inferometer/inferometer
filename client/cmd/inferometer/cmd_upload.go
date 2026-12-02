@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -126,7 +125,8 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 		fmt.Fprint(w, "Upload exactly this? [y/N]: ")
 		line, _ := in.ReadString('\n')
 		if l := strings.ToLower(strings.TrimSpace(line)); l != "y" && l != "yes" {
-			return errors.New("upload cancelled")
+			fmt.Fprintf(w, "Upload cancelled; the run is still at %s. To upload it later: inferometer upload %s\n", runPath, runPath)
+			return nil
 		}
 	}
 	res, err := c.Upload(ctx, clean, tel)

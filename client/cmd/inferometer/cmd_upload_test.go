@@ -120,3 +120,27 @@ func TestServerURLDefaultsToProductionAndCanBeDisabled(t *testing.T) {
 		t.Fatalf("env none = %q, want disabled", got)
 	}
 }
+
+func TestUploadCancelLeavesRunLocalAndSucceeds(t *testing.T) {
+	src, err := os.ReadFile("../../../schema/testdata/run_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	runPath := filepath.Join(dir, "run.json")
+	if err := os.WriteFile(runPath, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var w strings.Builder
+	err = uploadRun(context.Background(), bufio.NewReader(strings.NewReader("n\n")), &w, runPath,
+		uploadOpts{server: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatalf("cancel should be a clean exit: %v", err)
+	}
+	if !strings.Contains(w.String(), "Upload cancelled") || !strings.Contains(w.String(), runPath) {
+		t.Fatalf("cancel output = %s", w.String())
+	}
+	if _, err := os.Stat(runPath); err != nil {
+		t.Fatalf("run file removed: %v", err)
+	}
+}
