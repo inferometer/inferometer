@@ -106,3 +106,17 @@ func TestUploadDropsRemoteTelemetry(t *testing.T) {
 		t.Errorf("uploaded document still carries telemetry_summary")
 	}
 }
+
+func TestServerURLDefaultsToProductionAndCanBeDisabled(t *testing.T) {
+	t.Setenv("INFEROMETER_SERVER", "")
+	if got := serverURL(""); got != DefaultServer {
+		t.Fatalf("default server = %q, want %q", got, DefaultServer)
+	}
+	if got := serverURL("off"); got != "" {
+		t.Fatalf("off = %q, want disabled", got)
+	}
+	t.Setenv("INFEROMETER_SERVER", "none")
+	if got := serverURL(""); got != "" {
+		t.Fatalf("env none = %q, want disabled", got)
+	}
+}

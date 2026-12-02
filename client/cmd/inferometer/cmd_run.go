@@ -167,7 +167,7 @@ func init() {
 	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout (opt-in; read-only)")
 	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
 	f.StringVar(&o.engineName, "engine-name", "", "override the detected engine name (e.g. polystrata when the API reports strata)")
-	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (or INFEROMETER_SERVER)")
+	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (default: https://api.inferometer.fyi)")
 	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N (0 = profile default)")
 	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile)")
 	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens (0 = profile/model limit)")
@@ -456,7 +456,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	var challenge *upload.Challenge
 	var runChallenge *schema.Challenge
-	if srv := serverURL(o.server); srv != "" {
+	challengeServer := explicitServerURL(o.server)
+	if o.upload && !o.noUpload {
+		challengeServer = serverURL(o.server)
+	}
+	if srv := challengeServer; srv != "" {
 		if ch, err := upload.FetchChallenge(ctx, nil, srv); err != nil {
 			fmt.Fprintf(w, "note: no server challenge (%v); this run will be labelled unchallenged\n", err)
 		} else {
@@ -567,7 +571,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if o.upload && !o.noUpload {
 		return uploadRun(ctx, in, w, o.out, uploadOpts{server: o.server, telemetry: telPath, yes: o.yes, open: o.open})
 	}
-	fmt.Fprintf(w, "Results stay local. To see exactly what would be shared: inferometer upload %s --dry-run\nTo share: inferometer upload %s --server URL\n", o.out, o.out)
+	fmt.Fprintf(w, "Results stay local. To see exactly what would be shared: inferometer upload %s --dry-run\nTo share: inferometer upload %s\n", o.out, o.out)
 	return nil
 }
 

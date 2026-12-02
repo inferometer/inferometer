@@ -400,7 +400,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		rows = append(rows, rowOf(label, j.e, run))
 	}
 	printTable(w, rows)
-	fmt.Fprintf(w, "\nsession %s; results in %s\nUpload: for f in %s/*.run.json; do inferometer upload \"$f\" --server <URL>; done  (or set INFEROMETER_SERVER)\n", session, o.outDir, o.outDir)
+	fmt.Fprintf(w, "\nsession %s; results in %s\nUpload: for f in %s/*.run.json; do inferometer upload \"$f\"; done  (defaults to https://api.inferometer.fyi)\n", session, o.outDir, o.outDir)
 	return ctx.Err()
 }
 

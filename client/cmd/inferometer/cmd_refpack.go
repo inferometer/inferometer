@@ -50,6 +50,8 @@ func init() {
 		Short: "Build a reference pack for a model on this machine (optionally compare engines and upload it)",
 		Long: "kind=file (a .gguf): runs the 24 oracle prompts on a pinned llama.cpp CPU build and records top-20 raw logprobs.\n" +
 			"kind=base (HF directory or repo id with safetensors): runs the refpacks Python tool through a pinned uv.\n" +
+			"Base packs are compute-intensive: full-precision weights plus 128-token generation can need tens to hundreds\n" +
+			"of GB of RAM/VRAM and hours of runtime; check the preflight plan before proceeding.\n" +
 			"Weights are never uploaded. This command is never part of `run` or `compare`.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.deviceSet = cmd.Flags().Changed("device")
@@ -70,7 +72,7 @@ func init() {
 	f.BoolVar(&o.allowOffload, "allow-offload", false, "base packs: allow very slow disk offload when RAM and VRAM are too small")
 	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: $INFEROMETER_BASE_URL/manifest.json)")
 	f.StringVar(&o.cacheDir, "cache-dir", "", "cache directory (default: user cache dir)")
-	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (or INFEROMETER_SERVER)")
+	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (default: https://api.inferometer.fyi)")
 	f.StringVar(&o.outDir, "out-dir", "inferometer-refpack", "output directory for the pack and compare runs")
 	f.StringVar(&o.revision, "revision", "", "base packs: HF revision (commit sha) to pin")
 	f.StringVar(&o.slug, "slug", "", "model slug (default: derived from --model)")
@@ -297,6 +299,11 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 		Device: o.device, AllowOffload: o.allowOffload, Dtype: o.dtype})
 	fmt.Fprintf(w, "Reference pack (base) for %s, weights %.1f GB; free RAM %.1f GB, GPUs %d, free disk %.1f GB\n%s",
 		filepath.Base(o.model), sizeGB, res.FreeRAMGB, len(res.FreeVRAMGB), res.FreeDiskGB, plan.Describe())
+	fmt.Fprintln(w, "WARNING: base-pack generation is very intensive. Full-precision weights plus a 24-prompt x 128-token\n"+
+		"reference pass can need tens to hundreds of GB of RAM/VRAM and take from minutes (small model on a GPU)\n"+
+		"to many hours or days (large fp32 model on CPU or disk offload). It is not a normal benchmark run.\n"+
+		"Keep the machine awake, make sure the free disk includes the weights and any offload cache, and prefer\n"+
+		"--dtype bfloat16 or a GPU when the model does not comfortably fit.")
 	if plan.Path == refpack.PathNone {
 		return errors.New(plan.Refusal)
 	}
