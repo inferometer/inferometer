@@ -68,13 +68,13 @@ type Probe struct {
 
 // Engine is one engines/*.yaml manifest.
 type Engine struct {
-	ID         string `yaml:"id"`
-	Engine     string `yaml:"engine"`
-	Name       string `yaml:"name"`
-	RepoURL    string `yaml:"repo_url"`
+	ID      string `yaml:"id"`
+	Engine  string `yaml:"engine"`
+	Name    string `yaml:"name"`
+	RepoURL string `yaml:"repo_url"`
 	// ColorIndex is the engine's stable palette slot on the site (0..7), or nil for engines drawn in the grey
 	// "Other" bucket. It is explicit in the YAML so adding an engine never shifts another engine's colour.
-	ColorIndex *int `yaml:"color_index"`
+	ColorIndex *int   `yaml:"color_index"`
 	CoreEngine string `yaml:"core_engine"` // id of the upstream engine this one derives from, "" if none
 	// Relation to CoreEngine: "fork" (its own modified copy of the upstream code, e.g. ik_llama.cpp, KoboldCpp,
 	// PolyStrata) or "wrapper" (launches/embeds an essentially unmodified upstream, e.g. Ollama, LM Studio).
