@@ -299,7 +299,9 @@ func requiredPerfFailed(results []schema.PerfResult, test string) bool {
 		if p.Skipped == nil {
 			return false
 		}
-		if *p.Skipped == schema.SkipError {
+		// Unstable measurements keep their reps for audit (markPerfUnstable) and are a publishable skip, not a
+		// hard failure; only an error skip with no reps means the Required test never measured.
+		if *p.Skipped == schema.SkipError && len(p.Reps) == 0 {
 			return true
 		}
 	}

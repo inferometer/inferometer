@@ -98,17 +98,20 @@ func toOutput(id, mode string, r adapters.GenResult) schema.OracleOutput {
 }
 
 func (Oracle) Run(ctx context.Context, env *runner.Env) error {
+	// The manifest/refpack download is setup, not measurement: use the parent context and pause the planner's
+	// clock so a slow network cannot consume the hard cap that the actual run still needs. Load the packs
+	// before deriving P6's hard-cap context; otherwise the fixed deadline would already include the download.
+	env.Planner.Pause()
+	selectManifestRefPack(ctx, env)
+	packs := loadReferencePacks(ctx, env)
+	env.Planner.Resume()
+
 	// P6 is bounded by the hard cap only. Oracle prompts are short, but reference-KLD scoring can
 	// prefill long prompts on a slow CPU or an offloaded engine: cancelling that at the ordinary phase
 	// budget would silently lose reference KLD and change the measured result. The parent context still
 	// wins, so an interrupt or the hard cap cancels the request in flight.
 	pctx, cancel := runner.HardCapContext(ctx, env.Planner, oracleGrace)
 	defer cancel()
-	// The manifest/refpack download is setup, not measurement: use the parent context and pause the planner's
-	// clock so a slow network cannot consume the hard cap that the actual run still needs.
-	env.Planner.Pause()
-	selectManifestRefPack(ctx, env)
-	env.Planner.Resume()
 	caps := env.Adapter.Capabilities()
 	ps := oracle.Prompts()
 	fid := &schema.Fidelity{}
@@ -201,7 +204,7 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 		}
 	}
 	if (ReferencePack != "" || ReferenceFilePack != "") && ctx.Err() == nil && !oracleStopped(ctx, pctx, env) {
-		scoreReference(pctx, env, fid)
+		scoreReference(pctx, env, fid, packs)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -242,10 +245,10 @@ var ReferenceFilePack, ReferenceFilePackSHA256 string
 // ReferencePackSHA256 optionally pins the pack file hash (from the manifest).
 var ReferencePackSHA256 string
 
-// scoreReference runs teacher-forced reference KLD scoring and stores it in fid.Reference. It stops when
-// the hard cap (or the context it was given) expires and reports positions_scored honestly. Failures are
-// soft: the oracle result stands without a Reference block.
-func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) {
+// loadReferencePacks resolves and verifies the optional reference pack(s). Download/cache verification is
+// setup, not measured work: the planner clock is paused around it and the caller derives P6's hard-cap
+// context only after this returns, so a slow network cannot shorten the actual run.
+func loadReferencePacks(ctx context.Context, env *runner.Env) []*kld.Pack {
 	cache := ""
 	if d, err := os.UserCacheDir(); err == nil {
 		cache = filepath.Join(d, "inferometer", "packs")
@@ -255,7 +258,6 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) 
 		if c[0] == "" {
 			continue
 		}
-		// Download/cache verification is setup, not measured work: it must not shrink the hard cap.
 		env.Planner.Pause()
 		p, err := kld.Load(ctx, c[0], cache, c[1])
 		env.Planner.Resume()
@@ -265,6 +267,13 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) 
 		}
 		cands = append(cands, p)
 	}
+	return cands
+}
+
+// scoreReference runs teacher-forced reference KLD scoring and stores it in fid.Reference. It stops when
+// the hard cap (or the context it was given) expires and reports positions_scored honestly. Failures are
+// soft: the oracle result stands without a Reference block.
+func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity, cands []*kld.Pack) {
 	pack := kld.SelectPack(cands, env.Run.Model.Evidence.FileSHA256)
 	if pack == nil {
 		return

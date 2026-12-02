@@ -676,6 +676,8 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
    `complete:false` with a warning: the comparison's backbone did not run.
 4. The task phase computes `items_per_family = clamp(floor(budget / mean_item_cost / n_families), 8, 40)`.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
+   Reference-pack download and verification are setup, not measured work: their time is paused out of the cap, and
+   P6 derives its hard-cap deadline only after the pack is loaded.
 6. Every skip is recorded so the server only compares tests that ran.
 7. The risky tail (P3b depth + P4 concurrency) is reserved up front: earlier phases plan against
    `cap − (P3b budget + P4 budget)`, and the reserve is released when P3b starts. The tail still gets
