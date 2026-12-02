@@ -279,6 +279,10 @@ func loadReferencePacks(ctx context.Context, env *runner.Env) []*kld.Pack {
 func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity, cands []*kld.Pack) {
 	pack := kld.SelectPack(cands, env.Run.Model.Evidence.FileSHA256)
 	if pack == nil {
+		// A file pack selected by alias alone is not scored: the same basename is common across quantizers.
+		if len(cands) > 0 && env.Run.Model.Evidence.FileSHA256 == "" {
+			slog.Info("reference KLD skipped: file pack needs an exact model-file sha256")
+		}
 		return
 	}
 	res, err := kld.Score(ctx, env.Adapter, pack, kld.Options{

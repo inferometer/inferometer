@@ -298,8 +298,8 @@ func TestSelectPack(t *testing.T) {
 		{"known non-matching hash falls back to base", []*Pack{f1, base}, "cc", base},
 		{"known non-matching hash alone selects nothing", []*Pack{f1}, "cc", nil},
 		{"no hash prefers base over a file candidate", []*Pack{f1, base}, "", base},
-		{"no hash uses the single explicit file candidate", []*Pack{f1}, "", f1},
-		{"no hash with two file candidates is unresolved", []*Pack{f1, f2}, "", nil},
+		{"no hash never scores an alias-selected file pack", []*Pack{f1}, "", nil},
+		{"no hash with several file candidates is unresolved", []*Pack{f1, f2}, "", nil},
 		{"nothing applies", []*Pack{nil}, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
