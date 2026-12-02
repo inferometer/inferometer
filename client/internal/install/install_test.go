@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -48,5 +49,38 @@ func TestUploadsRoundTrip(t *testing.T) {
 	}
 	if _, ok, _ := Lookup("abc"); ok {
 		t.Fatal("still present")
+	}
+}
+
+func TestSaveUploadPrunesHistory(t *testing.T) {
+	setup(t)
+	for i := 0; i < maxUploads+5; i++ {
+		if err := SaveUpload(Upload{ID: "id-" + strconv.Itoa(i), ClaimToken: "tok", URL: "u"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	us, err := Uploads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(us) != maxUploads {
+		t.Fatalf("kept %d uploads, want %d", len(us), maxUploads)
+	}
+	if us[0].ID != "id-5" || us[len(us)-1].ID != "id-54" {
+		t.Fatalf("pruned window = %s..%s, want id-5..id-54", us[0].ID, us[len(us)-1].ID)
+	}
+}
+
+func TestSaveUploadUpsertsByID(t *testing.T) {
+	setup(t)
+	if err := SaveUpload(Upload{ID: "same", ClaimToken: "old", URL: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveUpload(Upload{ID: "same", ClaimToken: "new", URL: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	us, _ := Uploads()
+	if len(us) != 1 || us[0].ClaimToken != "new" {
+		t.Fatalf("uploads = %+v, want one entry with the new token", us)
 	}
 }

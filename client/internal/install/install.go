@@ -31,6 +31,10 @@ type state struct {
 	Uploads   []Upload `json:"uploads,omitempty"`
 }
 
+// maxUploads caps the claim-token history so install.json cannot grow forever. The newest entries are the ones a
+// user is still likely to delete; older ones can always be deleted from the report page with a fresh claim.
+const maxUploads = 50
+
 var mu sync.Mutex
 
 func path() (string, error) {
@@ -114,7 +118,21 @@ func SaveUpload(u Upload) error {
 	if u.UploadedAt.IsZero() {
 		u.UploadedAt = time.Now().UTC()
 	}
-	s.Uploads = append(s.Uploads, u)
+	// Upsert by submission id so a retry does not create a second entry.
+	replaced := false
+	for i := range s.Uploads {
+		if s.Uploads[i].ID == u.ID {
+			s.Uploads[i] = u
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.Uploads = append(s.Uploads, u)
+	}
+	if len(s.Uploads) > maxUploads {
+		s.Uploads = s.Uploads[len(s.Uploads)-maxUploads:]
+	}
 	return save(p, s)
 }
 

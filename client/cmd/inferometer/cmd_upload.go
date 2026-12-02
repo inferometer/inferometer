@@ -130,8 +130,7 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 	}
 	res, err := c.Upload(ctx, clean, tel)
 	if res != nil {
-		fmt.Fprintf(w, "Uploaded: %s\n", res.URL)
-		fmt.Fprintf(w, "To delete it later: inferometer delete %s  (claim token saved in your config dir)\n", res.ID)
+		printUploaded(w, res)
 		if tel != nil && res.TelemetryUploaded {
 			fmt.Fprintln(w, "Telemetry uploaded.")
 		}
@@ -140,6 +139,17 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 		}
 	}
 	return err
+}
+
+// printUploaded shows the submission id and the claim token once. The token is also saved in install.json, but a
+// one-line copy means a later delete does not depend on finding the config dir.
+func printUploaded(w io.Writer, res *upload.Result) {
+	fmt.Fprintf(w, "Uploaded: %s\n", res.URL)
+	fmt.Fprintf(w, "Submission: %s\n", res.ID)
+	if res.ClaimToken != "" {
+		fmt.Fprintf(w, "Claim token: %s\n", res.ClaimToken)
+	}
+	fmt.Fprintf(w, "To delete it later: inferometer delete %s\n", res.ID)
 }
 
 // writeDryRun saves the exact document an upload would send (after scrubbing) and sends nothing.

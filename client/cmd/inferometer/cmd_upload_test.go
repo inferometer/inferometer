@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/inferometer/inferometer/client/internal/upload"
 )
 
 func TestUploadDryRun(t *testing.T) {
@@ -142,5 +144,16 @@ func TestUploadCancelLeavesRunLocalAndSucceeds(t *testing.T) {
 	}
 	if _, err := os.Stat(runPath); err != nil {
 		t.Fatalf("run file removed: %v", err)
+	}
+}
+
+func TestPrintUploadedShowsSubmissionAndClaimToken(t *testing.T) {
+	var b strings.Builder
+	printUploaded(&b, &upload.Result{ID: "abc", URL: "https://inferometer.fyi/r/abc", ClaimToken: "secret-token"})
+	out := b.String()
+	for _, want := range []string{"Submission: abc", "Claim token: secret-token", "inferometer delete abc"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output %q missing %q", out, want)
+		}
 	}
 }
