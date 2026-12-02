@@ -133,7 +133,7 @@ func (in *Installer) Install(ctx context.Context, e *manifest.Engine) (*Installe
 	return nil, fmt.Errorf("engine %s: unknown install kind %q", e.ID, e.Install.Kind)
 }
 
-// effectiveChannel picks the channel for e: an explicit --engine-ref pins, then the installer override,
+// effectiveChannel picks the channel for e: an explicit --engine-release pins, then the installer override,
 // then the manifest entry, then the installer default. Direct Installer use defaults to pinned so
 // library callers keep the historical behaviour; `compare` sets DefaultChannel=latest.
 func (in *Installer) effectiveChannel(e *manifest.Engine) string {
@@ -203,7 +203,7 @@ func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*I
 		return inst, nil
 	}
 
-	// An explicit --engine-ref is strict: the user asked for one version, so a resolution or
+	// An explicit --engine-release is strict: the user asked for one version, so a resolution or
 	// verification failure is an install failure, not a silent fallback to a different release.
 	if in.Ref != "" {
 		plan, err := in.resolver().Plan(ctx, e, manifest.ChannelPinned, in.Ref)

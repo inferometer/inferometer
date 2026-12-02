@@ -20,21 +20,33 @@ import (
 const DefaultServer = "https://api.inferometer.fyi"
 
 // explicitServerURL returns only a user-configured server (flag or environment), so challenge fetching does not
-// contact production for a local-only run.
+// contact production for a local-only run. INFEROMETER_BASE_URL is the older name for INFEROMETER_SERVER.
 func explicitServerURL(flag string) string {
 	if s := strings.TrimSpace(flag); s != "" {
 		return s
 	}
-	return strings.TrimSpace(os.Getenv("INFEROMETER_SERVER"))
+	if s := strings.TrimSpace(os.Getenv("INFEROMETER_SERVER")); s != "" {
+		return s
+	}
+	return strings.TrimSpace(os.Getenv("INFEROMETER_BASE_URL"))
 }
 
-// serverURL resolves the API base: flag, then INFEROMETER_SERVER, then the public server. There is no "disabled"
-// sentinel: a local run simply omits --upload, and `upload --dry-run` previews without contacting anything.
+// serverURL resolves the API base: flag, then INFEROMETER_SERVER (or its alias INFEROMETER_BASE_URL), then the
+// public server. There is no "disabled" sentinel: a local run simply omits --upload, and `upload --dry-run`
+// previews without contacting anything.
 func serverURL(flag string) string {
 	if s := explicitServerURL(flag); s != "" {
 		return s
 	}
 	return DefaultServer
+}
+
+// manifestSource resolves the signed manifest location: --manifest, then <server>/manifest.json.
+func manifestSource(flag, server string) string {
+	if s := strings.TrimSpace(flag); s != "" {
+		return s
+	}
+	return strings.TrimRight(serverURL(server), "/") + "/manifest.json"
 }
 
 // telemetryPathFor is where `inferometer run` saves the telemetry blob next to out.
@@ -47,7 +59,7 @@ type uploadOpts struct {
 	yes, showJSON     bool
 	open              bool   // --open: open the report page in the browser after a successful upload
 	dryRun            bool   // --dry-run: prepare and preview, write the exact document, never contact the server
-	dryRunOut         string // --out: where --dry-run writes the document (default: <run>.upload.json)
+	dryRunOut         string // --dry-run-out: where --dry-run writes the document (default: <run>.upload.json)
 }
 
 // uploadRun scrubs, previews, confirms (unless --yes) and uploads the run file.
@@ -190,12 +202,14 @@ func init() {
 	}
 	f := up.Flags()
 	f.StringVar(&o.telemetry, "telemetry", "", "telemetry blob (default: run.telemetry.jsonl.zst next to run.json, if present)")
-	f.BoolVar(&o.yes, "yes", false, "skip the confirmation prompt")
+	f.BoolVar(&o.yes, "yes", false, "assume yes for every prompt (install/launch, upload, questions)")
 	f.BoolVar(&o.showJSON, "show-json", false, "print the full JSON document that will be sent")
 	f.BoolVar(&o.open, "open", false, "open the report page in your browser after a successful upload")
 	f.StringVar(&o.server, "server", "", "Inferometer server base URL (default: https://api.inferometer.fyi)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "prepare and preview the upload, save the exact document it would send, and send nothing")
-	f.StringVar(&o.dryRunOut, "out", "", "with --dry-run: file for the document (default: <run>.upload.json)")
+	f.StringVar(&o.dryRunOut, "dry-run-out", "", "with --dry-run: file for the document (default: <run>.upload.json)")
+	f.StringVar(&o.dryRunOut, "out", "", "with --dry-run: file for the document (deprecated alias)")
+	deprecatedFlag(up, "out", "dry-run-out")
 	rootCmd.AddCommand(up)
 
 	var server string

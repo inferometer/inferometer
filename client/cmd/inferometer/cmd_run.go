@@ -105,7 +105,7 @@ type runOpts struct {
 	endpoint, profile, modelID, engineCmd    string
 	baseModel, quant, format, quantizer, out string
 	yes, noUpload, upload, open              bool
-	engineRepo, engineRef, engineBranch      string
+	engineRepo, engineCommit, engineBranch   string
 	engineTag                                string
 	engineName                               string
 	engineLocal, hardwareFile                string
@@ -149,29 +149,36 @@ func init() {
 	f.StringVar(&o.engineCmd, "engine-cmd", "", "command line the engine was launched with (paths are reduced to file names)")
 	f.StringVar(&o.baseModel, "base-model", "", "canonical base model slug, e.g. qwen3.6-35b-a3b")
 	f.StringVar(&o.quant, "quant", "", "quantization, e.g. Q4_K_M, AWQ, FP8, BF16")
-	f.StringVar(&o.format, "format", "", "gguf | safetensors | exl3 | mlx")
+	f.StringVar(&o.format, "format", "", "gguf | safetensors | exl3 | mlx (default: auto from the engine/model)")
 	f.StringVar(&o.quantizer, "quantizer", "", "who quantized it, e.g. unsloth, bartowski, official")
-	f.BoolVar(&o.yes, "yes", false, "skip the interactive confirmation")
+	f.BoolVar(&o.yes, "yes", false, "assume yes for every prompt (install/launch, upload, questions); also skips the post-run engine-repo question")
 	f.StringVar(&o.out, "out", "run.json", "output file")
 	f.BoolVar(&o.noUpload, "no-upload", false, "do not upload (this is the default; kept for compatibility)")
+	_ = cmd.Flags().MarkDeprecated("no-upload", "no longer needed: runs stay local unless --upload is set")
+	_ = cmd.Flags().MarkHidden("no-upload")
 	f.BoolVar(&o.open, "open", false, "with --upload: open the report page in your browser after a successful upload")
 	f.BoolVar(&o.upload, "upload", false, "after the run, show the upload preview and upload (asks first unless --yes)")
 	f.StringVar(&phases.ReferencePack, "reference-pack", "", "reference pack (path or URL) for KLD scoring; see refpacks/")
-	f.StringVar(&phases.ReferencePackSHA256, "reference-sha256", "", "expected sha256 of --reference-pack (required for URLs)")
+	f.StringVar(&phases.ReferencePackSHA256, "reference-pack-sha256", "", "expected sha256 of --reference-pack (required for URLs)")
+	f.StringVar(&phases.ReferencePackSHA256, "reference-sha256", "", "expected sha256 of --reference-pack (deprecated alias)")
+	deprecatedFlag(cmd, "reference-sha256", "reference-pack-sha256")
 	f.StringVar(&o.engineRepo, "engine-repo", "", "public https URL of the engine source you built/ran (e.g. your fork); asked after the run")
 	f.StringVar(&o.engineBranch, "engine-branch", "", "branch of --engine-repo that was built (e.g. a feature branch on your fork)")
 	f.StringVar(&o.engineTag, "engine-tag", "", "tag / version of the build (auto: git describe)")
-	f.StringVar(&o.engineRef, "engine-ref", "", "commit of --engine-repo that was built")
+	f.StringVar(&o.engineCommit, "engine-commit", "", "commit of --engine-repo that was built")
+	f.StringVar(&o.engineCommit, "engine-ref", "", "commit of --engine-repo that was built (deprecated alias)")
+	deprecatedFlag(cmd, "engine-ref", "engine-commit")
 	f.StringVar(&o.engineLocal, "engine-local", "auto", "is the engine running on this machine? yes | no | auto (default: yes when the endpoint host is this machine; use no for a tunnel to a remote engine)")
-	f.StringVar(&o.hardwareFile, "hardware", "", "hardware JSON from `inferometer detect --json` run on the engine host (for remote engines)")
+	f.StringVar(&o.hardwareFile, "hardware", "", "`file`: hardware JSON written by detect --json on the engine host (for remote engines)")
 	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout (opt-in; read-only)")
 	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
 	f.StringVar(&o.engineName, "engine-name", "", "override the detected engine name (e.g. polystrata when the API reports strata)")
 	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (default: https://api.inferometer.fyi)")
-	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N (0 = profile default)")
-	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile)")
-	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens (0 = profile/model limit)")
-	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile)")
+	f.StringVar(&apiKey, "engine-api-key", "", "bearer API key for the engine endpoint (or env INFEROMETER_ENGINE_API_KEY / INFEROMETER_API_KEY); never uploaded")
+	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N, trimming an explicit --concurrency list too (0 = profile default)")
+	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile); --max-concurrency still trims the list")
+	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens; trims an explicit --depths list too (0 = profile/model limit)")
+	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -600,7 +607,7 @@ func preUploadCheck(run *schema.Run, w io.Writer) {
 // Defaults: flags; else (interactive only) the git checkout of the local engine binary; else the catalog upstream repo.
 // With --yes, git-detected values are used only with --engine-repo auto (never upload unconfirmed data).
 func askSource(in *bufio.Reader, w io.Writer, run *schema.Run, o runOpts, g procinfo.Git) {
-	repo, branch, commit, tag := o.engineRepo, o.engineBranch, o.engineRef, o.engineTag
+	repo, branch, commit, tag := o.engineRepo, o.engineBranch, o.engineCommit, o.engineTag
 	dirty := false
 	useGit := !o.yes || repo == "auto"
 	if repo == "auto" {

@@ -31,6 +31,13 @@ pip install -e '.[build,test]'
 
 Reproducibility depends on the same thread count, dtype and library versions; they are recorded in the pack.
 
+## Client expert flags
+`inferometer refpack build` hides a few expert-only flags from `--help`; they still work:
+- `--uv-bin`: use an existing uv binary instead of downloading the pinned one.
+- `--uv-sha256`: verify the downloaded uv against an override sha256.
+- `--deps`: override the pinned Python dependency set.
+- `--refpacks-src`: use a local refpacks package directory or wheel URL instead of the bundled copy.
+
 ## Tests
 `python -m pytest -q` (uses a randomly initialised tiny GPT-2 and a fake tokenizer; no downloads). Optional smoke test with a real model:
 `python -m refpacks build --model sshleifer/tiny-gpt2 --slug tiny --out /tmp/t.json.zst`.

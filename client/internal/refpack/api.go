@@ -52,7 +52,7 @@ type UploadResponse struct {
 // Upload posts packBytes as a candidate. hc may be nil.
 func Upload(ctx context.Context, hc *http.Client, server, installID string, packBytes []byte) (*UploadResponse, error) {
 	if server == "" {
-		return nil, errors.New("upload is disabled: no server configured (pass --server URL or set INFEROMETER_SERVER)")
+		return nil, errors.New("upload is disabled: no server URL configured")
 	}
 	if len(packBytes) == 0 || len(packBytes) > maxUploadBytes {
 		return nil, fmt.Errorf("pack size %d bytes is outside 1..%d", len(packBytes), maxUploadBytes)

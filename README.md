@@ -40,7 +40,8 @@ can define "correct".
 inferometer run --endpoint http://127.0.0.1:8080 --upload
 
 # engines that need a key
-INFEROMETER_API_KEY=... inferometer run --endpoint http://127.0.0.1:8080
+INFEROMETER_ENGINE_API_KEY=... inferometer run --endpoint http://127.0.0.1:8080
+# or pass --engine-api-key; INFEROMETER_API_KEY still works as an alias
 ```
 
 After each run you're asked for the engine's source repository. If you run a **fork**, paste its URL, so fork results are

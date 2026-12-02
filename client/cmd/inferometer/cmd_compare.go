@@ -37,12 +37,12 @@ type compareOpts struct {
 	cacheDir                                     string
 	ctxSize                                      int
 	// engineChannel selects the engine version channel for every GitHub-release engine ("latest" or
-	// "pinned"); engineRef resolves every engine to one exact tag (implies pinned). engineChannelSet
+	// "pinned"); engineRelease resolves every engine to one exact release tag (implies pinned). engineChannelSet
 	// records whether the user passed the flag explicitly, so the manifest's per-engine channel wins
 	// by default while an explicit flag overrides it.
 	engineChannel    string
 	engineChannelSet bool
-	engineRef        string
+	engineRelease    string
 	// Pre-built reference pack (set by `refpack build --compare`). refPack is a local pack file; refKind is
 	// "file" (scored only when refFileSHA matches the model file) or "base"; refPackID, when set, replaces
 	// fidelity.reference.pack in the written runs (e.g. "local:<sha>"; the server relabels after consensus).
@@ -84,7 +84,7 @@ func init() {
 			"writes one run.json per engine/config (failures included, as data) and prints a comparison table.\n" +
 			"All runs share a session_id.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o.engineChannelSet = cmd.Flags().Changed("engine-channel") || o.engineRef != ""
+			o.engineChannelSet = cmd.Flags().Changed("engine-channel") || o.engineRelease != ""
 			return runCompare(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), o)
 		},
 	}
@@ -92,20 +92,26 @@ func init() {
 	f.StringVar(&o.model, "model", "", "model file (GGUF) or directory (safetensors) (required)")
 	f.StringVar(&o.engines, "engines", "", "comma-separated engine ids or engine names (default: all eligible)")
 	f.StringVar(&o.profile, "profile", "standard", "quick | standard | full | reasoning")
-	f.BoolVar(&o.sweep, "sweep", false, "also run the manifest's flag grid (quick profile) for llama.cpp-family engines")
-	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: $INFEROMETER_BASE_URL/manifest.json)")
+	f.BoolVar(&o.sweep, "flag-sweep", false, "also run the manifest's flag grid (quick profile) for llama.cpp-family engines")
+	f.BoolVar(&o.sweep, "sweep", false, "also run the manifest's flag grid (deprecated alias)")
+	deprecatedFlag(cmd, "sweep", "flag-sweep")
+	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: <server>/manifest.json)")
 	f.StringVar(&o.outDir, "out-dir", "inferometer-compare", "directory for run.json files")
-	f.BoolVar(&o.yes, "yes", false, "do not ask before installing/launching engines")
+	f.BoolVar(&o.yes, "yes", false, "assume yes for every prompt (install/launch, upload, questions)")
 	f.StringToStringVar(&o.engineBin, "engine-bin", nil, "binary path for user-installed engines: id=/path (repeatable)")
 	f.DurationVar(&o.cooldown, "cooldown", 20*time.Second, "pause between engines")
 	f.StringVar(&o.cacheDir, "cache-dir", "", "engine cache directory (default: user cache dir)")
-	f.IntVar(&o.ctxSize, "ctx", 0, "context size for every engine (default: derived from the profile)")
+	f.IntVar(&o.ctxSize, "engine-ctx-size", 0, "context size for every engine (default: derived from the profile)")
+	f.IntVar(&o.ctxSize, "ctx", 0, "context size for every engine (deprecated alias)")
+	deprecatedFlag(cmd, "ctx", "engine-ctx-size")
 	f.StringVar(&o.engineChannel, "engine-channel", "latest", "engine version channel: latest (newest stable release; default for manifest entries without a channel) | pinned (manifest pin)")
-	f.StringVar(&o.engineRef, "engine-ref", "", "resolve every GitHub-release engine to this exact release tag (implies --engine-channel pinned)")
-	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N (0 = profile default)")
-	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile)")
-	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens (0 = profile/model limit)")
-	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile)")
+	f.StringVar(&o.engineRelease, "engine-release", "", "resolve every GitHub-release engine to this exact release tag (implies --engine-channel pinned)")
+	f.StringVar(&o.engineRelease, "engine-ref", "", "resolve every GitHub-release engine to this exact release tag (deprecated alias)")
+	deprecatedFlag(cmd, "engine-ref", "engine-release")
+	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N, trimming an explicit --concurrency list too (0 = profile default)")
+	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile); --max-concurrency still trims the list")
+	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens; trims an explicit --depths list too (0 = profile/model limit)")
+	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	_ = cmd.MarkFlagRequired("model")
 	rootCmd.AddCommand(cmd)
 }
@@ -174,20 +180,13 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 	if channel == "" {
 		channel = manifest.ChannelLatest
 	}
-	if o.engineRef != "" {
+	if o.engineRelease != "" {
 		channel = manifest.ChannelPinned
 	}
 	if channel != manifest.ChannelLatest && channel != manifest.ChannelPinned {
 		return fmt.Errorf("unknown engine channel %q (latest|pinned)", channel)
 	}
-	src := o.manifestSrc
-	if src == "" {
-		if b := os.Getenv("INFEROMETER_BASE_URL"); b != "" {
-			src = strings.TrimRight(b, "/") + "/manifest.json"
-		} else {
-			return errors.New("no manifest: pass --manifest URL|file or set INFEROMETER_BASE_URL")
-		}
-	}
+	src := manifestSource(o.manifestSrc, "")
 	fo := manifest.FetchOptions{ClientVersion: version}
 	if o.key != nil {
 		fo.Key = o.key
@@ -283,8 +282,8 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		}
 	}
 	fmt.Fprintf(w, "Model: %s (%s), context %d, profile %s\n", filepath.Base(o.model), format, ctxSize, o.profile)
-	if o.engineChannelSet || o.engineRef != "" {
-		fmt.Fprintf(w, "Engine channel: %s%s\n", channel, refNote(o.engineRef))
+	if o.engineChannelSet || o.engineRelease != "" {
+		fmt.Fprintf(w, "Engine channel: %s%s\n", channel, refNote(o.engineRelease))
 	} else {
 		fmt.Fprintf(w, "Engine channel: manifest (default %s)\n", manifest.ChannelLatest)
 	}
@@ -303,7 +302,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		return err
 	}
 	session := uuid.NewString()
-	installer := &orchestrator.Installer{CacheDir: o.cacheDir, SystemBin: o.engineBin, Ref: o.engineRef,
+	installer := &orchestrator.Installer{CacheDir: o.cacheDir, SystemBin: o.engineBin, Ref: o.engineRelease,
 		DefaultChannel: manifest.ChannelLatest}
 	if o.engineChannelSet {
 		installer.Channel = channel

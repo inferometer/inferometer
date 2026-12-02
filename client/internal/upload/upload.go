@@ -21,7 +21,7 @@ import (
 )
 
 // ErrDisabled is returned when no server is configured.
-var ErrDisabled = errors.New("upload is disabled: no server configured (pass --server URL or set INFEROMETER_SERVER)")
+var ErrDisabled = errors.New("upload is disabled: no server URL configured")
 
 // Result is what the server returned for a submission.
 type Result struct {

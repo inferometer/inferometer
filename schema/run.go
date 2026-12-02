@@ -334,7 +334,7 @@ type EngineInfo struct {
 	Version string `json:"version,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	// ReleaseDate is the upstream release's publication date (RFC3339 date, YYYY-MM-DD) when the engine was
-	// installed from a resolved GitHub release (latest channel, --engine-ref, or a fallback). It is empty for
+	// installed from a resolved GitHub release (latest channel, --engine-release, or a fallback). It is empty for
 	// pure manifest-pinned installs and local builds, where no release was resolved. Additive metadata: it
 	// does not change schema_version or suite_version.
 	ReleaseDate string `json:"release_date,omitempty"`

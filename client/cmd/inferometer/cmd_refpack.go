@@ -27,13 +27,13 @@ import (
 // refpackOpts are the flags of `inferometer refpack build`. Building a pack is strictly opt-in: nothing in
 // `run` or `compare` ever starts it.
 type refpackOpts struct {
-	model, kind, device, manifestSrc, cacheDir, server, outDir, revision, slug string
-	uvBin, uvSHA, source, engines, profile, hfRepo                             string
-	reusePack                                                                  string
-	dtype, deps                                                                string
-	compare, upload, yes, allowOffload, noChat                                 bool
-	threads                                                                    int
-	deviceSet                                                                  bool
+	model, kind, device, manifestSrc, cacheDir, server, outDir, revision, baseModel string
+	uvBin, uvSHA, source, engines, profile, hfRepo                                  string
+	reusePack                                                                       string
+	dtype, deps                                                                     string
+	compare, upload, yes, allowOffload, noChat                                      bool
+	threads                                                                         int
+	deviceSet                                                                       bool
 	// test hooks
 	key           []byte
 	readyInterval time.Duration
@@ -63,26 +63,35 @@ func init() {
 	f.StringVar(&o.kind, "kind", "", "base | file (default: file for a .gguf, base otherwise)")
 	f.BoolVar(&o.compare, "compare", false, "after building, run comparative mode on the same model with the new pack as reference")
 	f.BoolVar(&o.upload, "upload", false, "upload the pack as a candidate (shows what is sent, asks first unless --yes)")
-	f.BoolVar(&o.yes, "yes", false, "do not ask for confirmation")
+	f.BoolVar(&o.yes, "yes", false, "assume yes for every prompt (install/launch, upload, questions)")
 	f.StringVar(&o.device, "device", "auto", "base packs: auto | cpu | cuda | offload (file packs always use the CPU)")
 	f.StringVar(&o.dtype, "dtype", "", "base packs: float32 | bfloat16 (default: chosen by the preflight plan)")
 	f.StringVar(&o.deps, "deps", "", "base packs: comma-separated Python deps overriding the pinned set, e.g. torch==2.15.0,transformers==5.24.1")
 	f.BoolVar(&o.noChat, "no-chat", false, "base packs: skip the optional chat-template reference pass")
 	f.IntVar(&o.threads, "threads", 0, "CPU threads (default: physical cores)")
 	f.BoolVar(&o.allowOffload, "allow-offload", false, "base packs: allow very slow disk offload when RAM and VRAM are too small")
-	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: $INFEROMETER_BASE_URL/manifest.json)")
+	f.StringVar(&o.manifestSrc, "manifest", "", "signed manifest URL or file (default: <server>/manifest.json)")
 	f.StringVar(&o.cacheDir, "cache-dir", "", "cache directory (default: user cache dir)")
-	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (default: https://api.inferometer.fyi)")
+	f.StringVar(&o.server, "server", "", "Inferometer server base URL for the manifest and --upload (default: https://api.inferometer.fyi)")
 	f.StringVar(&o.outDir, "out-dir", "inferometer-refpack", "output directory for the pack and compare runs")
 	f.StringVar(&o.revision, "revision", "", "base packs: HF revision (commit sha) to pin")
-	f.StringVar(&o.slug, "slug", "", "model slug (default: derived from --model)")
+	f.StringVar(&o.baseModel, "base-model", "", "canonical base model slug, e.g. qwen3.6-35b-a3b (default: derived from --model)")
+	f.StringVar(&o.baseModel, "slug", "", "model slug (deprecated alias)")
+	deprecatedFlag(b, "slug", "base-model")
 	f.StringVar(&o.hfRepo, "hf-repo", "", "base packs from a local directory: the HF repo id to record")
 	f.StringVar(&o.reusePack, "reuse-pack", "", "base packs: annotate and upload an existing .json.zst instead of rebuilding (needs --hf-repo)")
 	f.StringVar(&o.uvBin, "uv-bin", "", "use this uv binary instead of downloading the pinned one")
 	f.StringVar(&o.uvSHA, "uv-sha256", "", "sha256 to verify the downloaded uv against (overrides the built-in pin)")
 	f.StringVar(&o.source, "refpacks-src", "", "refpacks Python package: directory or wheel URL (default: $INFEROMETER_REFPACKS_SRC or <binary dir>/refpacks)")
-	f.StringVar(&o.engines, "engines", "", "--compare: comma-separated engine ids (default: ask)")
-	f.StringVar(&o.profile, "profile", "quick", "--compare: quick | standard | full")
+	f.StringVar(&o.engines, "compare-engines", "", "--compare: comma-separated engine ids or names (default: ask)")
+	f.StringVar(&o.engines, "engines", "", "--compare: comma-separated engine ids (deprecated alias)")
+	deprecatedFlag(b, "engines", "compare-engines")
+	f.StringVar(&o.profile, "compare-profile", "quick", "--compare: quick | standard | full")
+	f.StringVar(&o.profile, "profile", "quick", "--compare: quick | standard | full (deprecated alias)")
+	deprecatedFlag(b, "profile", "compare-profile")
+	for _, name := range []string{"uv-bin", "uv-sha256", "deps", "refpacks-src"} {
+		hiddenFlag(b, name)
+	}
 	_ = b.MarkFlagRequired("model")
 	root.AddCommand(b)
 	rootCmd.AddCommand(root)
@@ -105,7 +114,7 @@ func looksLikeRepoID(s string) bool {
 var hexRevisionDir = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 // basePackSlug derives a model slug for a base pack. A local HF snapshot directory is named after the
-// commit hash, not the model, so it cannot supply a slug: use --slug or --hf-repo instead of publishing
+// commit hash, not the model, so it cannot supply a slug: use --base-model or --hf-repo instead of publishing
 // a `<sha>@1` pack.
 func basePackSlug(model, hfRepo string, isRepo bool) (string, error) {
 	if isRepo {
@@ -116,7 +125,7 @@ func basePackSlug(model, hfRepo string, isRepo bool) (string, error) {
 	}
 	base := filepath.Base(strings.TrimSuffix(model, string(filepath.Separator)))
 	if hexRevisionDir.MatchString(base) {
-		return "", fmt.Errorf("local HF snapshot directory %q is named by revision, not model; pass --slug (or --hf-repo owner/name)", base)
+		return "", fmt.Errorf("local HF snapshot directory %q is named by revision, not model; pass --base-model (or --hf-repo owner/name)", base)
 	}
 	return fileSlug(strings.ToLower(base)), nil
 }
@@ -128,14 +137,8 @@ func confirm(in *bufio.Reader, w io.Writer, q string) bool {
 	return l == "y" || l == "yes"
 }
 
-func loadManifest(ctx context.Context, src string, key []byte) (*manifest.Manifest, error) {
-	if src == "" {
-		if b := os.Getenv("INFEROMETER_BASE_URL"); b != "" {
-			src = strings.TrimRight(b, "/") + "/manifest.json"
-		} else {
-			return nil, errors.New("no manifest: pass --manifest URL|file or set INFEROMETER_BASE_URL")
-		}
-	}
+func loadManifest(ctx context.Context, src, server string, key []byte) (*manifest.Manifest, error) {
+	src = manifestSource(src, server)
 	fo := manifest.FetchOptions{ClientVersion: version}
 	if key != nil {
 		fo.Key = key
@@ -196,7 +199,7 @@ func buildFileKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 	if err != nil || fi.IsDir() {
 		return fmt.Errorf("--kind file needs a GGUF file: %s", filepath.Base(o.model))
 	}
-	m, err := loadManifest(ctx, o.manifestSrc, o.key)
+	m, err := loadManifest(ctx, o.manifestSrc, o.server, o.key)
 	if err != nil {
 		return err
 	}
@@ -225,7 +228,7 @@ func buildFileKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 		return err
 	}
 	fmt.Fprintf(w, "file sha256 %s\n", sha)
-	slug := o.slug
+	slug := o.baseModel
 	if slug == "" {
 		slug = modelSlug(o.model)
 	}
@@ -328,7 +331,7 @@ func buildBaseKind(ctx context.Context, in *bufio.Reader, stdin io.Reader, w io.
 	if src == "" {
 		return errors.New("cannot find the refpacks package: pass --refpacks-src <dir|wheel URL> or set INFEROMETER_REFPACKS_SRC")
 	}
-	slug := o.slug
+	slug := o.baseModel
 	if slug == "" {
 		var err error
 		if slug, err = basePackSlug(o.model, o.hfRepo, isRepo); err != nil {
@@ -471,7 +474,7 @@ func maybeUpload(ctx context.Context, in *bufio.Reader, w io.Writer, o refpackOp
 	}
 	server := serverURL(o.server)
 	if server == "" {
-		return errors.New("upload is disabled: no server configured (pass --server URL or set INFEROMETER_SERVER)")
+		return errors.New("upload is disabled: no server URL configured")
 	}
 	if err := refpack.CheckPrivacy(data); err != nil {
 		return err

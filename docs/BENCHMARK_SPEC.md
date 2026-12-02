@@ -689,6 +689,8 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
 
 ## 11. Comparative mode (`inferometer compare --model PATH`)
 
+- The signed manifest defaults to `<server>/manifest.json`; `--manifest` overrides it. `<server>` is `--server` where the
+  command has it, else `INFEROMETER_SERVER` (or its older alias `INFEROMETER_BASE_URL`), else the public server.
 - The model format decides which engines are eligible:
   | Format | Engines |
   |---|---|
@@ -721,13 +723,14 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   manifest that sets `bin_path` (e.g. `build/bin`) keeps the archive layout; `into` optionally names a sub directory for an asset.
   `ready.http_get` is a path (`/health`).
 - **Version channel.** `install.channel` is `latest` (default) or `pinned`; `compare` exposes `--engine-channel latest|pinned`
-  and `--engine-ref <tag>`. For `latest` the client asks the GitHub releases API for the newest **non-prerelease, non-draft**
+  and `--engine-release <tag>`. For `latest` the client asks the GitHub releases API for the newest **non-prerelease, non-draft**
   release of `install.repo`, selects each platform asset by `pattern` (per asset) or `asset_pattern` (engine default) — a
   template with `{tag}`, `{version}`, `{os}`, `{arch}`, `*` wildcards, an exact name, or a regular expression prefixed `re:` —
   and verifies what it downloads. The release's published checksum file is preferred; otherwise the API asset digest, then the
   API size, is checked. Redirects are restricted to GitHub's release hosts and unexpected ones fail closed. Resolution is cached
   per repository for the session (six engines do not hammer the API) and `GITHUB_TOKEN` is used when present.
-  `--engine-ref` resolves one exact tag and never falls back. Every `latest` run records the resolved tag/version in
+  `--engine-release` resolves one exact tag and never falls back (the older `--engine-ref` is a hidden deprecated alias for
+  one release). Every `latest` run records the resolved tag/version in
   `engine.version` and `engine.source_tag` (and `engine.commit`/`source_ref` when the API exposes the tag commit), plus the
   release's publication date in `engine.release_date` (RFC3339 date, `YYYY-MM-DD`); the audit-only
   `provenance.manifest.engine` records `channel`, `resolved_tag`, `resolved_version`, `checksum_source` and any `fallback`.
@@ -789,8 +792,9 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   requires, or paired a model with an engine that cannot run that architecture). Clients never emit this class. It is
   recorded for audit and stays visible on the run page, but those runs are excluded from the support matrix, failure
   counts and any engine reliability verdict; they are not evidence about engine support.
-- `--sweep`: for llama.cpp-family engines, run a small flag grid (flash attention on/off, KV q8_0 vs f16, ubatch
-  512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile.
+- `--flag-sweep`: for llama.cpp-family engines, run a small flag grid (flash attention on/off, KV q8_0 vs f16, ubatch
+  512/2048, full offload vs MoE-experts-on-CPU when VRAM is short), each with the `quick` profile. The older
+  `--sweep` is a hidden deprecated alias for one release.
 - **Sweep restrictions (suite 1.6).** `--max-concurrency N`, `--concurrency 1,2,4`, `--depths 0,4k,16k`
   and `--max-context N` apply to every engine. `--max-context` also caps the context size used to launch
   engines when it is lower than the profile-derived context (the cap is printed). All four are recorded

@@ -68,7 +68,7 @@ type Engine struct {
 	Ready   Ready             `json:"ready"`
 	Formats []string          `json:"formats"` // gguf | safetensors | exl2 | exl3
 	FlagMap map[string]string `json:"flag_map,omitempty"`
-	Grid    []Axis            `json:"grid,omitempty"` // --sweep flag grid (llama.cpp family)
+	Grid    []Axis            `json:"grid,omitempty"` // --flag-sweep grid (llama.cpp family)
 }
 
 // Setup kinds. A client that does not know a kind fails that engine (install_failed) instead of rejecting the manifest.

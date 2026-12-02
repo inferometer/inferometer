@@ -32,8 +32,13 @@ func selectManifestRefPack(ctx context.Context, env *runner.Env) {
 	}
 	src := strings.TrimSpace(os.Getenv("MANIFEST_SRC"))
 	if src == "" {
-		if b := strings.TrimSpace(os.Getenv("INFEROMETER_BASE_URL")); b != "" {
-			src = strings.TrimRight(b, "/") + "/manifest.json"
+		// INFEROMETER_BASE_URL is the older name for INFEROMETER_SERVER.
+		base := strings.TrimSpace(os.Getenv("INFEROMETER_SERVER"))
+		if base == "" {
+			base = strings.TrimSpace(os.Getenv("INFEROMETER_BASE_URL"))
+		}
+		if base != "" {
+			src = strings.TrimRight(base, "/") + "/manifest.json"
 		}
 	}
 	if src == "" {

@@ -38,7 +38,7 @@ type ReleaseResolver struct {
 // ReleasePlan is a resolved, verified install plan.
 type ReleasePlan struct {
 	Channel        string
-	Ref            string // explicit --engine-ref, if any
+	Ref            string // explicit --engine-release, if any
 	Repo           string
 	Tag            string
 	Version        string // tag without a leading "v"
@@ -257,7 +257,7 @@ func (r *ReleaseResolver) latestRelease(ctx context.Context, repo string) (*ghRe
 	return best, nil
 }
 
-// tagRelease returns one explicit release (--engine-ref). A prerelease is allowed because the user
+// tagRelease returns one explicit release (--engine-release). A prerelease is allowed because the user
 // asked for it by name; a draft is not, because its assets are not downloadable.
 func (r *ReleaseResolver) tagRelease(ctx context.Context, repo, tag string) (*ghRelease, error) {
 	if tag == "" {

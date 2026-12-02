@@ -96,7 +96,8 @@ func parseEngineFlags(a adapters.Adapter, name, cmd string) (map[string]any, map
 	return a.ParseFlags(cmd)
 }
 
-// authTransport adds a bearer API key (INFEROMETER_API_KEY or --api-key) to engine requests.
+// authTransport adds a bearer API key (run --engine-api-key, INFEROMETER_ENGINE_API_KEY or its older
+// alias INFEROMETER_API_KEY) to engine requests.
 type authTransport struct {
 	key  string
 	base http.RoundTripper
@@ -112,16 +113,27 @@ func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 var apiKey string
 
+// engineAPIKeyEnv reads the engine endpoint key: INFEROMETER_ENGINE_API_KEY, then the older
+// INFEROMETER_API_KEY alias.
+func engineAPIKeyEnv() string {
+	if v := strings.TrimSpace(os.Getenv("INFEROMETER_ENGINE_API_KEY")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("INFEROMETER_API_KEY"))
+}
+
 func init() {
-	// Default stays empty so the key is never echoed in --help output.
+	// --api-key was a global flag before it became `run --engine-api-key`; keep it working for one release.
 	rootCmd.PersistentFlags().StringVar(&apiKey, "api-key", "",
-		"bearer API key for the engine endpoint (or env INFEROMETER_API_KEY); never uploaded")
+		"bearer API key for the engine endpoint (deprecated alias)")
+	_ = rootCmd.PersistentFlags().MarkDeprecated("api-key", "use run --engine-api-key")
+	_ = rootCmd.PersistentFlags().MarkHidden("api-key")
 	rootCmd.SilenceUsage = true // runtime errors should not dump usage
 }
 
 func engineHTTPClient() *http.Client {
 	if apiKey == "" {
-		apiKey = os.Getenv("INFEROMETER_API_KEY")
+		apiKey = engineAPIKeyEnv()
 	}
 	if apiKey == "" {
 		return &http.Client{}
