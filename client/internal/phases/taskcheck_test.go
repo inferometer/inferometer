@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/runner"
@@ -422,6 +423,35 @@ func TestTasksRunAccounting(t *testing.T) {
 		if it.TruncatedRetry {
 			t.Errorf("item %s/%d was retried without a truncation: %+v", it.Family, it.Index, it)
 		}
+	}
+}
+
+// If P7 runs out of budget it must keep the completed items but mark the run incomplete, so the server
+// withholds families whose seeded items never ran.
+func TestTasksRunCapStopMarksIncomplete(t *testing.T) {
+	clk := &fakeClock{t: time.Now()}
+	def := runner.Profiles(schema.ProfileQuick)
+	pl := runner.NewPlanner(clk, def)
+	pl.BeginPhase(runner.P7)
+	clk.Advance(def.Cap + time.Second)
+	env := &runner.Env{
+		Adapter: &fakeEngine{}, Clock: clk, Run: &schema.Run{Complete: true, Profile: schema.ProfileQuick, SuiteVersion: schema.SuiteVersion},
+		RunID: "tasks-cap", Planner: pl, Profile: def, Slots: 2,
+	}
+	if err := (Tasks{}).Run(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Run.Complete {
+		t.Fatal("a cap-truncated task suite stayed complete")
+	}
+	found := false
+	for _, w := range env.Run.Hardware.DetectionWarnings {
+		if strings.Contains(w, "tasks: cap reached") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cap stop not recorded: %v", env.Run.Hardware.DetectionWarnings)
 	}
 }
 

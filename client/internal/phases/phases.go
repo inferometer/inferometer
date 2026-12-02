@@ -104,9 +104,11 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 	// wins, so an interrupt or the hard cap cancels the request in flight.
 	pctx, cancel := runner.HardCapContext(ctx, env.Planner, oracleGrace)
 	defer cancel()
-	// The manifest/refpack download is setup, not oracle measurement: it uses the parent context so it
-	// is not charged to P6's budget (and a phase-only deadline cannot abort it half way).
+	// The manifest/refpack download is setup, not measurement: use the parent context and pause the planner's
+	// clock so a slow network cannot consume the hard cap that the actual run still needs.
+	env.Planner.Pause()
 	selectManifestRefPack(ctx, env)
+	env.Planner.Resume()
 	caps := env.Adapter.Capabilities()
 	ps := oracle.Prompts()
 	fid := &schema.Fidelity{}
@@ -223,9 +225,10 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 const oracleGrace = 30 * time.Second
 
 // oracleStopped reports whether P6 must stop starting new requests: the parent context was cancelled,
-// the hard-cap context expired, or the hard cap was reached. The ordinary phase budget does not stop P6.
+// the hard-cap context expired, or the planner's reserve-aware cap leaves no room. P6 may finish the
+// request in flight (the context is bounded by the hard cap), but it must not eat the P3b/P4 reserve.
 func oracleStopped(ctx, pctx context.Context, env *runner.Env) bool {
-	return ctx.Err() != nil || pctx.Err() != nil || env.Planner.HardCapReached()
+	return ctx.Err() != nil || pctx.Err() != nil || env.Planner.CapReached()
 }
 
 // ReferencePack is a local path or http(s) URL of a reference pack (refpacks/FORMAT.md) for the base
@@ -252,7 +255,10 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) 
 		if c[0] == "" {
 			continue
 		}
+		// Download/cache verification is setup, not measured work: it must not shrink the hard cap.
+		env.Planner.Pause()
 		p, err := kld.Load(ctx, c[0], cache, c[1])
+		env.Planner.Resume()
 		if err != nil {
 			slog.Warn("reference pack unavailable", "err", err)
 			continue
@@ -264,7 +270,7 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity) 
 		return
 	}
 	res, err := kld.Score(ctx, env.Adapter, pack, kld.Options{
-		Stop:     func() bool { return env.Planner.HardCapReached() },
+		Stop:     func() bool { return env.Planner.CapReached() },
 		Progress: func(done, total int) { env.Emit("item", "reference kld", "", done, total) },
 	})
 	if err != nil {
@@ -340,8 +346,13 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	done := 0
 	sem := make(chan struct{}, slots)
 	var wg sync.WaitGroup
+	stopped := false
 	for i, it := range items {
-		if ctx.Err() != nil || env.Planner.CapReached() {
+		if ctx.Err() != nil {
+			break
+		}
+		if env.Planner.CapReached() {
+			stopped = true
 			break
 		}
 		sem <- struct{}{}
@@ -391,6 +402,14 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 		return out.Items[a].Index < out.Items[b].Index
 	})
 	env.Run.Tasks = out
+	if stopped {
+		// P7 is the last phase: stopping here means the run has no budget for the remaining items. Keep the
+		// completed task items and publish the run as incomplete, so the server can withhold unseeded families.
+		env.Run.Complete = false
+		msg := "tasks: cap reached before all items ran; task suite incomplete"
+		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
+		slog.Info(msg)
+	}
 	return ctx.Err()
 }
 

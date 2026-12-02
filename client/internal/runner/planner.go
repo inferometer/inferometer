@@ -22,6 +22,10 @@ var errCapPartial = fmt.Errorf("%w (after partial item)", ErrCap)
 // ErrEngineDead is returned after repeated consecutive request failures.
 var ErrEngineDead = errors.New("runner: engine failing repeatedly")
 
+// ErrPartial is a soft phase failure: the run has usable measurements and is uploadable with complete=false.
+// It is distinct from a fatal error so the upload path can continue while compare still records a failure.
+var ErrPartial = errors.New("runner: one or more phases failed")
+
 // Item is one schedulable unit of work (BENCHMARK_SPEC §10): a test with required/optional + priority.
 type Item struct {
 	ID    string
@@ -55,6 +59,11 @@ type Planner struct {
 	pp0, tg0 float64 // rate at depth 0, tokens/s
 	sPP, sTG float64 // linear decay per token of depth
 	overhead time.Duration
+
+	// paused accumulates time spent on setup that must not count against the measurement budget
+	// (reference-pack download/verification). pauseAt is non-zero while a pause is open.
+	paused  time.Duration
+	pauseAt time.Time
 }
 
 const rateFloor = 0.05
@@ -66,7 +75,32 @@ func NewPlanner(clk Clock, def ProfileDef) *Planner {
 	}
 }
 
-func (p *Planner) Elapsed() time.Duration { return p.clk.Now().Sub(p.start) }
+func (p *Planner) Elapsed() time.Duration {
+	e := p.clk.Now().Sub(p.start) - p.paused
+	if !p.pauseAt.IsZero() {
+		e -= p.clk.Now().Sub(p.pauseAt)
+	}
+	if e < 0 {
+		return 0
+	}
+	return e
+}
+
+// Pause stops the measurement clock for setup that is not part of the run's budget (for example a
+// reference-pack download). Resume is idempotent and safe when no pause is open.
+func (p *Planner) Pause() {
+	if p.pauseAt.IsZero() {
+		p.pauseAt = p.clk.Now()
+	}
+}
+
+func (p *Planner) Resume() {
+	if p.pauseAt.IsZero() {
+		return
+	}
+	p.paused += p.clk.Now().Sub(p.pauseAt)
+	p.pauseAt = time.Time{}
+}
 
 // ReserveTail holds d of the hard cap for the risky tail phases. It never affects the tail itself:
 // the reserve is released as soon as P3b or P4 begins.

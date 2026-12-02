@@ -672,6 +672,8 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
    `prompt_tokens / pp_est(depth) + gen_tokens / tg_est(depth)`, where depth decay is modeled as linear and refined after each measurement.
 3. Required items always run unless predicted to exceed 2× the phase budget. Those are skipped with `skipped: budget`.
    Optional items run in priority order while there is budget left. Leftover budget rolls into the next phase.
+   If a Required headline test still ends as an `error` skip, the run remains uploadable but is marked
+   `complete:false` with a warning: the comparison's backbone did not run.
 4. The task phase computes `items_per_family = clamp(floor(budget / mean_item_cost / n_families), 8, 40)`.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
 6. Every skip is recorded so the server only compares tests that ran.

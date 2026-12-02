@@ -109,6 +109,9 @@ type runOpts struct {
 	engineTag                                string
 	engineName                               string
 	engineLocal, hardwareFile                string
+	// partialAsError makes a soft phase failure return ErrPartial to the caller (compare uses it to record
+	// a failure); the regular run path uploads the complete=false run instead.
+	partialAsError bool
 	// adapter, when non-nil, is the already-resolved engine adapter (compare: the manifest entry's catalog
 	// profile). Detection is skipped entirely.
 	adapter adapters.Adapter
@@ -555,7 +558,10 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 			}
 		}
 	}
-	if rerr != nil && !errors.Is(rerr, runner.ErrCap) {
+	if rerr != nil && !errors.Is(rerr, runner.ErrCap) && !errors.Is(rerr, runner.ErrPartial) {
+		return rerr
+	}
+	if errors.Is(rerr, runner.ErrPartial) && o.partialAsError {
 		return rerr
 	}
 	if o.upload && !o.noUpload {

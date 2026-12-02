@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -210,6 +212,33 @@ func TestEngineSlotLimit(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("warnings = %v", run.Hardware.DetectionWarnings)
+	}
+}
+
+// A failed depth (an engine limit, not the hard cap) must still upload: complete=false, no fatal error,
+// and the accuracy phases stay in the document.
+func TestDepthFailureKeepsRunUploadable(t *testing.T) {
+	f, clk := newFake(3000, 80, 65536, 8)
+	f.native = true
+	f.failReq = func(r adapters.GenRequest) error {
+		if r.MaxTokens == 128 && len(r.Prompt) > 8000 {
+			return errors.New("engine rejected the deep context")
+		}
+		return nil
+	}
+	r := New(Config{Adapter: f, Profile: schema.ProfileStandard, Clock: clk, RunID: "depth-fail"})
+	run, err := r.Run(context.Background())
+	if err != nil && !errors.Is(err, ErrPartial) {
+		t.Fatalf("a depth failure must remain uploadable: %v", err)
+	}
+	if run.Complete {
+		t.Fatal("a failed depth must mark the run incomplete")
+	}
+	if len(run.Perf) == 0 {
+		t.Fatal("soft depth failure lost the perf data")
+	}
+	if len(run.Hardware.DetectionWarnings) == 0 {
+		t.Fatal("depth failure was not recorded as a warning")
 	}
 }
 

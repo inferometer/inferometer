@@ -159,8 +159,10 @@ loop:
 			run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, id+": "+err.Error())
 		}
 	}
+	// A soft phase failure leaves Complete=false but keeps the run uploadable. Return ErrPartial so callers
+	// (compare's failure classifier) see that something failed, while the upload path treats it as non-fatal.
 	if !run.Complete && runErr == nil {
-		runErr = errors.New("one or more phases failed")
+		runErr = ErrPartial
 	}
 	run.DurationS = c.Clock.Now().Sub(start).Seconds()
 	b := busy.Busy().Seconds()

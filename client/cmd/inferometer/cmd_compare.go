@@ -344,7 +344,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
 				baseModel: id.BaseModel, quant: id.Quant, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
-				maxContext: o.maxContext, depths: o.depths}
+				maxContext: o.maxContext, depths: o.depths, partialAsError: true}
 			os.Remove(out)
 			ran = true
 			return runBenchmark(ctx, nil, w, ro)

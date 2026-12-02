@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -267,10 +268,42 @@ func (PerfPhase) Run(ctx context.Context, e *Env) error {
 	if err != nil {
 		return err
 	}
+	// A skipped/errored Required headline test means the run did not measure the comparison's backbone.
+	// Keep it uploadable with complete=false (and a warning), but never let an all-pp-failed run look complete.
+	for _, it := range runnable {
+		if !it.Required {
+			continue
+		}
+		for _, test := range it.Tests {
+			if requiredPerfFailed(e.Run.Perf[start:], test) {
+				e.Run.Complete = false
+				msg := fmt.Sprintf("perf: required test %s did not produce a measurement", test)
+				e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, msg)
+				slog.Info(msg)
+			}
+		}
+	}
 	if noUsablePerf(e.Run.Perf[start:]) {
 		return errNoUsablePerf
 	}
 	return nil
+}
+
+// requiredPerfFailed reports a Required test whose only record is an "error" skip. A context/budget skip
+// is a planned omission (and the cap path already marks the run incomplete), not an engine failure.
+func requiredPerfFailed(results []schema.PerfResult, test string) bool {
+	for _, p := range results {
+		if p.Test != test {
+			continue
+		}
+		if p.Skipped == nil {
+			return false
+		}
+		if *p.Skipped == schema.SkipError {
+			return true
+		}
+	}
+	return false
 }
 
 // DepthPhase (P3b) runs the deep-context tests after the accuracy phases. It is an ascending

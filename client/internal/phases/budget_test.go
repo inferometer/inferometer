@@ -154,6 +154,37 @@ func TestOracleIgnoresPhaseBudget(t *testing.T) {
 	}
 }
 
+// P6 must leave the P3b/P4 tail reserve alone: once the reserve-aware cap is reached it starts no new
+// oracle request, even though the hard cap is still open.
+func TestOracleStopsAtTailReserve(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(0, 0)}
+	def := runner.Profiles(schema.ProfileQuick)
+	pl := runner.NewPlanner(clk, def)
+	pl.ReserveTail(def.Cap / 2)
+	pl.BeginPhase(runner.P6)
+	clk.Advance(def.Cap/2 + time.Second) // inside the reserve, before the hard cap
+	a := &blockingAdapter{started: make(chan struct{})}
+	env := &runner.Env{Adapter: a, Clock: clk, Run: &schema.Run{Complete: true}, RunID: "oracle-reserve", Planner: pl, Profile: def}
+	done := make(chan error, 1)
+	go func() { done <- Oracle{}.Run(context.Background(), env) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("oracle: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("oracle did not stop at the tail reserve")
+	}
+	select {
+	case <-a.started:
+		t.Fatal("oracle started a request inside the tail reserve")
+	default:
+	}
+	if !env.Run.Complete {
+		t.Fatal("stopping at the planned reserve must not mark the run incomplete")
+	}
+}
+
 // At the hard cap P6 starts no new request and records why instead of silently producing fidelity with
 // no oracle outputs.
 func TestOracleStopsAtHardCap(t *testing.T) {

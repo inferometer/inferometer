@@ -55,9 +55,9 @@ func TestMeasureRepsRequestFailureIsNotCap(t *testing.T) {
 	}
 }
 
-// A single failed perf request is recorded as an item-level error skip; the run stays complete and is
-// uploaded with the rest of the measurements.
-func TestSinglePerfRequestFailureKeepsRunComplete(t *testing.T) {
+// A single failed Required perf request is recorded as an item-level error skip. The run remains
+// uploadable (no fatal error), but complete=false because the headline test did not run.
+func TestSingleRequiredPerfFailureMarksIncompleteButUploads(t *testing.T) {
 	f, clk := newFake(3000, 80, 65536, 8)
 	f.native = true
 	var failed atomic.Bool
@@ -69,11 +69,11 @@ func TestSinglePerfRequestFailureKeepsRunComplete(t *testing.T) {
 	}
 	r := New(Config{Adapter: f, Profile: schema.ProfileQuick, Clock: clk, RunID: "perf-error"})
 	run, err := r.Run(context.Background())
-	if err != nil {
-		t.Fatalf("a single failed perf item must not fail the run: %v", err)
+	if err != nil && !errors.Is(err, ErrPartial) {
+		t.Fatalf("a single failed perf item must remain uploadable: %v", err)
 	}
-	if !run.Complete {
-		t.Fatal("run marked incomplete after one failed perf item")
+	if run.Complete {
+		t.Fatal("a failed Required pp512 must mark the run incomplete (uploadable, but complete=false)")
 	}
 	pp := perfByTest(run)["pp512"]
 	if pp.Skipped == nil || *pp.Skipped != schema.SkipError {
