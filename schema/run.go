@@ -45,6 +45,9 @@ const (
 const (
 	ModeRun     Mode = "run"
 	ModeCompare Mode = "compare"
+	// ModePelican is the single-prompt SVG canary. It is a submission so it has an ID, hardware and timing, but
+	// it is not a benchmark run: it has no perf/concurrency/task sweep and is excluded from rankings.
+	ModePelican Mode = "pelican"
 )
 
 type Profile string
@@ -55,6 +58,8 @@ const (
 	ProfileFull     Profile = "full"
 	// ProfileReasoning keeps the engine's thinking/reasoning controls enabled (P-09).
 	ProfileReasoning Profile = "reasoning"
+	// ProfilePelican is the profile of a ModePelican canary.
+	ProfilePelican Profile = "pelican"
 )
 
 // SkipReason values (BENCHMARK_SPEC §6, §10).
@@ -118,11 +123,13 @@ type Run struct {
 	Concurrency []ConcurrencyResult `json:"concurrency"`
 	// ConcurrencyPlan and DepthPlan record the memory preflight and the staircase decision for every
 	// level/depth, so a skipped or failed sweep is explainable (suite 1.6, BENCHMARK_SPEC §6.3, §6.4).
-	ConcurrencyPlan  []ConcurrencyPlan `json:"concurrency_plan,omitempty"`
-	DepthPlan        []DepthPlan       `json:"depth_plan,omitempty"`
-	Scenarios        []ScenarioResult  `json:"scenarios"`
-	Fidelity         *Fidelity         `json:"fidelity,omitempty"`
-	Tasks            *Tasks            `json:"tasks,omitempty"`
+	ConcurrencyPlan []ConcurrencyPlan `json:"concurrency_plan,omitempty"`
+	DepthPlan       []DepthPlan       `json:"depth_plan,omitempty"`
+	Scenarios       []ScenarioResult  `json:"scenarios"`
+	Fidelity        *Fidelity         `json:"fidelity,omitempty"`
+	Tasks           *Tasks            `json:"tasks,omitempty"`
+	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
+	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
 	Skips            []Skip            `json:"skips"`
 	Failure          *Failure          `json:"failure"`

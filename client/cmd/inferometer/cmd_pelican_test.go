@@ -3,6 +3,9 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/inferometer/inferometer/schema"
 )
 
 func TestExtractSVG(t *testing.T) {
@@ -40,5 +43,29 @@ func TestGenRequestPelican(t *testing.T) {
 	}
 	if r.MaxTokens != 123 || r.Seed == nil || *r.Seed != 7 || r.TopK != 1 || !r.NoCache || !r.DisableThinking {
 		t.Fatalf("request = %+v", r)
+	}
+}
+
+func TestPelicanRunIsValidCanary(t *testing.T) {
+	report := pelicanReport{
+		Client:   schema.ClientInfo{Version: "test", OS: "linux", Arch: "amd64"},
+		Hardware: schema.Hardware{Source: schema.HardwareLocal, CPU: schema.CPU{Model: "test cpu", Cores: 8, Threads: 16}, RAM: schema.RAM{TotalGB: 64}, GPUs: []schema.GPU{{Name: "AMD Radeon RX 9070 XT", Vendor: "amd"}}, OS: schema.OSInfo{Name: "Linux"}},
+		Engine:   schema.EngineInfo{Name: "llama.cpp", Version: "b12939", Backend: "vulkan", NCtx: 16384, Slots: 4},
+		Model:    schema.ModelInfo{Evidence: schema.ModelEvidence{FileName: "model.gguf"}},
+		Prompt:   schema.PelicanPrompt,
+		Result:   pelicanResult{WallS: 12.5, TTFTMS: 300, PromptTokens: 74, CompletionTokens: 1200, ReasoningTokens: 800, TokensPerSecond: 20, OverallTPS: 18, SVG: "<svg/>", SVGBytes: 6, ValidSVG: true, FinishReason: "stop"},
+	}
+	r := pelicanRun(report, pelicanOpts{maxTokens: 16384, seed: 1, temperature: 0}, time.Now().Add(-13*time.Second))
+	if r.Mode != schema.ModePelican || r.Profile != schema.ProfilePelican || r.Pelican == nil {
+		t.Fatalf("run is not a pelican canary: %+v", r)
+	}
+	if r.Pelican.WallS != 12.5 || r.Pelican.CompletionTokens != 1200 || r.Pelican.MaxTokens != 16384 {
+		t.Fatalf("pelican result = %+v", r.Pelican)
+	}
+	if len(r.Perf) != 0 || len(r.Concurrency) != 0 || len(r.Scenarios) != 0 {
+		t.Fatal("pelican run must not carry benchmark sections")
+	}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("pelican run rejected: %v", err)
 	}
 }

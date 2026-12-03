@@ -18,8 +18,8 @@ import (
 
 // Enum lists, exported for docs, JSON Schema and other modules.
 var (
-	ValidModes          = []Mode{ModeRun, ModeCompare}
-	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning}
+	ValidModes          = []Mode{ModeRun, ModeCompare, ModePelican}
+	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning, ProfilePelican}
 	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
@@ -190,13 +190,28 @@ func (r *Run) Validate() error {
 		v.add("cache_buster", "must be nonce or empty, got %q", r.CacheBuster)
 	}
 	if !containsMode(r.Mode) {
-		v.add("mode", "must be one of run|compare, got %q", r.Mode)
+		v.add("mode", "must be one of run|compare|pelican, got %q", r.Mode)
 	}
 	if !containsProfile(r.Profile) {
-		v.add("profile", "must be one of quick|standard|full|reasoning, got %q", r.Profile)
+		v.add("profile", "must be one of quick|standard|full|reasoning|pelican, got %q", r.Profile)
 	}
 	if r.Mode == ModeCompare && (r.SessionID == nil || *r.SessionID == "") {
 		v.add("session_id", "required when mode is compare")
+	}
+	if r.Mode == ModePelican {
+		if r.Profile != ProfilePelican {
+			v.add("profile", "must be pelican when mode is pelican, got %q", r.Profile)
+		}
+		if r.Pelican == nil {
+			v.add("pelican", "required when mode is pelican")
+		} else {
+			r.Pelican.validate(v)
+		}
+		if len(r.Perf) > 0 || len(r.Concurrency) > 0 || len(r.Scenarios) > 0 {
+			v.add("mode", "a pelican canary must not carry perf, concurrency or scenarios")
+		}
+	} else if r.Pelican != nil {
+		v.add("pelican", "only allowed when mode is pelican")
 	}
 	if r.Client.Version == "" {
 		v.add("client.version", "required")
@@ -368,7 +383,7 @@ func (r *Run) Validate() error {
 			}
 		}
 	}
-	if len(r.Perf) == 0 && r.Failure == nil {
+	if len(r.Perf) == 0 && r.Failure == nil && r.Mode != ModePelican {
 		v.add("perf", "must not be empty unless failure is set")
 	}
 

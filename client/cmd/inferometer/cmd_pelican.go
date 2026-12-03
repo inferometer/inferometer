@@ -21,18 +21,18 @@ import (
 	"github.com/inferometer/inferometer/client/internal/buildinfo"
 	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
 )
 
-const pelicanPrompt = `Create a single self-contained SVG (viewBox 0 0 512 512) of a pelican riding a unicycle. ` +
-	`Use only SVG shapes, paths and text. No external images, no scripts, no HTML, no CSS imports. ` +
-	`Return only the SVG code.`
+const pelicanPrompt = schema.PelicanPrompt
 
 type pelicanOpts struct {
 	endpoint, model, engineName, hardwareFile, out string
+	server                                         string
 	maxTokens, seed                                int
 	temperature                                    float64
-	disableThinking, jsonOut                       bool
+	disableThinking, jsonOut, upload               bool
 	timeout                                        time.Duration
 }
 
@@ -70,7 +70,8 @@ func pelicanCmd() *cobra.Command {
 		Short: "Draw a pelican on a unicycle as SVG and report wall-clock time and throughput",
 		Long: "A separate canary, not a ranking run: detects the engine/model/hardware, asks for one fixed SVG, and\n" +
 			"reports wall-clock draw time, TTFT, completion tokens and decode tok/s. Thinking models are measured with\n" +
-			"thinking enabled by default; use --disable-thinking to compare. The report is written locally; nothing is uploaded.",
+			"thinking enabled by default; use --disable-thinking to compare. The report is written locally; --upload\n" +
+			"also submits it as a pelican-mode run and creates its gallery entry.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), o.timeout)
 			defer cancel()
@@ -89,6 +90,8 @@ func pelicanCmd() *cobra.Command {
 	f.DurationVar(&o.timeout, "timeout", o.timeout, "hard cap for the whole draw")
 	f.StringVar(&o.out, "out", o.out, "where to write the pelican report JSON")
 	f.BoolVar(&o.jsonOut, "json", false, "print the full report JSON instead of the summary")
+	f.BoolVar(&o.upload, "upload", false, "submit the canary as a pelican-mode run and create its gallery entry")
+	f.StringVar(&o.server, "server", "", "Inferometer API base URL for --upload (default: the public server)")
 	_ = cmd.MarkFlagRequired("endpoint")
 	return cmd
 }
@@ -176,6 +179,15 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 			return fmt.Errorf("writing %s: %w", o.out, err)
 		}
 	}
+	if o.upload {
+		uw := w
+		if o.jsonOut {
+			uw = os.Stderr
+		}
+		if err := uploadPelican(ctx, uw, o, report, start); err != nil {
+			return err
+		}
+	}
 	if o.jsonOut {
 		b, _ := json.MarshalIndent(report, "", "  ")
 		fmt.Fprintf(w, "%s\n", b)
@@ -194,6 +206,38 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 	if o.out != "" {
 		fmt.Fprintf(w, "Wrote %s\n", o.out)
 	}
+	return nil
+}
+
+// pelicanRun turns the local report into the submission document. It is deliberately a canary: empty perf,
+// concurrency and scenario arrays, mode=pelican, so no ranking or aggregate can consume it.
+func pelicanRun(report pelicanReport, o pelicanOpts, started time.Time) *schema.Run {
+	return &schema.Run{
+		SchemaVersion: schema.SchemaVersion, SuiteVersion: schema.SuiteVersion, Client: report.Client,
+		Mode: schema.ModePelican, Profile: schema.ProfilePelican, StartedAt: started.UTC(),
+		DurationS: report.Result.WallS, Complete: true, Hardware: report.Hardware, Engine: report.Engine, Model: report.Model,
+		Perf: []schema.PerfResult{}, Concurrency: []schema.ConcurrencyResult{}, Scenarios: []schema.ScenarioResult{}, Skips: []schema.Skip{},
+		Pelican: &schema.PelicanResult{
+			Prompt: report.Prompt, WallS: report.Result.WallS, TTFTMS: report.Result.TTFTMS,
+			PromptTokens: report.Result.PromptTokens, CompletionTokens: report.Result.CompletionTokens,
+			ReasoningTokens: report.Result.ReasoningTokens, TokensPerSecond: report.Result.TokensPerSecond,
+			OverallTokensPerSecond: report.Result.OverallTPS, FinishReason: report.Result.FinishReason,
+			StreamEnded: report.Result.StreamEnded, SVG: report.Result.SVG, SVGBytes: report.Result.SVGBytes,
+			ValidSVG: report.Result.ValidSVG, ReasoningChars: report.Result.ReasoningChars,
+			MaxTokens: o.maxTokens, Seed: o.seed, Temperature: o.temperature, DisableThinking: o.disableThinking,
+		},
+	}
+}
+
+func uploadPelican(ctx context.Context, w io.Writer, o pelicanOpts, report pelicanReport, started time.Time) error {
+	server := serverURL(o.server)
+	c := &upload.Client{Server: server}
+	res, err := c.Upload(ctx, pelicanRun(report, o, started), nil)
+	if err != nil {
+		return fmt.Errorf("uploading pelican: %w", err)
+	}
+	fmt.Fprintln(w)
+	printUploaded(w, res)
 	return nil
 }
 

@@ -847,6 +847,80 @@
         "n"
       ]
     },
+    "PelicanResult": {
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "wall_s": {
+          "type": "number"
+        },
+        "ttft_ms": {
+          "type": "number"
+        },
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "completion_tokens": {
+          "type": "integer"
+        },
+        "reasoning_tokens": {
+          "type": "integer"
+        },
+        "tokens_per_second": {
+          "type": "number"
+        },
+        "overall_tokens_per_second": {
+          "type": "number"
+        },
+        "finish_reason": {
+          "type": "string"
+        },
+        "stream_ended": {
+          "type": "boolean"
+        },
+        "svg": {
+          "type": "string"
+        },
+        "svg_bytes": {
+          "type": "integer"
+        },
+        "valid_svg": {
+          "type": "boolean"
+        },
+        "reasoning_chars": {
+          "type": "integer"
+        },
+        "max_tokens": {
+          "type": "integer"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "disable_thinking": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "prompt",
+        "wall_s",
+        "ttft_ms",
+        "prompt_tokens",
+        "completion_tokens",
+        "reasoning_tokens",
+        "tokens_per_second",
+        "overall_tokens_per_second",
+        "stream_ended",
+        "svg_bytes",
+        "valid_svg",
+        "reasoning_chars"
+      ]
+    },
     "PerfResult": {
       "properties": {
         "test": {
@@ -1220,7 +1294,8 @@
           "type": "string",
           "enum": [
             "run",
-            "compare"
+            "compare",
+            "pelican"
           ]
         },
         "profile": {
@@ -1229,7 +1304,8 @@
             "quick",
             "standard",
             "full",
-            "reasoning"
+            "reasoning",
+            "pelican"
           ]
         },
         "started_at": {
@@ -1295,6 +1371,9 @@
         },
         "tasks": {
           "$ref": "#/$defs/Tasks"
+        },
+        "pelican": {
+          "$ref": "#/$defs/PelicanResult"
         },
         "telemetry_summary": {
           "$ref": "#/$defs/TelemetrySummary"
