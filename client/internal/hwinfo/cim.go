@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/inferometer/inferometer/schema"
 )
 
 // cim runs `Get-CimInstance <class> | Select-Object <props> | ConvertTo-Json -Compress` and
@@ -43,8 +45,9 @@ func (d *detector) windows() {
 	d.winCPU()
 	d.winRAM()
 	n := d.nvidia()
-	d.winGPUs(n)
+	instances := d.winGPUs(n)
 	d.winRegistryVRAM()
+	d.winPCIe(instances)
 	d.vulkan()
 	d.winROCm()
 	d.winOS()
@@ -120,12 +123,13 @@ func (d *detector) winOS() {
 
 // winGPUs adds non-NVIDIA adapters from Win32_VideoController (NVIDIA comes from nvidia-smi,
 // or from here with a warning if nvidia-smi was unavailable).
-func (d *detector) winGPUs(nvCount int) {
+func (d *detector) winGPUs(nvCount int) []winGPUInstance {
 	rows, err := d.cim("Win32_VideoController", "Name,PNPDeviceID,AdapterRAM,DriverVersion")
 	if err != nil {
 		d.warn("Win32_VideoController query failed: %v", err)
-		return
+		return nil
 	}
+	var instances []winGPUInstance
 	for _, r := range rows {
 		m := pnpRe.FindStringSubmatch(str(r["PNPDeviceID"]))
 		if m == nil {
@@ -148,6 +152,75 @@ func (d *detector) winGPUs(nvCount int) {
 			d.warn("GPU %s: WMI AdapterRAM is capped at 4 GB and may undercount VRAM", g.Name)
 		}
 		d.hw.GPUs = append(d.hw.GPUs, g)
+		instances = append(instances, winGPUInstance{idx: len(d.hw.GPUs) - 1, id: str(r["PNPDeviceID"])})
+	}
+	return instances
+}
+
+// winGPUInstance links a detected GPU to the Windows device instance ID used to query PnP properties.
+type winGPUInstance struct {
+	idx int
+	id  string
+}
+
+// winPCIe fills the PCIe link for adapters that do not come from nvidia-smi. Win32_VideoController carries no
+// link data, but the PCI PnP properties do; without this AMD and Intel GPUs on Windows have no link at all.
+// NVIDIA keeps the nvidia-smi values, which also cover cards whose driver does not publish the PnP properties.
+func (d *detector) winPCIe(instances []winGPUInstance) {
+	if len(instances) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString(`$ProgressPreference='SilentlyContinue';$ids=@(`)
+	n := 0
+	for _, in := range instances {
+		if in.id == "" || strings.ContainsAny(in.id, "'\r\n") {
+			continue
+		}
+		if n > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString("'" + in.id + "'")
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	b.WriteString(`);$keys=@(@('speed','DEVPKEY_PciDevice_CurrentLinkSpeed'),@('width','DEVPKEY_PciDevice_CurrentLinkWidth'),` +
+		`@('max_speed','DEVPKEY_PciDevice_MaxLinkSpeed'),@('max_width','DEVPKEY_PciDevice_MaxLinkWidth'));` +
+		`$out=foreach($id in $ids){$o=[ordered]@{id=$id};foreach($k in $keys){` +
+		`$p=Get-PnpDeviceProperty -InstanceId $id -KeyName $k[1] -ErrorAction SilentlyContinue;` +
+		`if($null -ne $p){$o[$k[0]]=$p.Data}};[pscustomobject]$o};$out|ConvertTo-Json -Compress`)
+
+	out, err := d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", b.String())
+	if err != nil {
+		d.warn("PCIe link query failed: %v", err)
+		return
+	}
+	rows, err := decodeObjs(out)
+	if err != nil {
+		d.warn("PCIe link query returned unreadable JSON: %v", err)
+		return
+	}
+	byID := map[string]schema.PCIeLink{}
+	for _, r := range rows {
+		pl := schema.PCIeLink{
+			GenCur: int(num(r["speed"])), WidthCur: int(num(r["width"])),
+			GenMax: int(num(r["max_speed"])), WidthMax: int(num(r["max_width"])),
+		}
+		if pl != (schema.PCIeLink{}) {
+			byID[str(r["id"])] = pl
+		}
+	}
+	for _, in := range instances {
+		g := &d.hw.GPUs[in.idx]
+		if g.Integrated {
+			continue // an iGPU has no add-in-card PCIe link; the PnP value is the root-complex link
+		}
+		if pl, ok := byID[in.id]; ok {
+			p := pl
+			g.PCIe = &p
+		}
 	}
 }
 
