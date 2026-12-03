@@ -64,7 +64,7 @@ type pelicanResult struct {
 }
 
 func pelicanCmd() *cobra.Command {
-	o := pelicanOpts{maxTokens: 8192, seed: 1, timeout: 30 * time.Minute, out: "pelican.json"}
+	o := pelicanOpts{maxTokens: 16384, seed: 1, timeout: 30 * time.Minute, out: "pelican.json"}
 	cmd := &cobra.Command{
 		Use:   "pelican",
 		Short: "Draw a pelican on a unicycle as SVG and report wall-clock time and throughput",
