@@ -1,0 +1,241 @@
+package main
+
+// `inferometer pelican` is a deliberately small, separate canary: one fixed creative prompt, one SVG, wall-clock
+// timing and throughput. It is not part of `run` and never contributes to the ranking tables. The point is to expose
+// the difference between "fast decode" and "actually finishes the drawing", especially for thinking models.
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/buildinfo"
+	"github.com/inferometer/inferometer/client/internal/install"
+	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/schema"
+)
+
+const pelicanPrompt = `Create a single self-contained SVG (viewBox 0 0 512 512) of a pelican riding a unicycle. ` +
+	`Use only SVG shapes, paths and text. No external images, no scripts, no HTML, no CSS imports. ` +
+	`Return only the SVG code.`
+
+type pelicanOpts struct {
+	endpoint, model, engineName, hardwareFile, out string
+	maxTokens, seed                                int
+	temperature                                    float64
+	disableThinking, jsonOut                       bool
+	timeout                                        time.Duration
+}
+
+type pelicanReport struct {
+	SchemaVersion int               `json:"schema_version"`
+	CreatedAt     time.Time         `json:"created_at"`
+	Client        schema.ClientInfo `json:"client"`
+	Hardware      schema.Hardware   `json:"hardware"`
+	Engine        schema.EngineInfo `json:"engine"`
+	Model         schema.ModelInfo  `json:"model"`
+	Prompt        string            `json:"prompt"`
+	Result        pelicanResult     `json:"result"`
+}
+
+type pelicanResult struct {
+	WallS            float64 `json:"wall_s"`
+	TTFTMS           float64 `json:"ttft_ms"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	ReasoningTokens  int     `json:"reasoning_tokens"`
+	TokensPerSecond  float64 `json:"tokens_per_second"`
+	OverallTPS       float64 `json:"overall_tokens_per_second"`
+	FinishReason     string  `json:"finish_reason,omitempty"`
+	StreamEnded      bool    `json:"stream_ended"`
+	SVG              string  `json:"svg,omitempty"`
+	SVGBytes         int     `json:"svg_bytes"`
+	ValidSVG         bool    `json:"valid_svg"`
+	ReasoningChars   int     `json:"reasoning_chars"`
+}
+
+func pelicanCmd() *cobra.Command {
+	o := pelicanOpts{maxTokens: 8192, seed: 1, timeout: 30 * time.Minute, out: "pelican.json"}
+	cmd := &cobra.Command{
+		Use:   "pelican",
+		Short: "Draw a pelican on a unicycle as SVG and report wall-clock time and throughput",
+		Long: "A separate canary, not a ranking run: detects the engine/model/hardware, asks for one fixed SVG, and\n" +
+			"reports wall-clock draw time, TTFT, completion tokens and decode tok/s. Thinking models are measured with\n" +
+			"thinking enabled by default; use --disable-thinking to compare. The report is written locally; nothing is uploaded.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), o.timeout)
+			defer cancel()
+			return runPelican(ctx, cmd.OutOrStdout(), o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.endpoint, "endpoint", "", "OpenAI-compatible endpoint, e.g. http://127.0.0.1:8080 (required)")
+	f.StringVar(&o.model, "model", "", "model id served by the endpoint (optional)")
+	f.StringVar(&o.engineName, "engine-name", "", "engine adapter name when detection is ambiguous")
+	f.StringVar(&o.hardwareFile, "hardware", "", "hardware JSON from `inferometer detect --json` on the engine host")
+	f.IntVar(&o.maxTokens, "max-tokens", o.maxTokens, "generation cap for the SVG")
+	f.IntVar(&o.seed, "seed", o.seed, "sampling seed (fixed by default so the canary is comparable)")
+	f.Float64Var(&o.temperature, "temperature", 0, "sampling temperature; 0 keeps the canary deterministic")
+	f.BoolVar(&o.disableThinking, "disable-thinking", false, "ask the engine to skip its reasoning phase")
+	f.DurationVar(&o.timeout, "timeout", o.timeout, "hard cap for the whole draw")
+	f.StringVar(&o.out, "out", o.out, "where to write the pelican report JSON")
+	f.BoolVar(&o.jsonOut, "json", false, "print the full report JSON instead of the summary")
+	_ = cmd.MarkFlagRequired("endpoint")
+	return cmd
+}
+
+func init() { rootCmd.AddCommand(pelicanCmd()) }
+
+func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
+	endpoint := strings.TrimRight(strings.TrimSpace(o.endpoint), "/")
+	if endpoint == "" {
+		return fmt.Errorf("--endpoint is required")
+	}
+	local := locality.HostIsThisMachine(endpoint)
+	a, err := detectAdapter(ctx, endpoint, o.model, o.engineName)
+	if err != nil {
+		return err
+	}
+	eng, model, perr := a.Probe(ctx)
+	if perr != nil {
+		fmt.Fprintf(w, "warning: engine probe failed: %v\n", perr)
+	}
+	if eng.Name == "" {
+		eng.Name = a.Name()
+	}
+	hw, err := hardwareFor(ctx, local, runOpts{hardwareFile: o.hardwareFile}, w)
+	if err != nil {
+		return err
+	}
+	client := schema.ClientInfo{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH, BuildHash: buildinfo.Hash()}
+	if id, err := install.ID(); err == nil {
+		client.InstallID = id
+	}
+	client.Commit, client.Modified, client.GoVersion = buildinfo.VCS()
+	if pk, err := install.PublicKey(); err == nil {
+		client.Pubkey = pk
+	}
+
+	seed := o.seed
+	start := time.Now()
+	res, err := a.Complete(ctx, genRequestPelican(o, seed))
+	if err != nil {
+		return fmt.Errorf("pelican draw failed after %s: %w", time.Since(start).Round(time.Millisecond), err)
+	}
+	wall := res.TLast.Sub(res.T0)
+	if res.T0.IsZero() {
+		wall = time.Since(start)
+	}
+	tokens := res.CompletionTokens
+	if tokens == 0 {
+		for _, c := range res.Chunks {
+			tokens += c.Tokens
+		}
+	}
+	ttft := 0.0
+	if !res.TFirst.IsZero() && !res.T0.IsZero() {
+		ttft = res.TFirst.Sub(res.T0).Seconds() * 1000
+	}
+	decodeS := wall.Seconds()
+	if !res.TFirst.IsZero() && !res.TLast.IsZero() && res.TLast.After(res.TFirst) {
+		decodeS = res.TLast.Sub(res.TFirst).Seconds()
+	}
+	tps, overall := 0.0, 0.0
+	if decodeS > 0 {
+		tps = float64(tokens) / decodeS
+	}
+	if wall.Seconds() > 0 {
+		overall = float64(tokens) / wall.Seconds()
+	}
+	svg := extractSVG(res.Text)
+	valid := svgWellFormed(svg)
+	report := pelicanReport{
+		SchemaVersion: 1, CreatedAt: time.Now().UTC(), Client: client, Hardware: hw, Engine: eng, Model: model, Prompt: pelicanPrompt,
+		Result: pelicanResult{
+			WallS: wall.Seconds(), TTFTMS: ttft, PromptTokens: res.PromptTokens, CompletionTokens: tokens,
+			ReasoningTokens: res.ReasoningTokens, TokensPerSecond: tps, OverallTPS: overall,
+			FinishReason: res.FinishReason, StreamEnded: res.StreamEnded, SVG: svg, SVGBytes: len(svg), ValidSVG: valid,
+			ReasoningChars: len(res.Reasoning),
+		},
+	}
+	if o.out != "" {
+		b, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(o.out, b, 0o644); err != nil {
+			return fmt.Errorf("writing %s: %w", o.out, err)
+		}
+	}
+	if o.jsonOut {
+		b, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Fprintf(w, "%s\n", b)
+		return nil
+	}
+	fmt.Fprintf(w, "Pelican draw: %.2f s wall · %.0f ms TTFT · %.1f tok/s decode · %.1f tok/s overall\n", wall.Seconds(), ttft, tps, overall)
+	fmt.Fprintf(w, "Tokens: %d completion (prompt %d)", tokens, res.PromptTokens)
+	if res.ReasoningTokens > 0 || res.Reasoning != "" {
+		fmt.Fprintf(w, ", %d reasoning", res.ReasoningTokens)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "SVG: %d bytes, %s\n", len(svg), map[bool]string{true: "valid", false: "not valid"}[valid])
+	if !res.StreamEnded {
+		fmt.Fprintln(w, "warning: the stream did not end cleanly")
+	}
+	if o.out != "" {
+		fmt.Fprintf(w, "Wrote %s\n", o.out)
+	}
+	return nil
+}
+
+func genRequestPelican(o pelicanOpts, seed int) adapters.GenRequest {
+	return adapters.GenRequest{
+		Messages:  []adapters.Message{{Role: "user", Content: pelicanPrompt}},
+		MaxTokens: o.maxTokens, Temperature: o.temperature, Seed: &seed, TopK: 1, NoCache: true,
+		DisableThinking: o.disableThinking,
+	}
+}
+
+// extractSVG returns the first complete <svg>...</svg> block, tolerating prose and ```svg fences around it.
+func extractSVG(s string) string {
+	i := strings.Index(s, "<svg")
+	if i < 0 {
+		return ""
+	}
+	s = s[i:]
+	j := strings.LastIndex(s, "</svg>")
+	if j < 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[:j+len("</svg>")])
+}
+
+func svgWellFormed(s string) bool {
+	if s == "" {
+		return false
+	}
+	d := xml.NewDecoder(strings.NewReader(s))
+	saw := false
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		if st, ok := tok.(xml.StartElement); ok && strings.EqualFold(st.Name.Local, "svg") {
+			saw = true
+		}
+	}
+	return saw
+}
