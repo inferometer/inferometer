@@ -155,6 +155,8 @@ api:
       body: {content: "$text", add_special: false}
       count_paths: [tokens]
   knobs:
+    # Inkling and other templates read reasoning_effort; enable_thinking alone is a no-op. Send both.
+    disable_thinking: {chat_template_kwargs: {enable_thinking: false, reasoning_effort: none}}
     no_cache: {cache_prompt: false}
     ignore_eos: {ignore_eos: true}
     logprobs: {n_probs: "$top_logprobs"}   # native name; OAI logprobs fields are also sent

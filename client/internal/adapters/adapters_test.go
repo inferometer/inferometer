@@ -957,3 +957,15 @@ func TestForEngineResolvesCatalogAndCore(t *testing.T) {
 		t.Error("ForEngine(\"\") found an adapter")
 	}
 }
+
+func TestLlamaCppThinkingDisableSendsReasoningEffort(t *testing.T) {
+	f := fake(t, map[string]http.HandlerFunc{"/v1/chat/completions": fx(t, "vllm/completions_stream.sse", "text/event-stream")})
+	req := GenRequest{Messages: []Message{{Role: "user", Content: "hi"}}, DisableThinking: true, MaxTokens: 1}
+	if _, err := mkAd(t, "llama.cpp", f.URL, "m").Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	kw, _ := f.last("/v1/chat/completions")["chat_template_kwargs"].(map[string]any)
+	if kw["enable_thinking"] != false || kw["reasoning_effort"] != "none" {
+		t.Fatalf("llama.cpp thinking kwargs = %v", kw)
+	}
+}
