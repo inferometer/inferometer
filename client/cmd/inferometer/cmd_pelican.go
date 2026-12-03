@@ -29,10 +29,10 @@ const pelicanPrompt = schema.PelicanPrompt
 
 type pelicanOpts struct {
 	endpoint, model, engineName, hardwareFile, out string
-	server                                         string
+	server, baseModel, quant, quantizer, format    string
 	maxTokens, seed                                int
 	temperature                                    float64
-	disableThinking, jsonOut, upload               bool
+	disableThinking, jsonOut, upload, ramOffload   bool
 	timeout                                        time.Duration
 }
 
@@ -92,6 +92,11 @@ func pelicanCmd() *cobra.Command {
 	f.BoolVar(&o.jsonOut, "json", false, "print the full report JSON instead of the summary")
 	f.BoolVar(&o.upload, "upload", false, "submit the canary as a pelican-mode run and create its gallery entry")
 	f.StringVar(&o.server, "server", "", "Inferometer API base URL for --upload (default: the public server)")
+	f.StringVar(&o.baseModel, "base-model", "", "canonical model name/display for engines that do not report GGUF metadata")
+	f.StringVar(&o.quant, "quant", "", "quant label for engines that do not report GGUF metadata (requires --base-model)")
+	f.StringVar(&o.quantizer, "quantizer", "", "quantizer name for --base-model/--quant")
+	f.StringVar(&o.format, "format", "gguf", "model format for --base-model/--quant")
+	f.BoolVar(&o.ramOffload, "ram-offload", false, "record that some weights/expert cache ran in system RAM")
 	_ = cmd.MarkFlagRequired("endpoint")
 	return cmd
 }
@@ -114,6 +119,25 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 	}
 	if eng.Name == "" {
 		eng.Name = a.Name()
+	}
+	if o.engineName != "" {
+		eng.Name = o.engineName
+	}
+	if o.baseModel != "" || o.quant != "" {
+		if o.baseModel == "" || o.quant == "" {
+			return fmt.Errorf("--base-model and --quant must be used together")
+		}
+		format := o.format
+		if format == "" {
+			format = "gguf"
+		}
+		model.UserConfirmed = &schema.ModelIdentity{BaseModel: o.baseModel, Quant: o.quant, Format: format, Quantizer: o.quantizer}
+	}
+	if o.ramOffload {
+		if eng.Flags == nil {
+			eng.Flags = map[string]any{}
+		}
+		eng.Flags["ram_offload"] = true
 	}
 	hw, err := hardwareFor(ctx, local, runOpts{hardwareFile: o.hardwareFile}, w)
 	if err != nil {
