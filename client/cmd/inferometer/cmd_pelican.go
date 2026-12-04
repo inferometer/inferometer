@@ -21,6 +21,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/buildinfo"
 	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -128,9 +129,24 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 	if o.engineName != "" {
 		eng.Name = o.engineName
 	}
-	if o.engineBackend != "" {
-		eng.Backend = o.engineBackend
-		eng.BackendSource = schema.BackendSourceFlag
+	// Backend detection, in the same order as run: explicit flag, the local server's ggml-<backend>
+	// library names, then whatever the engine API reported. llama.cpp's API does not report a backend,
+	// so a local pelican without this probe would always store an empty one.
+	switch {
+	case normalizeBackend(o.engineBackend) != "":
+		eng.Backend, eng.BackendSource = normalizeBackend(o.engineBackend), schema.BackendSourceFlag
+	case local:
+		if tree, ok := procinfo.ForEndpoint(ctx, endpoint); ok {
+			if b, _ := procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID); b != "" {
+				eng.Backend, eng.BackendSource = b, schema.BackendSourceLibs
+			}
+		}
+	}
+	if normalizeBackend(eng.Backend) != "" {
+		eng.Backend = normalizeBackend(eng.Backend)
+		if eng.BackendSource == "" {
+			eng.BackendSource = schema.BackendSourceProbe
+		}
 	}
 	if o.baseModel != "" || o.quant != "" {
 		if o.baseModel == "" || o.quant == "" {
