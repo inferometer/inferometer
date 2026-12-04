@@ -30,6 +30,7 @@ const pelicanPrompt = schema.PelicanPrompt
 type pelicanOpts struct {
 	endpoint, model, engineName, hardwareFile, out string
 	server, baseModel, quant, quantizer, format    string
+	engineBackend                                  string
 	maxTokens, seed                                int
 	temperature                                    float64
 	disableThinking, jsonOut, upload, ramOffload   bool
@@ -82,6 +83,7 @@ func pelicanCmd() *cobra.Command {
 	f.StringVar(&o.endpoint, "endpoint", "", "OpenAI-compatible endpoint, e.g. http://127.0.0.1:8080 (required)")
 	f.StringVar(&o.model, "model", "", "model id served by the endpoint (optional)")
 	f.StringVar(&o.engineName, "engine-name", "", "engine adapter name when detection is ambiguous")
+	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu")
 	f.StringVar(&o.hardwareFile, "hardware", "", "hardware JSON from `inferometer detect --json` on the engine host")
 	f.IntVar(&o.maxTokens, "max-tokens", o.maxTokens, "generation cap for the SVG")
 	f.IntVar(&o.seed, "seed", o.seed, "sampling seed (fixed by default so the canary is comparable)")
@@ -125,6 +127,10 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 	}
 	if o.engineName != "" {
 		eng.Name = o.engineName
+	}
+	if o.engineBackend != "" {
+		eng.Backend = o.engineBackend
+		eng.BackendSource = schema.BackendSourceFlag
 	}
 	if o.baseModel != "" || o.quant != "" {
 		if o.baseModel == "" || o.quant == "" {
