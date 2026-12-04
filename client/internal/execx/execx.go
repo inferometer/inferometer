@@ -26,7 +26,13 @@ type Runner interface {
 type Real struct{ Timeout time.Duration }
 
 func (r Real) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	t := r.Timeout
+	return r.RunTimeout(ctx, r.Timeout, name, args...)
+}
+
+// RunTimeout is Run with an explicit deadline. Use it for probes that start a shell: a cold
+// powershell.exe start plus module loading can exceed the 3 s default on a slow or scanned machine.
+func (r Real) RunTimeout(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
+	t := timeout
 	if t == 0 {
 		t = DefaultTimeout
 	}
@@ -36,7 +42,9 @@ func (r Real) Run(ctx context.Context, name string, args ...string) ([]byte, err
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return stdout.Bytes(), fmt.Errorf("%s %s: %w (stderr: %s)", name, strings.Join(args, " "), err, truncate(stderr.String(), 200))
+		// Keep the command short: a -Command probe carries a whole script, and the error text is shown
+		// in the user-facing detection note.
+		return stdout.Bytes(), fmt.Errorf("%s %s: %w (stderr: %s)", name, truncate(strings.Join(args, " "), 120), err, truncate(stderr.String(), 200))
 	}
 	return stdout.Bytes(), nil
 }

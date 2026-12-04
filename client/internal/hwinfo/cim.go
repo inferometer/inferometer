@@ -2,10 +2,12 @@ package hwinfo
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/inferometer/inferometer/schema"
 )
@@ -171,9 +173,16 @@ func (d *detector) winPCIe(instances []winGPUInstance) {
 		return
 	}
 	var b strings.Builder
-	b.WriteString(`$ProgressPreference='SilentlyContinue';$ids=@(`)
+	b.WriteString(`$ProgressPreference='SilentlyContinue';`)
+	// A missing PnP module is not an error worth reporting: leave the link blank and move on.
+	b.WriteString(`if(-not (Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue)){exit 0};$ids=@(`)
 	n := 0
 	for _, in := range instances {
+		// Do not query an iGPU: its value is discarded below (the PnP link is the root complex), and the
+		// extra PnP lookups are what make this probe slow on hybrid laptops.
+		if in.idx < 0 || in.idx >= len(d.hw.GPUs) || d.hw.GPUs[in.idx].Integrated {
+			continue
+		}
 		if in.id == "" || strings.ContainsAny(in.id, "'\r\n") {
 			continue
 		}
@@ -188,18 +197,29 @@ func (d *detector) winPCIe(instances []winGPUInstance) {
 	}
 	b.WriteString(`);$keys=@(@('speed','DEVPKEY_PciDevice_CurrentLinkSpeed'),@('width','DEVPKEY_PciDevice_CurrentLinkWidth'),` +
 		`@('max_speed','DEVPKEY_PciDevice_MaxLinkSpeed'),@('max_width','DEVPKEY_PciDevice_MaxLinkWidth'));` +
-		`$out=foreach($id in $ids){$o=[ordered]@{id=$id};foreach($k in $keys){` +
+		`$out=foreach($id in $ids){$o=@{};$o['id']=$id;foreach($k in $keys){` +
 		`$p=Get-PnpDeviceProperty -InstanceId $id -KeyName $k[1] -ErrorAction SilentlyContinue;` +
 		`if($null -ne $p){$o[$k[0]]=$p.Data}};[pscustomobject]$o};$out|ConvertTo-Json -Compress`)
 
-	out, err := d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", b.String())
+	// powershell.exe startup dominates this probe and can pass the 3 s default on a cold or scanned
+	// machine, which kills the process and looks like an exit-1 failure with empty stderr.
+	const pnpTimeout = 15 * time.Second
+	var out []byte
+	var err error
+	if tr, ok := d.r.(interface {
+		RunTimeout(context.Context, time.Duration, string, ...string) ([]byte, error)
+	}); ok {
+		out, err = tr.RunTimeout(d.ctx, pnpTimeout, "powershell", "-NoProfile", "-NonInteractive", "-Command", b.String())
+	} else {
+		out, err = d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", b.String())
+	}
 	if err != nil {
-		d.warn("PCIe link query failed: %v", err)
+		d.warn("PCIe link query failed; the PCIe link is left blank")
 		return
 	}
 	rows, err := decodeObjs(out)
 	if err != nil {
-		d.warn("PCIe link query returned unreadable JSON: %v", err)
+		d.warn("PCIe link query returned unreadable JSON; the PCIe link is left blank")
 		return
 	}
 	byID := map[string]schema.PCIeLink{}
