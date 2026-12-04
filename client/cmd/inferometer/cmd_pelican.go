@@ -91,6 +91,9 @@ func pelicanCmd() *cobra.Command {
 	f.StringVar(&o.out, "out", o.out, "where to write the pelican report JSON")
 	f.BoolVar(&o.jsonOut, "json", false, "print the full report JSON instead of the summary")
 	f.BoolVar(&o.upload, "upload", false, "submit the canary as a pelican-mode run and create its gallery entry")
+	// Pelican never prompts for upload, but scripts share flags with `run`; accept --yes so a
+	// combined command line does not fail on it.
+	f.BoolVar(new(bool), "yes", false, "accepted for symmetry with run; pelican upload does not prompt")
 	f.StringVar(&o.server, "server", "", "Inferometer API base URL for --upload (default: the public server)")
 	f.StringVar(&o.baseModel, "base-model", "", "canonical model name/display for engines that do not report GGUF metadata")
 	f.StringVar(&o.quant, "quant", "", "quant label for engines that do not report GGUF metadata (requires --base-model)")
