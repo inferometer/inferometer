@@ -75,7 +75,10 @@ type GenRequest struct {
 	OnFirstToken    func()
 	ResponseFormat  json.RawMessage // OpenAI response_format, passed through
 	DisableThinking bool            // best-effort: chat_template_kwargs / reasoning_effort / "/no_think"
-	Extra           map[string]any  // passed through verbatim into the request body
+	// ThinkingEffort is the template-specific "off" value when DisableThinking is set: Qwen4 accepts
+	// "off", Inkling accepts "none", and an empty value sends only enable_thinking=false.
+	ThinkingEffort string
+	Extra          map[string]any // passed through verbatim into the request body
 }
 
 type TokenTop struct {

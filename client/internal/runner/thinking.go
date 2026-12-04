@@ -17,10 +17,14 @@ type thinkingAdapter struct {
 	adapters.Adapter
 	reasoning bool
 	maxTokens int
+	effort    string
 }
 
 func (a thinkingAdapter) Complete(ctx context.Context, req adapters.GenRequest) (adapters.GenResult, error) {
 	req.DisableThinking = !a.reasoning
+	if !a.reasoning && a.effort != "" {
+		req.ThinkingEffort = a.effort
+	}
 	if a.reasoning && a.maxTokens > 0 {
 		if req.MaxTokens > a.maxTokens {
 			req.MaxTokens = a.maxTokens

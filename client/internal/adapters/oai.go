@@ -95,7 +95,12 @@ func buildOAIBody(req GenRequest, model string, chat bool) map[string]any {
 		}
 		if req.DisableThinking {
 			// Best effort, honoured by vLLM, SGLang and llama.cpp (jinja templates that read enable_thinking).
-			b["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
+			// Some templates (Qwen4, Inkling) read reasoning_effort instead and reject other spellings.
+			kw := map[string]any{"enable_thinking": false}
+			if req.ThinkingEffort != "" {
+				kw["reasoning_effort"] = req.ThinkingEffort
+			}
+			b["chat_template_kwargs"] = kw
 		}
 	} else {
 		b["prompt"] = req.Prompt

@@ -153,8 +153,12 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 	}
 
 	seed := o.seed
+	req := genRequestPelican(o, seed)
+	if o.disableThinking {
+		req.ThinkingEffort = adapters.ThinkingEffortForModel(model)
+	}
 	start := time.Now()
-	res, err := a.Complete(ctx, genRequestPelican(o, seed))
+	res, err := a.Complete(ctx, req)
 	if err != nil {
 		return fmt.Errorf("pelican draw failed after %s: %w", time.Since(start).Round(time.Millisecond), err)
 	}

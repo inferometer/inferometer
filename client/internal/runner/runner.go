@@ -41,6 +41,8 @@ type Config struct {
 	Concurrency    []int // explicit concurrency levels
 	MaxContext     int   // cap the deepest context tested, tokens
 	Depths         []int // explicit deep-context levels; 0 is the base marker and is ignored here
+	// AllowOvercommit runs deep/concurrency tests even when the VRAM estimate says they will spill.
+	AllowOvercommit bool
 }
 
 // Runner executes a profile.
@@ -106,13 +108,13 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 	// P-09: thinking is an adapter-level policy, so it applies to every phase's requests (including
 	// retries) without each phase having to know which profile is running. It also makes the benchmark's
 	// thinking-off default explicit for every other profile.
-	bench := thinkingAdapter{Adapter: busy, reasoning: def.Name == schema.ProfileReasoning, maxTokens: def.MaxGenTokens}
+	bench := thinkingAdapter{Adapter: busy, reasoning: def.Name == schema.ProfileReasoning, maxTokens: def.MaxGenTokens, effort: adapters.ThinkingEffortForModel(c.Model)}
 	env := &Env{
 		Adapter: bench, Prompts: c.Prompts, Clock: c.Clock, Run: run, RunID: c.RunID,
 		Planner: NewPlanner(c.Clock, def), Profile: def, Progress: c.Progress, Tele: c.Tele,
 		GPUCheck: c.GPUCheck, busy: busy,
 		MaxConcurrency: c.MaxConcurrency, Concurrency: c.Concurrency,
-		MaxContext: c.MaxContext, Depths: c.Depths,
+		MaxContext: c.MaxContext, Depths: c.Depths, AllowOvercommit: c.AllowOvercommit,
 	}
 	// Hold the risky tail's nominal budget back so earlier phases cannot consume the whole cap.
 	var tail time.Duration

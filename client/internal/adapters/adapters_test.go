@@ -960,7 +960,7 @@ func TestForEngineResolvesCatalogAndCore(t *testing.T) {
 
 func TestLlamaCppThinkingDisableSendsReasoningEffort(t *testing.T) {
 	f := fake(t, map[string]http.HandlerFunc{"/v1/chat/completions": fx(t, "vllm/completions_stream.sse", "text/event-stream")})
-	req := GenRequest{Messages: []Message{{Role: "user", Content: "hi"}}, DisableThinking: true, MaxTokens: 1}
+	req := GenRequest{Messages: []Message{{Role: "user", Content: "hi"}}, DisableThinking: true, ThinkingEffort: "none", MaxTokens: 1}
 	if _, err := mkAd(t, "llama.cpp", f.URL, "m").Complete(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
