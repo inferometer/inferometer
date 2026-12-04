@@ -138,6 +138,9 @@ func (m memoryModel) estimate(kvGB, scratchGB float64) fitVerdict {
 // ctx is the engine's configured context (each stream may fill it). c=1 is handled by the caller and
 // never gated on this estimate.
 func (e *Env) fitsConcurrency(c int) fitVerdict {
+	if e.AllowOvercommit {
+		return fitVerdict{Known: true, OK: true, Detail: "overcommit allowed: engine may spill to system RAM"}
+	}
 	m := memoryModelFor(e)
 	ctx := e.NCtx
 	if ctx <= 0 {
@@ -153,6 +156,9 @@ func (e *Env) fitsConcurrency(c int) fitVerdict {
 
 // fitsDepth estimates one deep-context level: weights + kv_per_token x (depth+gen) + scratch.
 func (e *Env) fitsDepth(depth, gen int) fitVerdict {
+	if e.AllowOvercommit {
+		return fitVerdict{Known: true, OK: true, Detail: "overcommit allowed: engine may spill to system RAM"}
+	}
 	m := memoryModelFor(e)
 	kvGB := m.kvBytesPerToken * float64(depth+gen) / 1e9
 	return m.estimate(kvGB, depthScratchGB)

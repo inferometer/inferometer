@@ -127,10 +127,11 @@ type runOpts struct {
 	engineBackend  string
 	server         string
 	// Sweep restrictions (suite 1.6): recorded in provenance and enforced by the runner.
-	maxConcurrency int
-	concurrency    []int
-	maxContext     int
-	depths         []string
+	maxConcurrency  int
+	concurrency     []int
+	maxContext      int
+	depths          []string
+	allowOvercommit bool
 }
 
 func init() {
@@ -179,6 +180,7 @@ func init() {
 	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile); --max-concurrency still trims the list")
 	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens; trims an explicit --depths list too (0 = profile/model limit)")
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
+	f.BoolVar(&o.allowOvercommit, "allow-overcommit", false, "run deep/concurrency tests even when the VRAM estimate says they will spill to system RAM (slower; the engine may OOM)")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -484,7 +486,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Model:  schema.ModelInfo{UserConfirmed: &id},
 		Phases: phases, Tele: tele,
 		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
-		MaxContext: o.maxContext, Depths: depthLevels,
+		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,
 		GPUCheck: gpuCheckFor(local, hw),
 		Progress: func(e runner.Event) {
 			switch e.Kind {

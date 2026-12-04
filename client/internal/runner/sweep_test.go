@@ -389,3 +389,23 @@ func Test256kCrashContained(t *testing.T) {
 		t.Fatal("accuracy lost")
 	}
 }
+
+func TestAllowOvercommitSkipsVRAMGate(t *testing.T) {
+	e := &Env{NCtx: 32768, Run: &schema.Run{
+		Model:    schema.ModelInfo{Evidence: schema.ModelEvidence{GGUF: &schema.GGUFInfo{WeightBytes: 100e9}}},
+		Hardware: schema.Hardware{GPUs: []schema.GPU{{VRAMGB: 16}}, RAM: schema.RAM{TotalGB: 64}},
+	}}
+	if v := e.fitsDepth(32768, 128); v.OK {
+		t.Fatalf("expected a VRAM skip without overcommit: %+v", v)
+	}
+	if v := e.fitsConcurrency(4); v.OK {
+		t.Fatalf("expected a VRAM skip without overcommit: %+v", v)
+	}
+	e.AllowOvercommit = true
+	if v := e.fitsDepth(32768, 128); !v.OK {
+		t.Fatalf("overcommit should allow depth: %+v", v)
+	}
+	if v := e.fitsConcurrency(4); !v.OK {
+		t.Fatalf("overcommit should allow concurrency: %+v", v)
+	}
+}

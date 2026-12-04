@@ -59,6 +59,9 @@ type Env struct {
 	Concurrency    []int
 	MaxContext     int
 	Depths         []int
+	// AllowOvercommit skips the conservative VRAM fit gate for deep/concurrency tests. The engine may
+	// spill to system RAM or be OOM-killed; the caller records the failure if it dies.
+	AllowOvercommit bool
 
 	busy *busyAdapter
 
