@@ -295,6 +295,7 @@ aliases:
   - {kind: "model", alias: "qwen3.6:35b", canonical: "qwen3.6-35b-a3b"}
   - {kind: "model", alias: "Qwen/Qwen3.6-35B-A3B", canonical: "qwen3.6-35b-a3b"}
   - {kind: "model", alias: "qwen3.8:27b", canonical: "qwen3.8-27b"}
+  - {kind: "model", alias: "qwen3.8-flash-next-unsloth-ud", canonical: "qwen3.8-flash-next"}
   - {kind: "model", alias: "gpt-oss:20b", canonical: "gpt-oss-20b"}
   - {kind: "model", alias: "openai/gpt-oss-20b", canonical: "gpt-oss-20b"}
   - {kind: "model", alias: "gpt-oss:120b", canonical: "gpt-oss-120b"}
