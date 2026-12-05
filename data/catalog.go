@@ -256,14 +256,32 @@ func (q *QuantCatalog) ClassifyBPW(bpw float64) string {
 	return ""
 }
 
-// LookupQuant finds an entry case-insensitively.
+// LookupQuant finds an entry case-insensitively. When the format is unknown (older clients and
+// engines that do not report one), fall back to the quant name if every match agrees on the class
+// and bpw; an ambiguous name is still not guessed.
 func (q *QuantCatalog) LookupQuant(format, quant string) (QuantEntry, bool) {
 	for _, e := range q.Entries {
 		if e.Format == format && equalFold(e.Quant, quant) {
 			return e, true
 		}
 	}
-	return QuantEntry{}, false
+	if format != "" && !equalFold(format, "unknown") {
+		return QuantEntry{}, false
+	}
+	var found QuantEntry
+	n := 0
+	for _, e := range q.Entries {
+		if !equalFold(e.Quant, quant) {
+			continue
+		}
+		if n == 0 {
+			found = e
+		} else if e.Class != found.Class || e.BPW != found.BPW {
+			return QuantEntry{}, false
+		}
+		n++
+	}
+	return found, n > 0
 }
 
 // ---------- declarative client profile (engines/README.md "api:") ----------

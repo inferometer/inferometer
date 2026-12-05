@@ -15,7 +15,7 @@ var (
 	cpuVendors  = set("amd", "intel", "apple")
 	memTypes    = set("GDDR5", "GDDR5X", "GDDR6", "GDDR6X", "GDDR7", "HBM2", "HBM2e", "HBM3", "HBM3e", "LPDDR4X", "LPDDR5", "LPDDR5X", "DDR5", "DDR4")
 	backendsSet = set("cuda", "rocm", "vulkan", "metal", "sycl", "cpu", "opencl", "musa", "cann")
-	formatsSet  = set("gguf", "safetensors", "exl2", "exl3", "mlx", "llamafile", "basalt", "ninfer")
+	formatsSet  = set("gguf", "safetensors", "exl2", "exl3", "mlx", "llamafile", "basalt", "ninfer", "strata")
 	valueTypes  = set("bool", "int", "float", "string", "path")
 	aliasKinds  = set("gpu", "cpu", "engine", "model", "quant")
 	quantClass  = set("fp16", "bf16", "fp8", "q8", "6bit", "5bit", "4bit", "3bit", "le2bit")

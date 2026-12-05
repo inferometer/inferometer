@@ -7,7 +7,7 @@ name: "Strata"
 repo_url: "https://github.com/Niko1221/Strata"
 core_engine: ""
 backends: ["cuda", "rocm", "sycl", "metal"]   # CUDA, HIP, SYCL, Metal; the server does not report which one is active
-formats: ["gguf"]
+formats: ["gguf", "strata"]
 probe: {detect: ["GET /health"], native_timing: "llama.cpp-style timings on the final chunk (incl. draft_n, draft_n_accepted)", tokenize: "", notes: "mimics llama.cpp /props; identify via /health service. Chat completions only (no /v1/completions, no /tokenize). Reasoning on by default."}
 install: null
 binaries: []

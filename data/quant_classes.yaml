@@ -58,6 +58,8 @@ quants:
   - {format: "safetensors", quant: "MXFP4", class: "4bit", bpw: 4.25}
   - {format: "safetensors", quant: "NVFP4", class: "4bit", bpw: 4.5, note: "verify bpw incl. scales"}
   - {format: "safetensors", quant: "AWQ-INT4", class: "4bit", bpw: 4.5, note: "4-bit + group scales; verify"}
+  # Strata q4-lite packs: engine-specific tiers. Qwen4-35B-A3B Compact is 11.49 GB -> ~2.6 bpw.
+  - {format: "strata", quant: "COMPACT", class: "le2bit", bpw: 2.6}
   - {format: "safetensors", quant: "GPTQ-INT4", class: "4bit", bpw: 4.5, note: "verify"}
   - {format: "safetensors", quant: "GPTQ-INT8", class: "q8", bpw: 8.5, note: "verify"}
   - {format: "safetensors", quant: "AWQ", class: "4bit", bpw: 4.5, note: "alias of AWQ-INT4"}

@@ -136,6 +136,23 @@ func TestQuants(t *testing.T) {
 	}
 }
 
+// A run from an engine that does not report a format lands with format "unknown". The quant class
+// must still resolve when exactly one catalog entry carries that name, but never for a known-format
+// lookup that has no exact entry.
+func TestLookupQuantUnknownFormat(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := c.Quants.LookupQuant("unknown", "compact")
+	if !ok || e.Format != "strata" || e.Class != "le2bit" || e.BPW != 2.6 {
+		t.Fatalf("unknown/compact = %+v, ok=%v", e, ok)
+	}
+	if _, ok := c.Quants.LookupQuant("gguf", "compact"); ok {
+		t.Fatal("a known format must not fall back to another format's quant")
+	}
+}
+
 func TestValidateCatchesErrors(t *testing.T) {
 	c, _ := Load()
 	c.GPUs = append(c.GPUs, c.GPUs[0])
