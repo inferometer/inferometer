@@ -6,7 +6,7 @@ engine: "strata"
 name: "Strata"
 repo_url: "https://github.com/Niko1221/Strata"
 core_engine: ""
-backends: ["cuda", "rocm", "sycl", "metal"]   # CUDA, HIP, SYCL, Metal; the server does not report which one is active
+backends: ["cuda", "rocm", "sycl", "metal"]   # CUDA, HIP, SYCL, Metal; q4_lite builds report the active one in /metrics
 formats: ["gguf", "strata"]
 probe: {detect: ["GET /health"], native_timing: "llama.cpp-style timings on the final chunk (incl. draft_n, draft_n_accepted)", tokenize: "", notes: "mimics llama.cpp /props; identify via /health service. Chat completions only (no /v1/completions, no /tokenize). Reasoning on by default."}
 install: null
@@ -42,7 +42,8 @@ api:
       slots: [{from: metrics, path: engine.batch_slots, min: 1}]   # batch_slots 0 means a single sequence
       served_ids: [{from: health, path: model}]
       spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # MTP drafts
-      # backend is not reported by the server: left empty on purpose
+      # q4_lite builds report their compute backend (cuda, hip, ...); older builds omit it.
+      backend: [{from: metrics, path: engine.backend}]
   endpoints:
     chat_prefix: /v1
     raw_completions: false      # chat only: raw prompts are sent as a single user turn

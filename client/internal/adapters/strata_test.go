@@ -25,7 +25,7 @@ func strataServer(t *testing.T) (*httptest.Server, func() map[string]any) {
 		io.WriteString(w, `{"object": "list", "data": [{"id": "inkling-2-mini-iq4_nl", "object": "model", "meta": {"n_ctx": 131072}}]}`)
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"engine": {"model": "inkling-2-mini-iq4_nl", "max_context": 131072, "version": "0.1.45", "context": 131072, "batch_slots": 0, "engine": "0.1.45"}, "totals": {"drafts_offered": 0}}`)
+		io.WriteString(w, `{"engine": {"model": "inkling-2-mini-iq4_nl", "max_context": 131072, "version": "0.1.45", "context": 131072, "batch_slots": 0, "engine": "0.1.45", "backend": "cuda"}, "totals": {"drafts_offered": 0}}`)
 	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
@@ -65,7 +65,7 @@ func TestStrataProbeAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ei.Version != "0.1.45" || ei.NCtx != 131072 || ei.Slots != 1 || len(mi.Evidence.ServedIDs) != 1 {
+	if ei.Version != "0.1.45" || ei.NCtx != 131072 || ei.Slots != 1 || len(mi.Evidence.ServedIDs) != 1 || ei.Backend != "cuda" {
 		t.Fatalf("probe: %+v %+v", ei, mi)
 	}
 	res, err := a.Complete(context.Background(), GenRequest{Raw: true, Prompt: "hello", MaxTokens: 3, DisableThinking: true})
