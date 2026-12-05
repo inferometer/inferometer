@@ -400,6 +400,42 @@ type WrapperLink struct {
 type ModelInfo struct {
 	Evidence      ModelEvidence  `json:"evidence"`
 	UserConfirmed *ModelIdentity `json:"user_confirmed,omitempty"`
+	// QuantDetail describes an engine-specific pack that does not map to a single standard quant
+	// name (for example a Strata Compact/Balanced/Ultra tier). Optional: absent on classic GGUF runs.
+	QuantDetail *QuantDetail `json:"quant_detail,omitempty"`
+}
+
+// QuantDetail records how an engine-specific pack is composed. The values are optional because an
+// engine may expose only some of them; consumers must not assume a missing field means zero.
+type QuantDetail struct {
+	Format       string     `json:"format,omitempty"`        // e.g. strata, exl3
+	Tier         string     `json:"tier,omitempty"`          // engine-reported tier, e.g. Compact or a q4_lite letter
+	Geometry     string     `json:"geometry,omitempty"`      // engine layout, e.g. qwen4exp_q4_lite
+	EffectiveBPW *float64   `json:"effective_bpw,omitempty"` // whole pack, from size/params
+	Experts      *QuantPart `json:"experts,omitempty"`
+	Trunk        *QuantPart `json:"trunk,omitempty"`
+	PLE          *QuantPart `json:"ple,omitempty"`
+	MTP          *QuantPart `json:"mtp,omitempty"`
+	KV           string     `json:"kv,omitempty"`
+	Spec         string     `json:"spec,omitempty"` // e.g. mtp
+	Layers       int        `json:"layers,omitempty"`
+	Vocab        int        `json:"vocab,omitempty"`
+	EmbedOnHost  bool       `json:"embed_on_host,omitempty"`
+	Source       string     `json:"source,omitempty"` // metrics | log | user
+}
+
+// QuantPart is one component of a mixed-precision pack. Count, VRAM and Host count the component's
+// units (experts, tensors, rows) and where they live; Bytes is the component's size in bytes.
+type QuantPart struct {
+	Format    string   `json:"format,omitempty"`
+	BPW       *float64 `json:"bpw,omitempty"`
+	Bytes     int64    `json:"bytes,omitempty"`
+	Count     int64    `json:"count,omitempty"`
+	Ranks     int      `json:"ranks,omitempty"`
+	VRAM      int64    `json:"vram,omitempty"`
+	Host      int64    `json:"host,omitempty"`
+	Rows      int64    `json:"rows,omitempty"`
+	Precision string   `json:"precision,omitempty"`
 }
 
 type ModelEvidence struct {

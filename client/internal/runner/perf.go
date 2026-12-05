@@ -43,6 +43,11 @@ func (DetectPhase) Run(ctx context.Context, e *Env) error {
 	if mod.UserConfirmed == nil {
 		mod.UserConfirmed = e.Run.Model.UserConfirmed
 	}
+	// The pack description comes from the pre-probe (/metrics or --quant-detail), not from the
+	// adapter, so keep it across the fresh Probe result.
+	if mod.QuantDetail == nil {
+		mod.QuantDetail = e.Run.Model.QuantDetail
+	}
 	e.Run.Model = mod
 	caps := e.Adapter.Capabilities()
 	if e.Run.Engine.Slots == 0 {

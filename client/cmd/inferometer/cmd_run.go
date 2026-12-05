@@ -30,6 +30,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/provenance"
+	"github.com/inferometer/inferometer/client/internal/quantdetail"
 	"github.com/inferometer/inferometer/client/internal/runner"
 	"github.com/inferometer/inferometer/client/internal/telemetry"
 	"github.com/inferometer/inferometer/client/internal/upload"
@@ -132,6 +133,7 @@ type runOpts struct {
 	maxContext      int
 	depths          []string
 	allowOvercommit bool
+	quantDetail     string
 }
 
 func init() {
@@ -181,6 +183,7 @@ func init() {
 	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens; trims an explicit --depths list too (0 = profile/model limit)")
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	f.BoolVar(&o.allowOvercommit, "allow-overcommit", false, "run deep/concurrency tests even when the VRAM estimate says they will spill to system RAM (slower; the engine may OOM)")
+	f.StringVar(&o.quantDetail, "quant-detail", "", "pack composition as JSON or k=v pairs (e.g. tier=Compact,geometry=qwen4exp_q4_lite,ple_bpw=2.5); Strata fills it from /metrics")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -329,6 +332,19 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	eng, mod, perr := a.Probe(ctx)
 	if perr != nil {
 		fmt.Fprintf(w, "warning: engine probe failed: %v\n", perr)
+	}
+	// Pack composition: a single quant name cannot describe a Strata tier or an EXL3 pack. Strata
+	// reports it in /metrics; --quant-detail fills or corrects anything the endpoint does not know.
+	var qv *schema.QuantDetail
+	if quantdetail.StrataEngines[a.Name()] {
+		qv = quantdetail.FromMetrics(ctx, engineHTTPClient(), o.endpoint)
+	}
+	if o.quantDetail != "" {
+		explicit, err := quantdetail.Parse(o.quantDetail)
+		if err != nil {
+			return fmt.Errorf("--quant-detail: %w", err)
+		}
+		qv = quantdetail.Merge(qv, explicit)
 	}
 	id := schema.ModelIdentity{BaseModel: o.baseModel, Quant: o.quant, Format: o.format, Quantizer: o.quantizer}
 	// Explicit --base-model/--quant/--format/--quantizer win: ApplyIdentity only fills empties.
@@ -483,7 +499,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Adapter:   a, Profile: schema.Profile(o.profile), RunID: uuid.NewString(),
 		Client:   client,
 		Hardware: hw, Engine: pre,
-		Model:  schema.ModelInfo{UserConfirmed: &id},
+		Model:  schema.ModelInfo{UserConfirmed: &id, QuantDetail: qv},
 		Phases: phases, Tele: tele,
 		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
 		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,

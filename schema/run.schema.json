@@ -732,6 +732,9 @@
         },
         "user_confirmed": {
           "$ref": "#/$defs/ModelIdentity"
+        },
+        "quant_detail": {
+          "$ref": "#/$defs/QuantDetail"
         }
       },
       "additionalProperties": false,
@@ -1116,6 +1119,87 @@
         },
         "restrictions": {
           "$ref": "#/$defs/Restrictions"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "QuantDetail": {
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "geometry": {
+          "type": "string"
+        },
+        "effective_bpw": {
+          "type": "number"
+        },
+        "experts": {
+          "$ref": "#/$defs/QuantPart"
+        },
+        "trunk": {
+          "$ref": "#/$defs/QuantPart"
+        },
+        "ple": {
+          "$ref": "#/$defs/QuantPart"
+        },
+        "mtp": {
+          "$ref": "#/$defs/QuantPart"
+        },
+        "kv": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "integer"
+        },
+        "vocab": {
+          "type": "integer"
+        },
+        "embed_on_host": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "QuantPart": {
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "bpw": {
+          "type": "number"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "ranks": {
+          "type": "integer"
+        },
+        "vram": {
+          "type": "integer"
+        },
+        "host": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "precision": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
