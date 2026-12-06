@@ -541,6 +541,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		run.Engine.Name = engineName
 	}
 	if backend != "" {
+		if b := reconcileBackendForGPU(backend, hw); b != backend {
+			// q4_lite's HIP build reuses the CUDA names; on an AMD card that label is wrong.
+			fmt.Fprintf(w, "note: the engine reports backend %s on an AMD card; recording %s\n", backend, b)
+			backend, backendSource = b, schema.BackendSourceProbe
+		}
 		run.Engine.Backend, run.Engine.BackendSource = backend, backendSource
 	} else if run.Engine.Backend != "" {
 		run.Engine.BackendSource = schema.BackendSourceProbe
@@ -866,6 +871,21 @@ func pickBackend(flag, probe, libs, cmd string) (name, source string) {
 		return cmd, schema.BackendSourceFlag
 	}
 	return "", ""
+}
+
+// reconcileBackendForGPU corrects a backend label the installed card cannot run: CUDA only exists
+// on NVIDIA, so an engine that self-reports "cuda" while serving through HIP on an AMD card is a
+// ROCm run (Strata's q4_lite build does this).
+func reconcileBackendForGPU(backend string, hw schema.Hardware) string {
+	if backend != "cuda" {
+		return backend
+	}
+	for _, g := range hw.GPUs {
+		if strings.EqualFold(strings.TrimSpace(g.Vendor), "amd") {
+			return "rocm"
+		}
+	}
+	return backend
 }
 
 func normalizeBackend(s string) string {

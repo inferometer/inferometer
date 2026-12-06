@@ -257,3 +257,20 @@ func TestAttachTelemetryDropsRemoteSummary(t *testing.T) {
 		t.Error("remote run kept a local telemetry summary")
 	}
 }
+
+func TestReconcileBackendForGPU(t *testing.T) {
+	amd := schema.Hardware{GPUs: []schema.GPU{{Vendor: "amd", Name: "AMD Radeon RX 9070 XT"}}}
+	nvidia := schema.Hardware{GPUs: []schema.GPU{{Vendor: "nvidia", Name: "RTX 4090"}}}
+	if got := reconcileBackendForGPU("cuda", amd); got != "rocm" {
+		t.Errorf("amd cuda = %q, want rocm", got)
+	}
+	if got := reconcileBackendForGPU("cuda", nvidia); got != "cuda" {
+		t.Errorf("nvidia cuda = %q, want cuda", got)
+	}
+	if got := reconcileBackendForGPU("vulkan", amd); got != "vulkan" {
+		t.Errorf("vulkan = %q, want vulkan", got)
+	}
+	if got := reconcileBackendForGPU("cuda", schema.Hardware{}); got != "cuda" {
+		t.Errorf("no gpu = %q, want cuda", got)
+	}
+}
