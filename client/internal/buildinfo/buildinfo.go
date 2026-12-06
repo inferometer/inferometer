@@ -4,6 +4,7 @@ package buildinfo
 
 import (
 	"runtime/debug"
+	"strings"
 
 	"crypto/sha256"
 	"encoding/hex"
@@ -59,4 +60,29 @@ func VCS() (commit string, modified bool, goVersion string) {
 		}
 	}
 	return commit, modified, bi.GoVersion
+}
+
+// Version names a binary the release pipeline did not stamp: `go install ...@v0.1.16` reports the
+// module version, a plain `go build` reports its VCS revision (dev-<short>[-dirty]). Without this a
+// source build uploads "0.0.0-dev", which says nothing about which code produced the numbers.
+func Version(fallback string) string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return fallback
+	}
+	if v := bi.Main.Version; v != "" && v != "(devel)" && !strings.HasPrefix(v, "v0.0.0-") {
+		return strings.TrimPrefix(v, "v")
+	}
+	commit, modified, _ := VCS()
+	if commit == "" {
+		return fallback
+	}
+	short := commit
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	if modified {
+		return "dev-" + short + "-dirty"
+	}
+	return "dev-" + short
 }

@@ -7,9 +7,21 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/inferometer/inferometer/client/internal/buildinfo"
 )
 
+// version is set by the release pipeline (-X main.version=...). A source build keeps the dev
+// placeholder, so it is replaced by the module version or VCS revision it was actually built from.
 var version = "0.0.0-dev"
+
+func init() {
+	if version == "0.0.0-dev" {
+		version = buildinfo.Version(version)
+		// rootCmd was built before init ran, so its Version captured the placeholder.
+		rootCmd.Version = version
+	}
+}
 
 var rootCmd = &cobra.Command{
 	Use:     "inferometer",
