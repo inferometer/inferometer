@@ -37,6 +37,7 @@ quants:
   - {format: "gguf", quant: "IQ3_S", class: "3bit", bpw: 3.44}
   - {format: "gguf", quant: "IQ3_XS", class: "3bit", bpw: 3.3}
   - {format: "gguf", quant: "IQ3_XXS", class: "3bit", bpw: 3.06}
+  - {format: "gguf", quant: "Q2_K_XL", class: "3bit", bpw: 3.0, note: "dynamic (unsloth/GSQ-RCO style) quant named Q2; bpw is the measured pack average"}
   - {format: "gguf", quant: "Q2_K", class: "le2bit", bpw: 2.63, note: "nominal class by name; bpw approximate"}
   - {format: "gguf", quant: "Q2_K_S", class: "le2bit", bpw: 2.5, note: "nominal class by name; bpw approximate"}
   - {format: "gguf", quant: "IQ2_M", class: "le2bit", bpw: 2.7}
