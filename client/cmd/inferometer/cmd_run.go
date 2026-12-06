@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
@@ -76,7 +75,9 @@ func adapterFactory(want string) (adapters.Factory, bool) {
 // --engine-name); otherwise it scores every registered adapter. An explicit selection must not be
 // re-detected: engines such as RustingStrata mimic llama.cpp's /props and would otherwise lose.
 func defaultDetectAdapter(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
-	hc := &http.Client{}
+	// The endpoint may need the engine API key for /health and /v1/models too, so detection and
+	// probing use the authenticated client; with no key it is a plain client.
+	hc := engineHTTPClient()
 	if f, ok := adapterFactory(want); ok {
 		return f(endpoint, model, hc), nil
 	}
