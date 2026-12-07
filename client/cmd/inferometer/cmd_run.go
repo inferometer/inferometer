@@ -135,6 +135,7 @@ type runOpts struct {
 	depths          []string
 	allowOvercommit bool
 	quantDetail     string
+	gpus            string
 }
 
 func init() {
@@ -185,6 +186,7 @@ func init() {
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	f.BoolVar(&o.allowOvercommit, "allow-overcommit", false, "run deep/concurrency tests even when the VRAM estimate says they will spill to system RAM (slower; the engine may OOM)")
 	f.StringVar(&o.quantDetail, "quant-detail", "", "pack composition as JSON or k=v pairs (e.g. tier=Compact,geometry=qwen4exp_q4_lite,ple_bpw=2.5); Strata fills it from /metrics")
+	f.StringVar(&o.gpus, "gpus", "", "indices of the GPUs the engine actually used, comma-separated (e.g. 0,1); default: every detected GPU")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -561,6 +563,13 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		run.Engine.GPULayersFrac = adapters.GPULayersFrac(run.Engine.Name, run.Engine.Backend,
 			run.Engine.Flags, run.Engine.FlagsExtra, run.Model.Evidence.GGUF)
 	}
+	if o.gpus != "" {
+		idx, err := parseGPUIndices(o.gpus, len(hw.GPUs))
+		if err != nil {
+			return err
+		}
+		run.Engine.GPUsUsed = idx
+	}
 	askSource(in, w, run, o, src)
 	run.Provenance = buildProvenance(run.Engine.Name, o)
 	preUploadCheck(run, w)
@@ -920,6 +929,38 @@ func gpuCheckFor(local bool, hw schema.Hardware) func(context.Context, *schema.H
 
 // buildProvenance assembles run.provenance (audit trail, never aggregated): the embedded engine profile
 // that matched, and in compare mode the verified manifest entry and the scrubbed argv that was executed.
+// parseGPUIndices reads the --gpus value ("0,1") into the indices of hardware.gpus the engine used.
+// An empty value means "every detected GPU" and yields nil, the historical behaviour.
+func parseGPUIndices(s string, n int) ([]int, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	seen := make(map[int]bool)
+	var out []int
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		idx, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, fmt.Errorf("--gpus: %q is not an index", part)
+		}
+		if idx < 0 || idx >= n {
+			return nil, fmt.Errorf("--gpus: %d is not a detected GPU (this machine reports %d)", idx, n)
+		}
+		if seen[idx] {
+			return nil, fmt.Errorf("--gpus: %d is listed twice", idx)
+		}
+		seen[idx] = true
+		out = append(out, idx)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("--gpus: no indices given")
+	}
+	return out, nil
+}
+
 func buildProvenance(engineName string, o runOpts) *schema.Provenance {
 	p := &schema.Provenance{LaunchArgv: provenance.ScrubArgv(o.launchArgv)}
 	if cat, err := data.Load(); err == nil {

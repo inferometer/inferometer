@@ -106,6 +106,11 @@ GGUF `block_count` (`-1`, `999` or `all` means every layer); 1.0 for vLLM/SGLang
 (`1 - offload_gb / weight_gb`); LM Studio's `--gpu off|max|ratio`. It is left empty when the value is unknown (including
 TabbyAPI/ExLlamaV2, Strata/PolyStrata, MLX and CPU-only runs); 0 means nothing is on the GPU, never "fully offloaded".
 
+A multi-GPU machine may run a single-card engine. `--gpus` records the indices the engine actually used as
+`engine.gpus_used`; without it the client assumes every detected adapter took part. The run's GPU set is what the
+server counts and sums (VRAM, spec bandwidth), and a multi-GPU aggregate is keyed by the whole set
+(`RTX 3070 + RTX 2070 SUPER`, or `2× RTX 3070`) so it is never compared against a single-card run of the first card.
+
 ### 2.3 Model identification
 Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves it to canonical ids (DATA_MODEL §4.1):
 - served model id string(s) from `/v1/models`

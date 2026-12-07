@@ -274,3 +274,21 @@ func TestReconcileBackendForGPU(t *testing.T) {
 		t.Errorf("no gpu = %q, want cuda", got)
 	}
 }
+
+func TestParseGPUIndices(t *testing.T) {
+	got, err := parseGPUIndices("1, 0", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != 1 || got[1] != 0 {
+		t.Fatalf("indices = %v, want [1 0] (order preserved)", got)
+	}
+	if got, err := parseGPUIndices("", 2); err != nil || got != nil {
+		t.Fatalf("empty = %v, %v; want nil, nil", got, err)
+	}
+	for _, bad := range []string{"2", "-1", "0,0", "x", ","} {
+		if _, err := parseGPUIndices(bad, 2); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

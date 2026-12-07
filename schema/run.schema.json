@@ -296,6 +296,12 @@
         "gpu_layers_frac": {
           "type": "number"
         },
+        "gpus_used": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "launch_cmd_raw": {
           "type": "string"
         },

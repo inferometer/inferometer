@@ -305,6 +305,18 @@ func (r *Run) Validate() error {
 	if f := r.Engine.GPULayersFrac; f != nil && (*f < 0 || *f > 1) {
 		v.add("engine.gpu_layers_frac", "must be within 0..1")
 	}
+	seenGPU := make(map[int]bool, len(r.Engine.GPUsUsed))
+	for i, idx := range r.Engine.GPUsUsed {
+		p := fmt.Sprintf("engine.gpus_used[%d]", i)
+		if idx < 0 || idx >= len(r.Hardware.GPUs) {
+			v.add(p, "must be an index into hardware.gpus")
+			continue
+		}
+		if seenGPU[idx] {
+			v.add(p, "duplicate GPU index")
+		}
+		seenGPU[idx] = true
+	}
 
 	// Model
 	if strings.ContainsAny(r.Model.Evidence.FileName, `/\`) {

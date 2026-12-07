@@ -359,7 +359,12 @@ type EngineInfo struct {
 	// GPULayersFrac is the fraction of the model's weights resident in GPU memory, in 0..1. It is nil when the
 	// engine cannot report it without guessing, and 0 means nothing is on the GPU (CPU-only decode) — not
 	// "fully offloaded". Additive metadata: it does not change schema_version or suite_version.
-	GPULayersFrac    *float64       `json:"gpu_layers_frac,omitempty"`
+	GPULayersFrac *float64 `json:"gpu_layers_frac,omitempty"`
+	// GPUsUsed lists the indices (Hardware.GPUs[].Index) of the GPUs the engine actually used for inference.
+	// Empty means every detected GPU, the historical assumption; set it when a multi-GPU machine runs a
+	// single-card engine, so the run is not grouped with (or given the summed VRAM of) cards it never touched.
+	// Additive metadata: it does not change schema_version or suite_version.
+	GPUsUsed         []int          `json:"gpus_used,omitempty"`
 	LaunchCmdRaw     string         `json:"launch_cmd_raw,omitempty"`
 	Flags            map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
 	FlagsExtra       map[string]any `json:"flags_extra,omitempty"` // unknown flags
