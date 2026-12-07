@@ -40,6 +40,7 @@ api:
     fields:
       served_ids: [{from: models, path: "data[*].id"}]
       n_ctx: [{from: models, path: "data[0].meta.n_ctx"}]   # serve.rs /v1/models: meta.n_ctx (no max_model_len)
+      slots: [{from: health, path: slots}]   # serve.rs /health: {"slots":N,...} (the --parallel value)
       version: [{from: health, path: version}]   # verify
       spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # verify: needs a /metrics source; MTP is a headline feature
   endpoints:
