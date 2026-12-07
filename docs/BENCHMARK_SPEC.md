@@ -108,8 +108,9 @@ TabbyAPI/ExLlamaV2, Strata/PolyStrata, MLX and CPU-only runs); 0 means nothing i
 
 A multi-GPU machine may run a single-card engine. `--gpus` records the indices the engine actually used as
 `engine.gpus_used`; without it the client assumes every detected adapter took part. The run's GPU set is what the
-server counts and sums (VRAM, spec bandwidth), and a multi-GPU aggregate is keyed by the whole set
-(`RTX 3070 + RTX 2070 SUPER`, or `2× RTX 3070`) so it is never compared against a single-card run of the first card.
+server counts and sums (VRAM, spec bandwidth), and a multi-GPU aggregate is keyed by the whole set, sorted so
+enumeration order does not split it (`RTX 2070 SUPER + RTX 3070`, or `2× RTX 3070`). The public rows also carry
+`gpu_set`, the same names joined by `|` with repeats kept, so a mixture query can match a card exactly.
 
 ### 2.3 Model identification
 Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves it to canonical ids (DATA_MODEL §4.1):
