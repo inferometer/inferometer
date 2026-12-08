@@ -292,3 +292,15 @@ func TestParseGPUIndices(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyNgramQuant(t *testing.T) {
+	e := &schema.EngineInfo{}
+	applyNgramQuant(e, " BF16 ")
+	if got := e.Flags["ngram_quant"]; got != "bf16" {
+		t.Fatalf("ngram_quant = %v, want bf16", got)
+	}
+	applyNgramQuant(e, "   ")
+	if got := e.Flags["ngram_quant"]; got != "bf16" {
+		t.Fatalf("empty value overwrote the field: %v", got)
+	}
+}

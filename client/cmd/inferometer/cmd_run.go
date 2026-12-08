@@ -136,6 +136,7 @@ type runOpts struct {
 	allowOvercommit bool
 	quantDetail     string
 	gpus            string
+	ngramQuant      string
 }
 
 func init() {
@@ -187,6 +188,7 @@ func init() {
 	f.BoolVar(&o.allowOvercommit, "allow-overcommit", false, "run deep/concurrency tests even when the VRAM estimate says they will spill to system RAM (slower; the engine may OOM)")
 	f.StringVar(&o.quantDetail, "quant-detail", "", "pack composition as JSON or k=v pairs (e.g. tier=Compact,geometry=qwen4exp_q4_lite,ple_bpw=2.5); Strata fills it from /metrics")
 	f.StringVar(&o.gpus, "gpus", "", "indices of the GPUs the engine actually used, comma-separated (e.g. 0,1); default: every detected GPU")
+	f.StringVar(&o.ngramQuant, "ngram-quant", "", "engram/ngram table dtype the engine loaded (e.g. q8_0, bf16, f16); recorded as engine.flags.ngram_quant")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -570,6 +572,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		}
 		run.Engine.GPUsUsed = idx
 	}
+	applyNgramQuant(&run.Engine, o.ngramQuant)
 	askSource(in, w, run, o, src)
 	run.Provenance = buildProvenance(run.Engine.Name, o)
 	preUploadCheck(run, w)
@@ -929,6 +932,20 @@ func gpuCheckFor(local bool, hw schema.Hardware) func(context.Context, *schema.H
 
 // buildProvenance assembles run.provenance (audit trail, never aggregated): the embedded engine profile
 // that matched, and in compare mode the verified manifest entry and the scrubbed argv that was executed.
+// applyNgramQuant records the engram/ngram shard's dtype in engine.flags. It is engine configuration rather
+// than a launch flag (some engines have no flag for it), so it travels with the run document and the gallery.
+// Empty input leaves the field absent instead of guessing.
+func applyNgramQuant(e *schema.EngineInfo, v string) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return
+	}
+	if e.Flags == nil {
+		e.Flags = map[string]any{}
+	}
+	e.Flags["ngram_quant"] = v
+}
+
 // parseGPUIndices reads the --gpus value ("0,1") into the indices of hardware.gpus the engine used.
 // An empty value means "every detected GPU" and yields nil, the historical behaviour.
 func parseGPUIndices(s string, n int) ([]int, error) {
