@@ -25,6 +25,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/execx"
 	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/client/internal/model/precision"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
@@ -360,8 +361,17 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if id.Quant == "" && mod.Evidence.GGUF != nil {
 		id.Quant = mod.Evidence.GGUF.FileType
 	}
-	if id.BaseModel == "" && len(mod.Evidence.ServedIDs) > 0 {
-		id.BaseModel = mod.Evidence.ServedIDs[0]
+	if id.BaseModel == "" {
+		// A served id is not a model name: llama.cpp answers /v1/models with the file path it was
+		// started on ("/m/Qwen/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-...-00001-of-00002.gguf"), which no
+		// catalog can resolve. The name the GGUF itself declares (general.name) is the model; the
+		// served id is only the last resort, with its directory, shard suffix and .gguf removed.
+		switch {
+		case mod.Evidence.GGUF != nil && strings.TrimSpace(mod.Evidence.GGUF.Name) != "":
+			id.BaseModel = servedModelSlug(mod.Evidence.GGUF.Name)
+		case len(mod.Evidence.ServedIDs) > 0:
+			id.BaseModel = servedModelSlug(mod.Evidence.ServedIDs[0])
+		}
 	}
 	engineCmd := o.engineCmd
 	engineName := o.engineName
@@ -991,4 +1001,18 @@ func buildProvenance(engineName string, o runOpts) *schema.Provenance {
 		return nil
 	}
 	return p
+}
+
+// servedModelSlug shapes a model name or served id into a catalog slug: the last path element, no
+// .gguf, no "-00001-of-00002" shard suffix, lower case with single dashes.
+func servedModelSlug(id string) string {
+	s := strings.TrimSpace(id)
+	if i := strings.LastIndexAny(s, `\/`); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.TrimSuffix(s, ".gguf")
+	if i := strings.Index(strings.ToLower(s), "-00001-of-"); i > 0 {
+		s = s[:i]
+	}
+	return manifest.NormalizeBaseModel(s)
 }
