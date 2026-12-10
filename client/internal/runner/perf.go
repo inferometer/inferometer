@@ -1100,6 +1100,8 @@ func (e *Env) measureConc(ctx context.Context, c int) (schema.ConcurrencyResult,
 	enginePeak, haveGauge := gauge.Stop()
 	var first, last time.Time
 	var total int
+	var decodeTokens int
+	var decStart, decEnd time.Time
 	var tgs, ttfts []float64
 	for i, o := range outs {
 		if o.err != nil {
@@ -1112,12 +1114,29 @@ func (e *Env) measureConc(ctx context.Context, c int) (schema.ConcurrencyResult,
 			last = o.tlast
 		}
 		total += o.rep.GenTokens
+		// The decode window of this request: first token to last, excluding prefill.  TGClient counts the gaps
+		// between tokens (n-1), so the aggregate counts the same way and the two series agree at c=1.
+		if n := o.rep.GenTokens - 1; n > 0 {
+			decodeTokens += n
+			firstTok := o.t0.Add(time.Duration(o.rep.TTFTms) * time.Millisecond)
+			if decStart.IsZero() || firstTok.Before(decStart) {
+				decStart = firstTok
+			}
+			if o.tlast.After(decEnd) {
+				decEnd = o.tlast
+			}
+		}
 		_, tg := Reported(o.rep)
 		tgs = append(tgs, tg)
 		ttfts = append(ttfts, o.rep.TTFTms)
 	}
 	wall := last.Sub(first).Seconds()
-	if wall > 0 {
+	// Aggregate throughput over the decode window, not the burst wall: the wall includes prefill, so at one
+	// stream this figure came out *below* the per-stream p50 the same chart plots (80.6 vs 43.1 on the RTX 3070
+	// run), which reads as a contradiction rather than as prefill.  At c=1 the two now agree by construction.
+	if span := decEnd.Sub(decStart).Seconds(); decodeTokens > 0 && span > 0 {
+		res.AggTG = float64(decodeTokens) / span
+	} else if wall > 0 {
 		res.AggTG = float64(total) / wall
 	}
 	pk := peak.Peak()
