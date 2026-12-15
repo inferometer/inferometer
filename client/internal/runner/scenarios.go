@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/prompt"
@@ -149,11 +150,18 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 	case "agent_tools":
 		// BENCHMARK_SPEC §6.5: a 3k-token system prompt plus a tool schema, then 5 sequential tool-call
 		// rounds. A round counts as valid when the engine returns a tool call whose arguments parse as
-		// JSON and carry the required string field.
-		sys, _, err := e.BuildPrompt(ctx, 3000, "prose")
-		if err != nil {
-			return out, err
+		// JSON and carry the required string field. The long system prompt is tool-focused (repeated
+		// usage rules): an unrelated-prose filler let the model answer in text or continue the prose on
+		// some seeds, which measured distraction instead of tool calling.
+		var sb strings.Builder
+		sb.WriteString("You are a weather assistant. Always answer by calling the get_weather tool.")
+		for k := 1; sb.Len() < 11500; k++ {
+			fmt.Fprintf(&sb, "\n\nRule %d: The weather assistant answers only by calling the get_weather tool, "+
+				"passing the city name and optionally the unit (c or f). It never invents forecasts, never replies "+
+				"with prose and never writes code; when the user names a city, call get_weather with that city.", k)
 		}
+		sb.WriteString("\n\nYou are a weather assistant. Always answer by calling the get_weather tool.")
+		sys := e.NextNonce() + "\n" + sb.String()
 		tools := []any{map[string]any{
 			"type": "function",
 			"function": map[string]any{
@@ -171,7 +179,7 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 			},
 		}}
 		msgs := []adapters.Message{
-			{Role: "system", Content: "You are a weather assistant. Always answer by calling the get_weather tool.\n\n" + sys},
+			{Role: "system", Content: sys},
 			{Role: "user", Content: "What is the weather in Kyoto, Japan? Call the get_weather tool."},
 		}
 		cities := []string{"Kyoto, Japan", "Reykjavik, Iceland", "Nairobi, Kenya", "Valparaiso, Chile", "Hobart, Australia"}
