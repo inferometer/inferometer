@@ -185,9 +185,9 @@ func TestCompareUsesCatalogAdapterNotLlamaDetection(t *testing.T) {
 		}
 		parts := strings.SplitN(line, " ", 3)
 		path := parts[1]
-		if path == "/props" {
-			t.Errorf("compare probed /props; it must not detect the engine: %s", line)
-		}
+		// /props is a declared probe source of the verified rustingstrata profile (build_info -> version),
+		// so a profile-driven probe may read it. That this is not detection is proven by the detectAdapter
+		// override above (it fails the test if compare calls detection) and by the rustingstrata profile ID.
 		if path == "/v1/completions" {
 			t.Errorf("request reached /v1/completions: %s", line)
 		}

@@ -24,9 +24,21 @@ type oaiConfig struct {
 }
 
 type oaiDelta struct {
-	Content          *string `json:"content"`
-	ReasoningContent *string `json:"reasoning_content"`
-	Reasoning        *string `json:"reasoning"`
+	Content          *string       `json:"content"`
+	ReasoningContent *string       `json:"reasoning_content"`
+	Reasoning        *string       `json:"reasoning"`
+	ToolCalls        []oaiToolCall `json:"tool_calls"`
+}
+
+// oaiToolCall is one tool call, streamed in fragments: id/type/name arrive once and arguments in pieces.
+type oaiToolCall struct {
+	Index    int    `json:"index"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
 }
 
 type oaiChoice struct {
@@ -184,6 +196,36 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 			return true, nil
 		}
 		now := time.Now()
+		// Tool calls arrive as deltas: id/type/name once, arguments in fragments. Count the first fragment as
+		// TTFT (a tool call is generated output) and merge the fragments per index.
+		applyTool := func(tc oaiToolCall) {
+			idx := tc.Index
+			if idx < 0 {
+				idx = 0
+			}
+			for len(res.ToolCalls) <= idx {
+				res.ToolCalls = append(res.ToolCalls, ToolCall{Type: "function"})
+			}
+			cur := &res.ToolCalls[idx]
+			if tc.ID != "" {
+				cur.ID = tc.ID
+			}
+			if tc.Type != "" {
+				cur.Type = tc.Type
+			}
+			if tc.Function.Name != "" {
+				cur.Function.Name = tc.Function.Name
+			}
+			cur.Function.Arguments += tc.Function.Arguments
+			if res.TFirst.IsZero() {
+				res.TFirst = now
+				if req.OnFirstToken != nil {
+					req.OnFirstToken()
+				}
+			}
+			res.TLast = now
+			res.Chunks = append(res.Chunks, ChunkMark{At: now, Tokens: 1})
+		}
 		var ch oaiChunk
 		if err := json.Unmarshal([]byte(data), &ch); err != nil {
 			return false, fmt.Errorf("decode stream chunk: %w (data: %s)", err, snippet([]byte(data)))
@@ -225,6 +267,12 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 				content = *c.Text
 			}
 			reasoning := firstNonEmpty(c.Delta.ReasoningContent, c.Delta.Reasoning, c.Message.ReasoningContent, c.Message.Reasoning)
+			for _, tc := range c.Delta.ToolCalls {
+				applyTool(tc)
+			}
+			for _, tc := range c.Message.ToolCalls {
+				applyTool(tc)
+			}
 			tops := parseLogprobs(c.Logprobs)
 			res.Logprobs = append(res.Logprobs, tops...)
 			if content != "" || reasoning != "" {

@@ -58,4 +58,7 @@ api:
   cache_control: launch
   cache_disable_args: ["--conversation-cache-slots", "0", "--prompt-cache", "0"]
   timings: {format: llama_cpp_timings}
-  caps: {max_slots: 1}
+  # json_schema: /metrics reports structured_output formats json_object/json_schema (verified on 0.1.79);
+  # tools: the server parses template tool calls and returns message.tool_calls (verified).
+  # max_slots 0: use the probed slot count (--batch/--slots), not a static 1.
+  caps: {max_slots: 0, json_schema: true, tools: true}

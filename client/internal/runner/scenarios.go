@@ -11,8 +11,8 @@ import (
 	"github.com/inferometer/inferometer/schema"
 )
 
-// ScenarioPhase (P5, BENCHMARK_SPEC §6.5). agent_tools is recorded as unsupported until
-// GenResult exposes tool calls (gap, see package notes).
+// ScenarioPhase (P5, BENCHMARK_SPEC §6.5). agent_tools needs the engine profile to declare tool support
+// (Caps.Tools) and GenResult.ToolCalls (adapters parse message.tool_calls and its streamed deltas).
 type ScenarioPhase struct{}
 
 func (ScenarioPhase) ID() string { return P5 }
@@ -24,7 +24,7 @@ func scenarioItems(e *Env) []Item {
 		{ID: "rag_long", Kind: "scenario", Priority: 1, Reps: 1, PromptTokens: 8192, GenTokens: 64},
 		{ID: "summarize", Kind: "scenario", Priority: 2, Reps: 1, PromptTokens: 4096, GenTokens: 256},
 		{ID: "json_constrained", Kind: "scenario", Priority: 3, Reps: 1, Cost: 2 * p.ReqCost(120, 128)},
-		{ID: "agent_tools", Kind: "scenario", Priority: 4, Reps: 1},
+		{ID: "agent_tools", Kind: "scenario", Priority: 4, Reps: 1, Cost: 5 * p.ReqCost(3200, 128)},
 	}
 	if e.Profile.Name == schema.ProfileQuick {
 		items = items[:1]
@@ -37,7 +37,7 @@ func (ScenarioPhase) Run(ctx context.Context, e *Env) error {
 	caps := e.Adapter.Capabilities()
 	for _, it := range scenarioItems(e) {
 		switch {
-		case it.ID == "agent_tools", it.ID == "json_constrained" && !caps.JSONSchema:
+		case it.ID == "agent_tools" && !caps.Tools, it.ID == "json_constrained" && !caps.JSONSchema:
 			e.SkipTests("scenario", it, schema.SkipUnsupported)
 			continue
 		case it.PromptTokens > 0 && e.NCtx > 0 && it.PromptTokens+it.GenTokens > e.NCtx:
@@ -146,6 +146,81 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 			v = 1
 		}
 		out.Metrics["valid"] = v
+	case "agent_tools":
+		// BENCHMARK_SPEC §6.5: a 3k-token system prompt plus a tool schema, then 5 sequential tool-call
+		// rounds. A round counts as valid when the engine returns a tool call whose arguments parse as
+		// JSON and carry the required string field.
+		sys, _, err := e.BuildPrompt(ctx, 3000, "prose")
+		if err != nil {
+			return out, err
+		}
+		tools := []any{map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "get_weather",
+				"description": "Get the current weather for a city.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"city": map[string]any{"type": "string", "description": "City name"},
+						"unit": map[string]any{"type": "string", "enum": []string{"c", "f"}},
+					},
+					"required":             []string{"city"},
+					"additionalProperties": false,
+				},
+			},
+		}}
+		msgs := []adapters.Message{
+			{Role: "system", Content: "You are a weather assistant. Always answer by calling the get_weather tool.\n\n" + sys},
+			{Role: "user", Content: "What is the weather in Kyoto, Japan? Call the get_weather tool."},
+		}
+		cities := []string{"Kyoto, Japan", "Reykjavik, Iceland", "Nairobi, Kenya", "Valparaiso, Chile", "Hobart, Australia"}
+		var e2es []float64
+		valid, rounds := 0, 0
+		for i, city := range cities {
+			if i > 0 {
+				msgs = append(msgs, adapters.Message{Role: "user", Content: "Now the weather in " + city + "? Call the get_weather tool."})
+			}
+			res, err := e.chat(ctx, msgs, 128, func(r *adapters.GenRequest) { r.Tools = tools })
+			if err != nil {
+				return out, err
+			}
+			e2es = append(e2es, Measure(res, MeasureOpts{}).E2Ems)
+			rounds++
+			if len(res.ToolCalls) == 0 {
+				break // no assistant turn to continue from; the rate records the failure
+			}
+			call := res.ToolCalls[0]
+			var args struct {
+				City string `json:"city"`
+				Unit string `json:"unit"`
+			}
+			if json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && args.City != "" {
+				valid++
+			}
+			if call.ID == "" || call.Function.Name == "" {
+				break
+			}
+			msgs = append(msgs, adapters.Message{Role: "assistant", Content: res.Text, ToolCalls: []adapters.ToolCall{call}})
+			msgs = append(msgs, adapters.Message{
+				Role: "tool", ToolCallID: call.ID,
+				Content: `{"temp_c": 18, "conditions": "clear", "city": "` + city + `"}`,
+			})
+		}
+		out.Series = map[string][]float64{"e2e_ms_by_round": e2es}
+		out.Metrics["rounds"] = float64(rounds)
+		out.Metrics["tool_call_rate"] = float64(valid) / float64(len(cities))
+		if len(e2es) > 0 {
+			sum := 0.0
+			for _, v := range e2es {
+				sum += v
+			}
+			out.Metrics["e2e_ms"] = sum / float64(len(e2es))
+		}
+		if valid < len(cities) {
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+				fmt.Sprintf("scenario agent_tools: %d of %d rounds returned a valid tool call", valid, len(cities)))
+		}
 	default:
 		return out, fmt.Errorf("unknown scenario %q", it.ID)
 	}

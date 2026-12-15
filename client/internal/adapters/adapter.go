@@ -126,6 +126,9 @@ type GenResult struct {
 	CachedTokens   *int
 	Logprobs       []TokenTop // generated positions
 	PromptLogprobs []TokenTop // prompt positions, when requested and supported
+	// ToolCalls are the tool calls the engine returned (OpenAI message.tool_calls, streamed as deltas).
+	// Empty when the engine called no tool or does not support tools (Caps.Tools).
+	ToolCalls []ToolCall
 }
 
 // Load is a snapshot of how busy an engine is (BENCHMARK_SPEC §6.4, §6.6). Each part is valid only when its Have

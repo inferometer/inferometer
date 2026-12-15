@@ -50,6 +50,7 @@ type fakeAdapter struct {
 	raw      bool
 	native   bool
 	jsonOK   bool
+	tools    bool
 	latency  time.Duration
 	// cacheControl mirrors adapters.Caps.CacheControl; default "toggle" so existing tests do not take the nonce fallback.
 	cacheControl     string
@@ -100,6 +101,8 @@ type fakeAdapter struct {
 	groups       map[time.Time]*rvGroup
 	lastMessages []adapters.Message
 	lastPrompt   string
+	toolRequests int // requests that carried a tool schema
+	toolResults  int // requests that carried a tool-result turn
 }
 
 type rvGroup struct {
@@ -144,7 +147,7 @@ func (f *fakeAdapter) Capabilities() adapters.Caps {
 		cc = "toggle"
 	}
 	return adapters.Caps{Tokenize: f.tokenize, RawCompletions: f.raw, NativeTimings: f.native, MaxSlots: f.slots, JSONSchema: f.jsonOK,
-		CacheControl: cc, CacheDisableArgs: f.cacheDisableArgs, CacheBuster: f.cacheBuster}
+		Tools: f.tools, CacheControl: cc, CacheDisableArgs: f.cacheDisableArgs, CacheBuster: f.cacheBuster}
 }
 func (f *fakeAdapter) Probe(context.Context) (schema.EngineInfo, schema.ModelInfo, error) {
 	f.probes++
@@ -183,6 +186,15 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	call := f.requests
 	f.lastMessages = append([]adapters.Message(nil), r.Messages...)
 	f.lastPrompt = r.Prompt
+	if len(r.Tools) > 0 {
+		f.toolRequests++
+	}
+	for _, m := range r.Messages {
+		if m.Role == "tool" && m.ToolCallID != "" {
+			f.toolResults++
+			break
+		}
+	}
 	if f.promptCalls == nil {
 		f.promptCalls = map[int]int{}
 		f.concCalls = map[int]int{}
@@ -284,6 +296,13 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	}
 	if r.ResponseFormat != nil {
 		res.Text = `{"name":"a","n":1}`
+	}
+	if f.tools && len(r.Tools) > 0 {
+		res.Text = ""
+		res.ToolCalls = []adapters.ToolCall{{
+			ID: fmt.Sprintf("call_%d", call), Type: "function",
+			Function: adapters.ToolFunction{Name: "get_weather", Arguments: `{"city":"Kyoto, Japan"}`},
+		}}
 	}
 	f.clk.AdvanceTo(res.TLast)
 	return res, nil

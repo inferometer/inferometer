@@ -21,8 +21,8 @@ ignore: []
 env_map: {}
 implies: {}
 
-# UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
-# Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
+# API profile verified against okada-shogo/RustingStrata @ prefill-ring (v1.8.4 fork): /health service "rustingstrata",
+# /props build_info, /api/stats draft_kind/drafts, /metrics strata_* gauges. Original notes kept below.
 api:
   detected_by: "GET /health service"
   logprob_semantics: unknown   # verify
@@ -34,15 +34,17 @@ api:
   probe:
     set_model: true
     sources:
-      - {name: health, get: /health}   # verify
+      - {name: health, get: /health}          # verified on okada-shogo/RustingStrata prefill-ring (v1.8.4): service "rustingstrata", slots, loaded, model
       - {name: models, get: /v1/models}
-      - {name: metrics, get: /metrics}   # verify
+      - {name: metrics, get: /metrics}         # strata_* gauges (up, slots, busy, waiting, tokens)
+      - {name: api_stats, get: /api/stats}     # draft_kind: "MTP", drafts: [offered, accepted]
+      - {name: props, get: /props}             # build_info: "rustingstrata 1.8.4"
     fields:
       served_ids: [{from: models, path: "data[*].id"}]
       n_ctx: [{from: models, path: "data[0].meta.n_ctx"}]   # serve.rs /v1/models: meta.n_ctx (no max_model_len)
       slots: [{from: health, path: slots}]   # serve.rs /health: {"slots":N,...} (the --parallel value)
-      version: [{from: health, path: version}]   # verify
-      spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # verify: needs a /metrics source; MTP is a headline feature
+      version: [{from: props, path: build_info, regex: '^rustingstrata[[:space:]]+([^[:space:]]+)$', group: 1}, {from: health, path: version}]
+      spec_decoding: [{from: api_stats, path: "drafts[0]", gt: 0}, {from: metrics, path: totals.drafts_offered, gt: 0}]
   endpoints:
     chat_prefix: /v1
     raw_completions: false   # verify
@@ -59,4 +61,5 @@ api:
   # fresh nonce to every perf prompt; 0 cached tokens with the nonce (BENCHMARK_SPEC §5).
   cache_buster: nonce
   timings: {format: llama_cpp_timings}   # verify
-  caps: {max_slots: 0}
+  # json_schema: serve.rs turns response_format into a grammar (verified); tools: serve.rs returns message.tool_calls (verified).
+  caps: {max_slots: 0, json_schema: true, tools: true}
