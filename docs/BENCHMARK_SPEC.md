@@ -614,8 +614,8 @@ before bundling.
   makes small-sample noise visible.
 - **Task-suite coverage (suite 1.8).** A task score is only comparable with a *full* task suite: the run's stored profile is
   `standard` or `full` (the `quick` profile has no P7 phase, §1), every suite family has a publishable stored score
-  (`task_scores` row, server-graded from 1.3 on), and every family has at least the 8 items mandated above. A run stopped by the
-  hard cap (§10 step 5), an old quick run carrying a task score, or a run with a withheld/missing family is a *partial* suite:
+  (`task_scores` row, server-graded from 1.3 on), and every family has at least the 8 items mandated above. A run from an older
+  client stopped by the hard cap (§10 step 5), an old quick run carrying a task score, or a run with a withheld/missing family is a *partial* suite:
   its score stays on the submission page but is withheld from published task-score aggregates and Pareto task-error points.
   No new metric is stored; the gate reads the already-stored profile, suite version, family count and family item counts. This
   is a publishing rule, independent of the suite-minor filter already applied by the web.
