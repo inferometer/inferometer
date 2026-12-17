@@ -15,7 +15,7 @@ Terms used throughout:
 
 | Profile | Target wall time | Contents |
 |---|---|---|
-| `quick` | ~5 min | detect, RAM microbench, perf sweep (depths 0 and 4k), 1 scenario, oracle greedy only |
+| `quick` | ~5 min | detect, RAM microbench, base perf (`pp2048` headline, `pp512`, `tg128`) and depth sweep at 4k, 1 scenario, oracle greedy only |
 | `standard` (default) | **~15 min, hard cap 20** | everything below at standard sizes |
 | `full` | 30–60 min | larger depths (up to model max), concurrency to 16, all scenarios, long-context retrieval |
 
@@ -26,7 +26,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P0 Detect + engine probe + token calibration | 0:45 | §2, §5 |
 | P1 Microbench (RAM, VRAM, PCIe) | 0:45 | §3 |
 | P2 Warmup | 0:15 | §6 |
-| P3 Base perf sweep (`pp512`, `tg128`, `pp2048`) | 2:30 | §6.3 |
+| P3 Base perf sweep (`pp2048` headline, `pp512`, `tg128`) | 2:30 | §6.3 |
 | P5 Scenarios | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
 | P7 Task suite | 3:30 | §8 |
@@ -260,10 +260,10 @@ Test ids follow the `llama-bench` convention, so numbers are familiar:
 
 | Test id | Prompt tokens | Gen tokens | Reps (std) |
 |---|---|---|---|
-| `pp512` | 512 | 1 | 3 |
-| `pp2048` | 2048 | 1 | 3 |
+| `pp2048` | 2048 | 1 | 3 (headline prefill: every profile, including quick) |
+| `pp512` | 512 | 1 | 3 (secondary 512-token prefill; depth-sweep prompt) |
 | `tg128` | 32 (nonce) | 128 | 3 |
-| quick | 512 / 32 | 1 / 128 | 3 (base), 1 (depth) |
+| quick | 2048 / 512 / 32 | 1 / 1 / 128 | 3 (base), 1 (depth) |
 | `pp512@d4096`, `tg128@d4096` | depth 4096 + 512 new / gen 128 | | 2 |
 | `pp512@d16384`, `tg128@d16384` | depth 16384 | | 2 |
 | `tg128@d32768` (+ pp) | depth 32768 | | 1 |
@@ -274,9 +274,10 @@ Otherwise it is approximated from TTFT of the (N+512)-token prompt minus the pre
 Depths over the server's `n_ctx` are skipped and marked `skipped: ctx`. Each test stores median, min, max, stdev and per-rep values.
 Tests with at least 2 reps also store a repeatability verdict (§6.6).
 
-**Base perf is separate from the depth sweep (suite 1.6).** `pp512`, `tg128` and `pp2048` stay in P3
-early in the run. The `@dN` pairs run in P3b, after P5/P6/P7. This keeps the headline numbers and the
-accuracy data even when a deep prefill OOMs the engine.
+**Base perf is separate from the depth sweep (suite 1.6).** `pp2048` (the headline prefill test, a
+2048-token prompt at depth 0), `pp512` and `tg128` stay in P3 early in the run and are all Required
+priority-0 items in every profile, including `quick`. The `@dN` pairs run in P3b, after P5/P6/P7. This
+keeps the headline numbers and the accuracy data even when a deep prefill OOMs the engine.
 
 **Depth preflight.** Before sending a depth, the client estimates
 `weights + kv_bytes_per_token × (d + gen) + activation_scratch` and compares it with usable memory
@@ -850,7 +851,7 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   that were previously serving cached prefixes change because they were measuring the cache, not the engine; they stay
   comparable within MAJOR 1 under the same rule as suite 1.3's measurement fixes.
 - **Suite 1.5** makes warmup a steady-state measurement (§6.2) and adds the depth-0 and noisy-rep rules (§6.3). It also
-  raises `quick` from 2 to 3 base reps so the headline has a real median; the quick run is ~100 s, so the extra rep is
+  raises `quick` from 2 to 3 base reps so the headline has a real median; the quick run is ~100-150 s, so the extra rep is
   cheap. This is MINOR: prompts, item ids and formulas are unchanged. It corrects d0 numbers that were measured before
   the engine reached steady state, and replaces a stalled two-rep median with a stable one or an explicit unstable skip;
   those corrections stay comparable within MAJOR 1 under the same rule as suites 1.3 and 1.4.

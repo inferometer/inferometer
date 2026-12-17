@@ -56,11 +56,11 @@ func Profiles(p schema.Profile) ProfileDef {
 		return ProfileDef{
 			Name: p, Target: 5 * time.Minute, Cap: 7 * time.Minute,
 			// Accuracy (P5/P6) runs before the risky depth sweep, so a depth OOM cannot lose it.
-			Phases:  []string{P0, P1, P2, P3, P5, P6, P3b},
-			Budgets: secs(map[string]int{P0: 25, P1: 20, P2: 10, P3: 100, P5: 30, P6: 60, P3b: 30}),
+			Phases: []string{P0, P1, P2, P3, P5, P6, P3b},
+			// P3 fits the extra pp2048 reps alongside pp512/tg128 (quick still has no P4/P7 and keeps its cap).
+			Budgets: secs(map[string]int{P0: 25, P1: 20, P2: 10, P3: 150, P5: 30, P6: 60, P3b: 30}),
 			Depths:  []int{4096}, RequiredDepths: []int{4096},
-			// Three base reps (suite 1.5): the headline tg128/pp512 need a real median; the quick run is
-			// ~100 s, so one extra rep per base item is cheap and removes the two-rep mean/median trap.
+			// Three base reps (suite 1.5): the headline tg128/pp2048 (and secondary pp512) need a real median.
 			Reps: map[string]int{"base": 3, "depth": 1},
 		}
 	case schema.ProfileReasoning:

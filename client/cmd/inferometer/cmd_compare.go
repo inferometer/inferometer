@@ -142,8 +142,8 @@ func modelSlug(path string) string {
 }
 
 type compareRow struct {
-	label, backend        string
-	pp512, tg128, tgd, st string
+	label, backend                string
+	pp2048, pp512, tg128, tgd, st string
 }
 
 func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts) error {
@@ -568,7 +568,7 @@ func writeJSON(path string, v any) error {
 }
 
 func rowOf(label string, e *manifest.Engine, r *schema.Run) compareRow {
-	row := compareRow{label: label, backend: e.Backend, pp512: "-", tg128: "-", tgd: "-", st: "ok"}
+	row := compareRow{label: label, backend: e.Backend, pp2048: "-", pp512: "-", tg128: "-", tgd: "-", st: "ok"}
 	if r == nil {
 		row.st = "interrupted"
 		return row
@@ -588,6 +588,10 @@ func rowOf(label string, e *manifest.Engine, r *schema.Run) compareRow {
 			continue
 		}
 		switch p.Test {
+		case "pp2048":
+			if p.PP != nil {
+				row.pp2048 = fmt.Sprintf("%.1f", p.PP.Median)
+			}
 		case "pp512":
 			if p.PP != nil {
 				row.pp512 = fmt.Sprintf("%.1f", p.PP.Median)
@@ -602,17 +606,22 @@ func rowOf(label string, e *manifest.Engine, r *schema.Run) compareRow {
 			}
 		}
 	}
+	// Headline prefill is pp2048; mark an older run's pp512 fallback as estimated.
+	if row.pp2048 == "-" && row.pp512 != "-" {
+		row.pp2048 = row.pp512 + "*"
+	}
 	return row
 }
 
 func printTable(w io.Writer, rows []compareRow) {
 	fmt.Fprintln(w, "\nComparison (tokens/s)")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "engine\tbackend\tpp512\ttg128\ttg@d4096\tstatus")
+	fmt.Fprintln(tw, "engine\tbackend\tpp2048\tpp512\ttg128\ttg@d4096\tstatus")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.label, r.backend, r.pp512, r.tg128, r.tgd, r.st)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.label, r.backend, r.pp2048, r.pp512, r.tg128, r.tgd, r.st)
 	}
 	tw.Flush()
+	fmt.Fprintln(w, "* pp2048 was not measured by this run; showing the pp512-based estimate.")
 }
 
 // manifestOnly is the provenance of a run that failed before producing a document: just the manifest entry.

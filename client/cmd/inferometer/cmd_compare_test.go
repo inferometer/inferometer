@@ -204,7 +204,7 @@ func TestCompareEndToEnd(t *testing.T) {
 		}
 	}
 	s := buf.String()
-	for _, w := range []string{"engine", "pp512", "tg@d4096", "failed: oom", "good", "cpu"} {
+	for _, w := range []string{"engine", "pp2048", "pp512", "tg@d4096", "failed: oom", "good", "cpu"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("table missing %q", w)
 		}

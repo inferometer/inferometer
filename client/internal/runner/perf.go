@@ -184,17 +184,21 @@ func PerfItems(def ProfileDef) []Item {
 	return append(BasePerfItems(def), DepthPerfItems(def)...)
 }
 
-// BasePerfItems are the required, cheap perf tests that stay early in the run.
+// BasePrefillItem is the headline prefill test: a 2048-token prompt at depth 0. Every profile, including quick,
+// measures it as a Required priority-0 item; no profile treats 2048-token context as optional.
+func BasePrefillItem(base int) Item {
+	return Item{ID: "pp2048", Tests: []string{"pp2048"}, Kind: "pp", PromptTokens: 2048, GenTokens: 1, Reps: base, Required: true, Priority: 0}
+}
+
+// BasePerfItems are the required, cheap perf tests that stay early in the run: the headline prefill (pp2048),
+// the secondary 512-token prefill (pp512) and the headline decode (tg128).
 func BasePerfItems(def ProfileDef) []Item {
 	base := def.Reps["base"]
-	items := []Item{
+	return []Item{
 		{ID: "pp512", Tests: []string{"pp512"}, Kind: "pp", PromptTokens: 512, GenTokens: 1, Reps: base, Required: true, Priority: 0},
 		{ID: "tg128", Tests: []string{"tg128"}, Kind: "tg", PromptTokens: 32, GenTokens: 128, Reps: base, Required: true, Priority: 0},
+		BasePrefillItem(base),
 	}
-	if def.Name != schema.ProfileQuick {
-		items = append(items, Item{ID: "pp2048", Tests: []string{"pp2048"}, Kind: "pp", PromptTokens: 2048, GenTokens: 1, Reps: base, Priority: 2})
-	}
-	return items
 }
 
 // DepthPerfItems are the deep-context tests. They run after P5/P6/P7 so a depth OOM cannot lose the
