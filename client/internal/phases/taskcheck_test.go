@@ -426,32 +426,47 @@ func TestTasksRunAccounting(t *testing.T) {
 	}
 }
 
-// If P7 runs out of budget it must keep the completed items but mark the run incomplete, so the server
-// withholds families whose seeded items never ran.
-func TestTasksRunCapStopMarksIncomplete(t *testing.T) {
+// The task suite is accuracy work, not timed perf: reaching the profile's wall-clock cap must not stop it, mark
+// the run incomplete, or emit the old cap warning. Every family runs the full 40 items.
+func TestTasksRunIgnoresWallClockCap(t *testing.T) {
 	clk := &fakeClock{t: time.Now()}
-	def := runner.Profiles(schema.ProfileQuick)
+	def := runner.Profiles(schema.ProfileStandard)
 	pl := runner.NewPlanner(clk, def)
 	pl.BeginPhase(runner.P7)
-	clk.Advance(def.Cap + time.Second)
+	clk.Advance(def.Cap + time.Hour) // far past both the phase budget and the hard cap
 	env := &runner.Env{
-		Adapter: &fakeEngine{}, Clock: clk, Run: &schema.Run{Complete: true, Profile: schema.ProfileQuick, SuiteVersion: schema.SuiteVersion},
+		Adapter: &fakeEngine{tools: true}, Clock: clk,
+		Run:   &schema.Run{Complete: true, Profile: schema.ProfileStandard, SuiteVersion: schema.SuiteVersion},
 		RunID: "tasks-cap", Planner: pl, Profile: def, Slots: 2,
 	}
+	elapsedBefore := pl.Elapsed()
 	if err := (Tasks{}).Run(context.Background(), env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Run.Complete {
-		t.Fatal("a cap-truncated task suite stayed complete")
+	if !env.Run.Complete {
+		t.Fatal("an untimed task suite marked the run incomplete")
 	}
-	found := false
-	for _, w := range env.Run.Hardware.DetectionWarnings {
-		if strings.Contains(w, "tasks: cap reached") {
-			found = true
+	wantItems := maxPerFamily * len(tasks.Names())
+	if env.Run.Tasks == nil || len(env.Run.Tasks.Items) != wantItems {
+		got := 0
+		if env.Run.Tasks != nil {
+			got = len(env.Run.Tasks.Items)
+		}
+		t.Fatalf("task items = %d, want %d (the full suite)", got, wantItems)
+	}
+	for fam, s := range env.Run.Tasks.Summary {
+		if s.N != maxPerFamily {
+			t.Errorf("%s: %d scorable items, want %d", fam, s.N, maxPerFamily)
 		}
 	}
-	if !found {
-		t.Fatalf("cap stop not recorded: %v", env.Run.Hardware.DetectionWarnings)
+	for _, w := range env.Run.Hardware.DetectionWarnings {
+		if strings.Contains(w, "tasks: cap reached") {
+			t.Fatalf("old cap warning still emitted: %v", env.Run.Hardware.DetectionWarnings)
+		}
+	}
+	// The planner clock was paused during P7: the task suite's wall time must not consume the run's cap budget.
+	if after := pl.Elapsed(); after != elapsedBefore {
+		t.Errorf("planner elapsed advanced by %s during the paused task suite", after-elapsedBefore)
 	}
 }
 

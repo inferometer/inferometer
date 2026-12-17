@@ -309,13 +309,17 @@ type Tasks struct{}
 
 func (Tasks) ID() string { return "P7" }
 
-// minPerFamily / maxPerFamily bound items per family (SPEC §8.3, §10 step 4).
-const (
-	minPerFamily = 8
-	maxPerFamily = 40
-)
+// maxPerFamily is the full suite size per family (SPEC §8.3).
+const maxPerFamily = 40
 
 func (Tasks) Run(ctx context.Context, env *runner.Env) error {
+	// The task suite measures accuracy, not timed speed. Its wall time is paused out of the planner clock and it is
+	// never truncated by the phase budget or the wall-clock cap: every item runs to completion. Only cancellation of
+	// the run itself (user interrupt / outer timeout) stops it.
+	if env.Planner != nil {
+		env.Planner.Pause()
+		defer env.Planner.Resume()
+	}
 	major := suiteMajor()
 	fams := tasks.Names()
 	slots := env.Slots
@@ -325,31 +329,13 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	out := &schema.Tasks{Summary: map[string]schema.TaskSummary{}}
 	out.ForbiddenTokens = controlTokens(ctx, env.Adapter)
 
-	// Chat-template checks (SPEC §8.4) run first: they are small and outside the task score. Their predicted
-	// cost is logged so the budget the families get below is the remainder.
+	// Chat-template checks (SPEC §8.4) run first: they are small and outside the task score.
 	slog.Info("template checks", "predicted", templateCost(env, slots))
 	out.TemplateChecks = runTemplateChecks(ctx, env, slots, out.ForbiddenTokens)
 
-	// Estimate mean item cost from a probe set, then size the run to what is left of the phase budget.
-	var meanCost time.Duration
-	for _, f := range fams {
-		it := tasks.Items(major, f, 1)[0]
-		meanCost += env.Planner.ReqCost(len(it.Prompt)/4, it.MaxTokens/2)
-	}
-	meanCost /= time.Duration(len(fams))
-	budget := env.Planner.Remaining()
-	per := maxPerFamily
-	if meanCost > 0 {
-		per = int(budget * time.Duration(slots) / meanCost / time.Duration(len(fams)))
-	}
-	per = max(minPerFamily, min(maxPerFamily, per))
-	if env.Run.Profile == schema.ProfileFull {
-		per = maxPerFamily
-	}
-
 	var items []tasks.Item
 	for _, f := range fams {
-		items = append(items, tasks.Items(major, f, per)...)
+		items = append(items, tasks.Items(major, f, maxPerFamily)...)
 	}
 	// Challenge-seeded extras: indexes beyond the fixed range, chosen by the server's seed so
 	// outputs cannot be copied from another submission (suite/tasks SeededItems).
@@ -362,13 +348,8 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	done := 0
 	sem := make(chan struct{}, slots)
 	var wg sync.WaitGroup
-	stopped := false
 	for i, it := range items {
 		if ctx.Err() != nil {
-			break
-		}
-		if env.Planner.CapReached() {
-			stopped = true
 			break
 		}
 		sem <- struct{}{}
@@ -418,14 +399,6 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 		return out.Items[a].Index < out.Items[b].Index
 	})
 	env.Run.Tasks = out
-	if stopped {
-		// P7 is the last phase: stopping here means the run has no budget for the remaining items. Keep the
-		// completed task items and publish the run as incomplete, so the server can withhold unseeded families.
-		env.Run.Complete = false
-		msg := "tasks: cap reached before all items ran; task suite incomplete"
-		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
-		slog.Info(msg)
-	}
 	return ctx.Err()
 }
 

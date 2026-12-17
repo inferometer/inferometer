@@ -17,7 +17,7 @@ Terms used throughout:
 |---|---|---|
 | `quick` | ~5 min | detect, RAM microbench, perf sweep (depths 0 and 4k), 1 scenario, oracle greedy only |
 | `standard` (default) | **~15 min, hard cap 20** | everything below at standard sizes |
-| `full` | 30–60 min | larger depths (up to model max), concurrency to 16, all scenarios, 3× task items, long-context retrieval |
+| `full` | 30–60 min | larger depths (up to model max), concurrency to 16, all scenarios, long-context retrieval |
 
 Standard run outline (planned times on mid-range hardware; the budget planner in §10 adapts them):
 
@@ -34,7 +34,9 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P4 Concurrency sweep | 1:30 | §6.4 |
 | Upload | 0:15 | |
 
-Telemetry (§4) runs during all phases, and every sample is tagged with its phase.
+Telemetry (§4) runs during all phases, and every sample is tagged with its phase. P7 is untimed accuracy work in
+every profile that includes it: its wall time is paused out of the planner clock and it is not stopped by the
+wall-clock cap (§8.3, §10).
 
 **Risky sweeps run last (suite 1.6).** Deep context and concurrency are the phases most likely to
 OOM a home GPU. The required base perf tests run early; the accuracy phases (P5/P6/P7) run before
@@ -604,8 +606,12 @@ before bundling.
   task-only: perf, oracle, canary, fidelity and chat-template requests never retry.
 - Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
 - Items run at the engine's slot count in parallel (accuracy only, not timed).
-- Score = accuracy per family plus an overall macro-average with a Wilson 95% CI. The number of items comes from the budget planner, with a
-  minimum of 8 per family in standard. The CI makes small-sample noise visible.
+- Score = accuracy per family plus an overall macro-average with a Wilson 95% CI. Every profile that runs P7
+  (`standard`, `full`, `reasoning`) runs the full suite: 40 items per family, plus the challenge-seeded extras when
+  challenged. The task suite is accuracy work, not a timed measurement: it is not truncated by the phase budget or the
+  wall-clock cap, and its wall time is paused out of the planner clock so the reserved tail phases are not starved.
+  Only cancellation of the run itself (interrupt / outer timeout) stops it. The `quick` profile has no P7 phase. The CI
+  makes small-sample noise visible.
 - **Task-suite coverage (suite 1.8).** A task score is only comparable with a *full* task suite: the run's stored profile is
   `standard` or `full` (the `quick` profile has no P7 phase, §1), every suite family has a publishable stored score
   (`task_scores` row, server-graded from 1.3 on), and every family has at least the 8 items mandated above. A run stopped by the
@@ -686,8 +692,11 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
    Optional items run in priority order while there is budget left. Leftover budget rolls into the next phase.
    If a Required headline test still ends as an `error` skip, the run remains uploadable but is marked
    `complete:false` with a warning: the comparison's backbone did not run.
-4. The task phase computes `items_per_family = clamp(floor(budget / mean_item_cost / n_families), 8, 40)`.
+4. The task phase is untimed accuracy work: it runs the full 40 items per family for every profile that includes P7
+   (`standard`, `full`, `reasoning`), never truncates on the phase budget or hard cap, and pauses the planner clock
+   while it runs. A task suite never ends in a cap-reached skip or warning.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
+   P7 is exempt (see step 4).
    Reference-pack download and verification are setup, not measured work: their time is paused out of the cap, and
    P6 derives its hard-cap deadline only after the pack is loaded.
 6. Every skip is recorded so the server only compares tests that ran.

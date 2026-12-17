@@ -36,7 +36,6 @@ type ProfileDef struct {
 	RequiredDepths []int // depths that are "required" items
 	Reps           map[string]int
 	ConcLevels     []int
-	TaskMultiplier int
 	// MaxGenTokens caps a single generation for the reasoning-on profile, where thinking consumes part
 	// of max_tokens. Zero means no profile-specific cap (the item's own budget applies).
 	MaxGenTokens int
@@ -62,8 +61,7 @@ func Profiles(p schema.Profile) ProfileDef {
 			Depths:  []int{4096}, RequiredDepths: []int{4096},
 			// Three base reps (suite 1.5): the headline tg128/pp512 need a real median; the quick run is
 			// ~100 s, so one extra rep per base item is cheap and removes the two-rep mean/median trap.
-			Reps:           map[string]int{"base": 3, "depth": 1},
-			TaskMultiplier: 0,
+			Reps: map[string]int{"base": 3, "depth": 1},
 		}
 	case schema.ProfileReasoning:
 		// Thinking stays on for perf, scenarios and tasks. The oracle/fidelity phase is deliberately omitted:
@@ -73,9 +71,8 @@ func Profiles(p schema.Profile) ProfileDef {
 			Phases:  []string{P0, P1, P2, P3, P5, P7},
 			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90, P7: 300}),
 			Depths:  []int{4096}, RequiredDepths: []int{4096},
-			Reps:           map[string]int{"base": 2, "depth": 1},
-			TaskMultiplier: 2,
-			MaxGenTokens:   256,
+			Reps:         map[string]int{"base": 2, "depth": 1},
+			MaxGenTokens: 256,
 		}
 	case schema.ProfileFull:
 		return ProfileDef{
@@ -83,9 +80,8 @@ func Profiles(p schema.Profile) ProfileDef {
 			Phases:  []string{P0, P1, P2, P3, P5, P6, P7, P3b, P4},
 			Budgets: secs(map[string]int{P0: 60, P1: 60, P2: 15, P3: 300, P5: 480, P6: 360, P7: 900, P3b: 600, P4: 360}),
 			Depths:  []int{4096, 16384, 32768, 65536, 131072}, RequiredDepths: []int{4096},
-			Reps:           map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
-			ConcLevels:     []int{1, 2, 4, 8, 16, 32},
-			TaskMultiplier: 3,
+			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
+			ConcLevels: []int{1, 2, 4, 8, 16, 32},
 		}
 	default:
 		return ProfileDef{
@@ -95,9 +91,8 @@ func Profiles(p schema.Profile) ProfileDef {
 			Phases:  []string{P0, P1, P2, P3, P5, P6, P7, P3b, P4},
 			Budgets: secs(map[string]int{P0: 45, P1: 45, P2: 15, P3: 150, P5: 120, P6: 120, P7: 210, P3b: 120, P4: 90}),
 			Depths:  []int{4096, 16384, 32768}, RequiredDepths: []int{4096},
-			Reps:           map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
-			ConcLevels:     []int{1, 2, 4, 8},
-			TaskMultiplier: 1,
+			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
+			ConcLevels: []int{1, 2, 4, 8},
 		}
 	}
 }
