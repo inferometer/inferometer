@@ -49,6 +49,9 @@ func init() {
 		lastHardware = hw
 		return hw
 	}
+	pcieRefresh = func(ctx context.Context, hw *schema.Hardware) {
+		hwinfo.RefreshPCIe(ctx, execx.Real{}, os.DirFS("/"), hw)
+	}
 	newTelemetry = func(ctx context.Context) (runner.TelemetrySampler, func() *schema.TelemetrySummary) {
 		vendors := make([]string, len(lastHardware.GPUs))
 		pciIDs := make([]string, len(lastHardware.GPUs))

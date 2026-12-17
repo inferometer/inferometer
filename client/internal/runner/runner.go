@@ -36,6 +36,9 @@ type Config struct {
 	// GPUCheck counts other GPU compute processes before P2 and before P6 (BENCHMARK_SPEC §2.1). nil = skipped
 	// (remote engine, tests).
 	GPUCheck func(ctx context.Context, hw *schema.Hardware, when string)
+	// PCIeRefresh re-samples each GPU's live PCIe link after every phase and merges the highest observed gen/width
+	// into Hardware (BENCHMARK_SPEC §2.1). Optional: nil when the engine is remote, in tests, or unsupported.
+	PCIeRefresh func(ctx context.Context, hw *schema.Hardware)
 	// Sweep restrictions (suite 1.6). Zero/empty means the profile default.
 	MaxConcurrency int   // cap the concurrency sweep at this level
 	Concurrency    []int // explicit concurrency levels
@@ -143,6 +146,11 @@ loop:
 		err := ph.Run(ctx, env)
 		env.Emit("end", phaseNames[id], errString(err), 0, 0)
 		env.Planner.EndPhase()
+		// The GPU link can take its active generation only while work is running; after every phase the link has
+		// been in use (P1 microbench, P2 warmup, P3 perf, ...), so refresh now that the engine is warm.
+		if r.cfg.PCIeRefresh != nil && ctx.Err() == nil {
+			r.cfg.PCIeRefresh(ctx, &run.Hardware)
+		}
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrCap):

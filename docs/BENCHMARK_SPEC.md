@@ -60,6 +60,12 @@ cannot starve them (§10).
 Rules: every external command gets a 3 s timeout. A failed command leaves the field empty and adds an entry to
 `detection_warnings[]`. Values are never invented.
 
+**PCIe link currentness.** `pcie.gen_cur`/`pcie.width_cur` are re-sampled after every phase while the engine is active
+and the highest current value observed is kept; `gen_max`/`width_max` stay as detected at P0. NVIDIA cards drop the link
+to a lower generation (and some narrow it) in idle power states, so a single P0 sample can record gen 1 x8 on a gen 3
+card. Width is never promoted to `width_max` on its own: that is the card's capability, not the slot wiring (a card in a
+2.0 x4 slot reports `width_max` 16).
+
 **Other GPU work (suite 1.3).** Before P2 and again before P6, the client counts compute processes on each GPU other than the
 engine's own (`nvidia-smi --query-compute-apps`, `amd-smi process`, the Windows GPU-engine counters). It records only the
 **count** (`hardware.gpus[].other_compute_processes`), never process names, ids or paths. A non-zero count adds a

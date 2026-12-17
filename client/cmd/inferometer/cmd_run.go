@@ -45,6 +45,8 @@ var (
 	detectAdapter = defaultDetectAdapter
 	// hardwareProbe fills schema.Hardware (P0). nil = leave empty with a warning.
 	hardwareProbe func(ctx context.Context) schema.Hardware
+	// pcieRefresh re-samples the live PCIe link while phases run (idle power saving lowers gen/width). nil = skip.
+	pcieRefresh func(ctx context.Context, hw *schema.Hardware)
 	// extraPhases supplies P1/P6/P7 (and optionally overrides P5) implementations.
 	extraPhases func() map[string]runner.Phase
 	// newTelemetry returns a sampler plus a stop func that yields the summary. nil = no telemetry.
@@ -518,7 +520,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Phases: phases, Tele: tele,
 		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
 		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,
-		GPUCheck: gpuCheckFor(local, hw),
+		GPUCheck:    gpuCheckFor(local, hw),
+		PCIeRefresh: pcieRefreshFor(local, hw),
 		Progress: func(e runner.Event) {
 			switch e.Kind {
 			case "start":
@@ -938,6 +941,14 @@ func gpuCheckFor(local bool, hw schema.Hardware) func(context.Context, *schema.H
 		return nil
 	}
 	return gpuWorkCheck
+}
+
+// pcieRefreshFor returns the live PCIe link sampler for a local engine on locally detected hardware, else nil.
+func pcieRefreshFor(local bool, hw schema.Hardware) func(context.Context, *schema.Hardware) {
+	if !local || hw.Source != schema.HardwareLocal || pcieRefresh == nil {
+		return nil
+	}
+	return pcieRefresh
 }
 
 // buildProvenance assembles run.provenance (audit trail, never aggregated): the embedded engine profile
