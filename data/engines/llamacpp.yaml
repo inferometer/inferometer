@@ -102,6 +102,8 @@ api:
       - {get: /props, when: [{path: model_path, nonempty: true}], score: 10}
       # Strata-family servers mimic /props but identify themselves on /health: never claim them.
       - {get: /health, when: [{path: service, regex: '(?i)strata'}], deny: true}
+      # PXA (a llama.cpp fork) identifies itself with GET /pxa/explain; never claim it as upstream llama.cpp.
+      - {get: /pxa/explain, when: [{path: schema, regex: '^pxa-explain/'}], deny: true}
   probe:
     sources:
       - {name: props, get: /props, required: true}
