@@ -296,6 +296,7 @@ aliases:
   - {kind: "model", alias: "Qwen/Qwen3.6-35B-A3B", canonical: "qwen3.6-35b-a3b"}
   - {kind: "model", alias: "qwen3.8:27b", canonical: "qwen3.8-27b"}
   - {kind: "model", alias: "qwen3.8-flash-next-unsloth-ud", canonical: "qwen3.8-flash-next"}
+  - {kind: "model", alias: "qwen4-35b-a3b-compact", canonical: "qwen4-35b-a3b"}
   - {kind: "model", alias: "gpt-oss:20b", canonical: "gpt-oss-20b"}
   - {kind: "model", alias: "openai/gpt-oss-20b", canonical: "gpt-oss-20b"}
   - {kind: "model", alias: "gpt-oss:120b", canonical: "gpt-oss-120b"}
@@ -360,3 +361,13 @@ aliases:
   - {kind: "quant", alias: "UD-Q4_K_XL", canonical: "Q4_K_M"}
   - {kind: "quant", alias: "Q2_K_XL", canonical: "Q2_K"}
   - {kind: "quant", alias: "UD-Q2_K_XL", canonical: "Q2_K"}
+  # Unsloth UD-* (dynamic) quant prefixes: classify as their base quant type.
+  - {kind: "quant", alias: "UD-Q4_K_M", canonical: "Q4_K_M"}
+  - {kind: "quant", alias: "UD-Q3_K_M", canonical: "Q3_K_M"}
+  - {kind: "quant", alias: "UD-Q6_K", canonical: "Q6_K"}
+  - {kind: "quant", alias: "UD-Q8_K_XL", canonical: "Q8_K_XL"}
+  - {kind: "quant", alias: "UD-IQ1_S", canonical: "IQ1_S"}
+  - {kind: "quant", alias: "UD-IQ2_M", canonical: "IQ2_M"}
+  - {kind: "quant", alias: "UD-IQ3_S", canonical: "IQ3_S"}
+  - {kind: "quant", alias: "UD-IQ4_XS", canonical: "IQ4_XS"}
+  - {kind: "quant", alias: "BONSAI-QAT-V2-MOBILE-IQ2_XXS", canonical: "IQ2_XXS"}

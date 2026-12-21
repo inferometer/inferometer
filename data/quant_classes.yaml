@@ -16,6 +16,8 @@ quants:
   - {format: "gguf", quant: "BF16", class: "bf16", bpw: 16.0}
   - {format: "gguf", quant: "Q8_0", class: "q8", bpw: 8.5}
   - {format: "gguf", quant: "Q8_1", class: "q8", bpw: 9.0}
+  - {format: "gguf", quant: "Q8_K_XL", class: "q8", bpw: 8.5, note: "dynamic (unsloth) quant; nominal class by name, bpw approximate"}
+  - {format: "gguf", quant: "PXQN", class: "5bit", bpw: 5.07, note: "PXA PXQN pack (Pascal/Volta); measured 5.07 bpw from 35.18 GB / 55.5B params; verify"}
   - {format: "gguf", quant: "Q6_K", class: "6bit", bpw: 6.5625}
   - {format: "gguf", quant: "Q5_K_M", class: "5bit", bpw: 5.69}
   - {format: "gguf", quant: "Q5_K_S", class: "5bit", bpw: 5.54}
@@ -33,6 +35,7 @@ quants:
   - {format: "gguf", quant: "Q3_K_L", class: "3bit", bpw: 4.27, note: "nominal class by name; bpw approximate"}
   - {format: "gguf", quant: "Q3_K_M", class: "3bit", bpw: 3.91, note: "nominal class by name; bpw approximate"}
   - {format: "gguf", quant: "Q3_K_S", class: "3bit", bpw: 3.44, note: "nominal class by name; bpw approximate"}
+  - {format: "gguf", quant: "Q3_K", class: "3bit", bpw: 3.87, note: "legacy K-quant type name; nominal class by name, bpw approximate"}
   - {format: "gguf", quant: "IQ3_M", class: "3bit", bpw: 3.66}
   - {format: "gguf", quant: "IQ3_S", class: "3bit", bpw: 3.44}
   - {format: "gguf", quant: "IQ3_XS", class: "3bit", bpw: 3.3}
@@ -58,6 +61,8 @@ quants:
   - {format: "safetensors", quant: "INT8", class: "q8", bpw: 8.0}
   - {format: "safetensors", quant: "MXFP4", class: "4bit", bpw: 4.25}
   - {format: "safetensors", quant: "NVFP4", class: "4bit", bpw: 4.5, note: "verify bpw incl. scales"}
+  - {format: "safetensors", quant: "MODELOPT_FP4", class: "4bit", bpw: 4.5, note: "NVIDIA ModelOpt NVFP4 checkpoint"}
+  - {format: "safetensors", quant: "W4A16", class: "4bit", bpw: 4.5, note: "4-bit weights / 16-bit activations (Merlin rotated-GPTQ); verify"}
   - {format: "safetensors", quant: "AWQ-INT4", class: "4bit", bpw: 4.5, note: "4-bit + group scales; verify"}
   # Strata q4-lite packs: engine-specific tiers. Qwen4-35B-A3B Compact is 11.49 GB -> ~2.6 bpw.
   - {format: "strata", quant: "COMPACT", class: "le2bit", bpw: 2.6}
