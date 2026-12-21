@@ -1,5 +1,5 @@
 // Package phases implements the runner phases that bridge to other packages:
-// P1 microbench (BENCHMARK_SPEC §3), P6 oracle fidelity (§7.1) and P7 task suite (§8).
+// P1 microbench (BENCHMARK_SPEC §3), P6 oracle fidelity (§7.1), P7 task suite (§8) and P8 qbench accuracy (§8.5).
 package phases
 
 import (
@@ -30,6 +30,7 @@ func All() map[string]runner.Phase {
 		"P1": Microbench{},
 		"P6": Oracle{},
 		"P7": Tasks{},
+		"P8": Accuracy{},
 	}
 }
 

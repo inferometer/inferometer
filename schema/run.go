@@ -12,8 +12,10 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.9: trace task grading ignores whitespace from this version on; suite/tasks.GradeAt keeps the
-	// strict 1.8 comparison for regrading older runs (BENCHMARK_SPEC §8.3, §12). 1.8: benchinfo engine
+	// 1.10: P8 distributable qbench accuracy suite (accuracy section, BENCHMARK_SPEC §8.5) in
+	// the full profile. Additive and optional, so schema_version stays 1. 1.9: trace task grading
+	// ignores whitespace from this version on; suite/tasks.GradeAt keeps the strict 1.8 comparison
+	// for regrading older runs (BENCHMARK_SPEC §8.3, §12). 1.8: benchinfo engine
 	// self-report and task-suite coverage gating. 1.7: task grading records the answer channel and grades
 	// reasoning_content when the engine leaves content empty (§8.3, §12). 1.6: the risky deep-context and
 	// concurrency sweeps run last, with a VRAM preflight, ascending staircase and engine-configured slot
@@ -26,7 +28,7 @@ const (
 	// checks). All additive and optional, so SchemaVersion stays 1. 1.2: canary prompts redesigned around
 	// seeded high-entropy content with output validity gates (additive: only fidelity.canaries changes).
 	// 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.9"
+	SuiteVersion = "1.10"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
 	// MaxOutputBytes caps each oracle/task output text.
@@ -128,6 +130,8 @@ type Run struct {
 	Scenarios       []ScenarioResult  `json:"scenarios"`
 	Fidelity        *Fidelity         `json:"fidelity,omitempty"`
 	Tasks           *Tasks            `json:"tasks,omitempty"`
+	// Accuracy is the P8 distributable qbench accuracy phase (BENCHMARK_SPEC §8.5), present in full runs.
+	Accuracy *Accuracy `json:"accuracy,omitempty"`
 	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
 	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`

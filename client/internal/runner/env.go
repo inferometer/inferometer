@@ -30,7 +30,7 @@ type Event struct {
 	Budget  time.Duration // phase budget (incl. rollover)
 }
 
-// Phase is a pluggable benchmark phase. P1/P5/P6/P7 are supplied by other packages.
+// Phase is a pluggable benchmark phase. P1/P5/P6/P7/P8 are supplied by other packages.
 type Phase interface {
 	ID() string
 	Run(ctx context.Context, env *Env) error

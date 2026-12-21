@@ -1,4 +1,4 @@
-// Package runner executes the benchmark phases P0-P7 and produces a schema.Run
+// Package runner executes the benchmark phases P0-P8 and produces a schema.Run
 // (BENCHMARK_SPEC §1, §6, §10).
 package runner
 

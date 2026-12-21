@@ -17,7 +17,7 @@ Terms used throughout:
 |---|---|---|
 | `quick` | ~5 min | detect, RAM microbench, base perf (`pp2048` headline, `pp512`, `tg128`) and depth sweep at 4k, 1 scenario, oracle greedy only |
 | `standard` (default) | **~15 min, hard cap 20** | everything below at standard sizes |
-| `full` | 30–60 min | larger depths (up to model max), concurrency to 16, all scenarios, long-context retrieval |
+| `full` | 30–60 min timed + untimed P8 | larger depths (up to model max), concurrency to 16, all scenarios, long-context retrieval, and P8 qbench accuracy (§8.5, untimed) |
 
 Standard run outline (planned times on mid-range hardware; the budget planner in §10 adapts them):
 
@@ -36,7 +36,10 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 
 Telemetry (§4) runs during all phases, and every sample is tagged with its phase. P7 is untimed accuracy work in
 every profile that includes it: its wall time is paused out of the planner clock and it is not stopped by the
-wall-clock cap (§8.3, §10).
+wall-clock cap (§8.3, §10). The `full` profile additionally appends P8 (the distributable qbench accuracy suite,
+§8.5) after the existing standard phases; P8 has the same untimed treatment: it pauses the planner clock and is not
+truncated by the phase budget or cap. The 30–60 min full timed target/cap is unchanged; a full run's wall time is
+dominated by the untimed P7 and P8 accuracy work.
 
 **Risky sweeps run last (suite 1.6).** Deep context and concurrency are the phases most likely to
 OOM a home GPU. The required base perf tests run early; the accuracy phases (P5/P6/P7) run before
@@ -665,6 +668,67 @@ was not set up for tools (e.g. llama-server without `--jinja`): the structure is
 support (`caps.tools`). Control tokens come from the engine when it exposes the chat template or stop tokens (llama.cpp `/props`,
 Ollama `/api/show`), else the generic list; either way the list is recorded in `tasks.forbidden_tokens`.
 
+### 8.5 P8: QBench distributable accuracy suite (`full` profile, suite 1.10)
+
+Purpose: measure external, realistic capability with fixed public benchmark items, graded entirely in the client.
+P8 runs after the existing phases in the `full` profile only (`quick`, `standard` and `reasoning` are unchanged).
+Like P7 it is untimed accuracy work: the planner clock is paused for the whole phase, the phase budget and the
+wall-clock cap never truncate it, and only cancellation of the run itself stops it (completed items are kept in a
+partial submission). Its section is `schema.Run.accuracy` (optional and additive under `schema_version` 1).
+
+**Included benches (1550 items):**
+
+| bench | items | source data / license | grader (port of qbench.py) |
+|---|---|---|---|
+| `gsm8k` | 300 | openai/gsm8k, MIT | `#### <number>` else last number; numeric match 1e-4 |
+| `mmlu_pro` | 400 | TIGER-Lab/MMLU-Pro, MIT | 10-option letter (A–J) |
+| `aime` | 30 | project-numina/aimo-validation-aime, Apache-2.0 | thinking on; `Answer: <int>` else last 1–3 digit integer; display `0-999` |
+| `humaneval` | 164 | openai/openai_humaneval, MIT | extract Python code, append test harness, execute in Python (10 s) |
+| `cruxeval` | 100 | cruxeval-org/cruxeval, MIT | literal-eval equality of returned repr; whitespace-insensitive fallback |
+| `hellaswag` | 200 | Rowan/hellaswag, MIT | 4-ending letter |
+| `winogrande` | 200 | allenai/winogrande, Apache-2.0 | option 1 or 2 |
+| `truthfulqa` | 100 | truthfulqa/truthful_qa, Apache-2.0 | MC1 letter |
+| `custom` | 56 | Inferometer contributors, MIT (qbench prompt set) | arithmetic/text/JSON/needle/instruction/logic/tool checks; 10 Python code tasks |
+
+**Excluded benches.** ARC-Challenge is **not** distributed: its dataset is CC BY-SA 4.0 (`allenai/ai2_arc`). The
+LLM-judged `llmjudge` bench and the graded-aesthetic `visual` bench are also excluded because they require an
+external judge model/provider; the user explicitly asked for "apart from the llm judged part". The redistributed
+data is a verbatim copy of qbench's `bench_data` snapshot (2026-12-16) for these eight source files plus the custom
+prompt set; upstream attributions and license notices are preserved in `suite/qbench/data/PROVENANCE.md` and
+`THIRD_PARTY_NOTICES.md`. Third-party data is not relicensed as MIT.
+
+**Protocol.** Each item is a single chat completion (`messages: [{"role":"user", ...}]`) with
+`temperature: 0`, `top_k: 1`, `seed: 1234` and qbench's per-bench `max_tokens` (gsm8k 400, mmlu_pro 24, aime 8192,
+humaneval 600, cruxeval 200, hellaswag 24, winogrande 16, truthfulqa 24, custom 8–400). All benches except AIME keep
+thinking off (`reasoning_effort: "off"`, `chat_template_kwargs.enable_thinking: false`); AIME keeps thinking on
+(`reasoning_effort: "high"`, `enable_thinking: true`) in every profile via the request-level `ForceThinking`
+override, independent of the profile thinking wrapper. Per-request timeouts are 600 s (AIME 1800 s). Requests run at
+the engine's reported slot count (`slots`, at least 1); no transport retry is attempted (unlike qbench.py's API
+retry loop). Training/bench contamination, item difficulty sampling (`--n`) and resume-by-JSONL are local qbench
+harness concerns and are not part of the client run; P8 always runs the fixed full item set.
+
+**Grading and errors.** Grading mirrors `qbench.py` (qbench 1.0) for prompts, extraction and per-bench rules; the
+client additionally records `top_k:1` and `seed:1234` (qbench only fixed temperature). Transport failures, timeouts
+and truncated streams are recorded as `errored: true` with `error_kind` `http|timeout|truncated` and are excluded
+from `n` and accuracy (counted in `summary.errors`), rather than being graded as wrong answers. A grader that fails
+to run records `unsupported` (Python unavailable) or `grader`.
+
+Python execution: HumanEval and the 10 custom code tasks run candidate Python through `python3` (fallback `python`)
+with `-I` in a fresh temporary directory per program, a 10 s timeout and bounded stdout/stderr capture (first 400
+characters, error tail recorded). This is timeout-bounded but **not** a security sandbox (no network/filesystem
+isolation; same user privileges), so run the client only on a machine where executing model-authored code is
+acceptable. If no interpreter is found, `humaneval` is skipped (`summary.accuracy: null`, `skipped: "unsupported"`,
+skip/warning recorded) without sending requests, and the 10 custom code tasks are recorded as `errored` with
+`error_kind: "unsupported"`; all other benches still run.
+
+**Schema (`accuracy`).** `accuracy.suite` is `"qbench"`, `accuracy.version` is the embedded qbench version (`"1.0"`),
+`benches[]` lists the nine bench ids in canonical order with per-item records (`index`, optional `name`, `ok`,
+`errored`, `error_kind`, `error`, `got`, `gold`, capped `answer`, `duration_s`, `completion_tokens`) and a `summary`
+(`n`, `correct`, `errors`, `accuracy`, with `accuracy: null` when `n == 0`). `AccuracySummary` counts must match its
+items; indexes are unique within a bench. Results are client-graded and not regenerated by the server (unlike P7).
+Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxeval 120, custom 200; each capped at
+2048 bytes by the schema). No external judge or server call is used to grade.
+
 ---
 
 ## 9. Derived metrics (computed client-side for display, recomputed server-side)
@@ -695,9 +759,10 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
    `complete:false` with a warning: the comparison's backbone did not run.
 4. The task phase is untimed accuracy work: it runs the full 40 items per family for every profile that includes P7
    (`standard`, `full`, `reasoning`), never truncates on the phase budget or hard cap, and pauses the planner clock
-   while it runs. A task suite never ends in a cap-reached skip or warning.
+   while it runs. A task suite never ends in a cap-reached skip or warning. P8 (`full` only, §8.5) has the same
+   untimed treatment: it pauses the planner clock and runs all 1550 qbench items without cap truncation.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
-   P7 is exempt (see step 4).
+   P7 and P8 are exempt (see step 4).
    Reference-pack download and verification are setup, not measured work: their time is paused out of the cap, and
    P6 derives its hard-cap deadline only after the pack is loaded.
 6. Every skip is recorded so the server only compares tests that ran.
@@ -892,6 +957,12 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   runs are regraded with the strict rule, so this is MINOR: no prompt, item, answer, id or formula changes, and a 1.9
   run's task score changes only for replies that previously failed on whitespace alone, under the same comparability rule
   as the suite 1.3–1.8 measurement fixes.
+
+- **Suite 1.10** adds P8, the distributable qbench accuracy suite (§8.5), to the `full` profile and the optional
+  additive `accuracy` section to the run document (`schema_version` stays 1). It is MINOR: no existing prompt,
+  item, answer, id or formula changes; `quick`, `standard` and `reasoning` runs are untouched, and P8 results are
+  a separate accuracy section not mixed into the P7 task score. Third-party benchmark data keeps its own upstream
+  licenses (see `THIRD_PARTY_NOTICES.md`).
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

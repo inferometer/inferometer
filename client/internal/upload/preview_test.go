@@ -120,3 +120,71 @@ func TestPreviewProvenanceBlock(t *testing.T) {
 		}
 	}
 }
+
+func TestAccuracyLines(t *testing.T) {
+	if len(AccuracyLines(&schema.Run{})) != 0 {
+		t.Fatal("no accuracy, no lines")
+	}
+	skip := schema.SkipUnsupported
+	run := &schema.Run{Accuracy: &schema.Accuracy{
+		Suite: "qbench", Version: "1.0",
+		Benches: []schema.AccuracyBench{
+			{ID: "gsm8k", Summary: schema.AccuracySummary{N: 4, Correct: 3, Errors: 1}},
+			{ID: "humaneval", Items: []schema.AccuracyItem{}, Summary: schema.AccuracySummary{}, Skipped: &skip},
+			{ID: "aime", Items: []schema.AccuracyItem{{Index: 0, Errored: true, ErrorKind: schema.AccuracyErrTimeout}}, Summary: schema.AccuracySummary{Errors: 1}},
+		},
+	}}
+	got := strings.Join(AccuracyLines(run), "\n")
+	for _, want := range []string{
+		"qbench 1.0: 4 items scored, 3 correct, 2 harness errors",
+		"gsm8k 75.0% (3/4), 1 errors",
+		"humaneval skipped (unsupported)",
+		"aime withheld, 1 errors",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	pv := Preview(run, -1)
+	if !strings.Contains(pv, "Accuracy:  qbench 1.0: 4 items scored") {
+		t.Errorf("preview must show the accuracy lines:\n%s", pv)
+	}
+}
+
+func TestCapOutputsAccuracy(t *testing.T) {
+	run := &schema.Run{Accuracy: &schema.Accuracy{Benches: []schema.AccuracyBench{{
+		ID: "gsm8k", Items: []schema.AccuracyItem{{Index: 0}},
+	}}}}
+	run.Accuracy.Benches[0].Items[0].Answer = strings.Repeat("x", schema.MaxOutputBytes+10)
+	capOutputs(run)
+	if got := len(run.Accuracy.Benches[0].Items[0].Answer); got != schema.MaxOutputBytes {
+		t.Fatalf("accuracy answer cap = %d, want %d", got, schema.MaxOutputBytes)
+	}
+}
+
+func TestScrubAccuracyFreeText(t *testing.T) {
+	run := &schema.Run{Accuracy: &schema.Accuracy{Benches: []schema.AccuracyBench{{
+		ID: "gsm8k",
+		Items: []schema.AccuracyItem{{
+			Index: 0, Errored: true, ErrorKind: schema.AccuracyErrHTTP,
+			Error:  "POST http://127.0.0.1:8080/v1/chat/completions: HTTP 500 /home/alice/secret.gguf",
+			Answer: "answer mentions /home/alice/secret and sk-abcdefghijklmnopqrstuvwxyz",
+		}},
+	}}}}
+	out, n, err := Scrub(run, ScrubOptions{Endpoint: "http://127.0.0.1:8080"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatal("nothing scrubbed")
+	}
+	it := out.Accuracy.Benches[0].Items[0]
+	for _, bad := range []string{"127.0.0.1:8080", "/home/alice", "sk-abcdefghijklmnopqrstuvwxyz"} {
+		if strings.Contains(it.Error, bad) || strings.Contains(it.Answer, bad) {
+			t.Errorf("accuracy free text leaked %q: error=%q answer=%q", bad, it.Error, it.Answer)
+		}
+	}
+	if err := out.CheckSizes(); err != nil {
+		t.Fatal(err)
+	}
+}

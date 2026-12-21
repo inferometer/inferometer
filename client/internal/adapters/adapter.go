@@ -78,7 +78,10 @@ type GenRequest struct {
 	// ThinkingEffort is the template-specific "off" value when DisableThinking is set: Qwen4 accepts
 	// "off", Inkling accepts "none", and an empty value sends only enable_thinking=false.
 	ThinkingEffort string
-	Extra          map[string]any // passed through verbatim into the request body
+	// ForceThinking overrides the runner's profile-level thinking policy for this request (nil = use
+	// the profile policy). Qbench sets it so AIME keeps thinking on in every profile.
+	ForceThinking *bool
+	Extra         map[string]any // passed through verbatim into the request body
 }
 
 type TokenTop struct {

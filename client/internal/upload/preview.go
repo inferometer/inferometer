@@ -73,6 +73,9 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 	for _, line := range TaskLines(run) {
 		p("  Tasks:     %s", line)
 	}
+	for _, line := range AccuracyLines(run) {
+		p("  Accuracy:  %s", line)
+	}
 	if run.Engine.LaunchCmdRaw != "" {
 		p("  Launch:    %s", run.Engine.LaunchCmdRaw)
 	}
@@ -258,6 +261,37 @@ func TaskLines(run *schema.Run) []string {
 	}
 	if len(parts) > 0 {
 		out = append(out, "chat-template checks (structured pass / pairs): "+strings.Join(parts, "; "))
+	}
+	return out
+}
+
+// AccuracyLines summarizes the P8 qbench accuracy section (BENCHMARK_SPEC §8.5): overall scored/error
+// counts and one line per bench with accuracy and errors. Skipped benches name their reason.
+func AccuracyLines(run *schema.Run) []string {
+	a := run.Accuracy
+	if a == nil {
+		return nil
+	}
+	var n, correct, errs int
+	for _, b := range a.Benches {
+		n += b.Summary.N
+		correct += b.Summary.Correct
+		errs += b.Summary.Errors
+	}
+	out := []string{fmt.Sprintf("%s %s: %d items scored, %d correct, %d harness errors", a.Suite, a.Version, n, correct, errs)}
+	for _, b := range a.Benches {
+		if b.Skipped != nil {
+			out = append(out, fmt.Sprintf("%s skipped (%s)", b.ID, *b.Skipped))
+			continue
+		}
+		acc := "withheld"
+		if b.Summary.N > 0 {
+			acc = fmt.Sprintf("%.1f%% (%d/%d)", 100*float64(b.Summary.Correct)/float64(b.Summary.N), b.Summary.Correct, b.Summary.N)
+		}
+		if b.Summary.Errors > 0 {
+			acc += fmt.Sprintf(", %d errors", b.Summary.Errors)
+		}
+		out = append(out, b.ID+" "+acc)
 	}
 	return out
 }

@@ -107,7 +107,7 @@ func scrubField(path []string) bool {
 	}
 	switch path[len(path)-1] {
 	case "log_tail", "detection_warnings", "launch_cmd_raw", "launch_argv",
-		"detail", "fallback_reason", "text", "output":
+		"detail", "fallback_reason", "text", "output", "answer", "error", "got":
 		return true
 	}
 	return false
@@ -181,6 +181,15 @@ func capOutputs(r *schema.Run) {
 	if t := r.Tasks; t != nil {
 		for i := range t.Items {
 			t.Items[i].Output = schema.CapUTF8(t.Items[i].Output, schema.MaxOutputBytes)
+		}
+	}
+	if a := r.Accuracy; a != nil {
+		for i := range a.Benches {
+			for j := range a.Benches[i].Items {
+				it := &a.Benches[i].Items[j]
+				it.Answer = schema.CapUTF8(it.Answer, schema.MaxOutputBytes)
+				it.Error = schema.CapUTF8(it.Error, 1024)
+			}
 		}
 	}
 }

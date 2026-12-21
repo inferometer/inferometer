@@ -580,6 +580,90 @@ func (r *Run) Validate() error {
 		}
 	}
 
+	// Accuracy (P8 qbench distributable suite, BENCHMARK_SPEC §8.5).
+	if a := r.Accuracy; a != nil {
+		if a.Suite != "qbench" {
+			v.add("accuracy.suite", "must be qbench")
+		}
+		if a.Version == "" {
+			v.add("accuracy.version", "required")
+		}
+		if len(a.Benches) == 0 {
+			v.add("accuracy.benches", "must not be empty")
+		}
+		seenBench := map[string]bool{}
+		for i, b := range a.Benches {
+			f := fmt.Sprintf("accuracy.benches[%d]", i)
+			if !inStrings(ValidAccuracyBenches, b.ID) {
+				v.add(f+".id", "unknown bench id %q", b.ID)
+			}
+			if seenBench[b.ID] {
+				v.add(f+".id", "duplicate bench id %q", b.ID)
+			}
+			seenBench[b.ID] = true
+			v.skip(f+".skipped", b.Skipped)
+			v.nonNeg(f+".summary.errors", b.Summary.Errors, 0)
+			if b.Summary.N < 0 || b.Summary.Correct < 0 || b.Summary.Correct > b.Summary.N {
+				v.add(f+".summary", "need 0 <= correct <= n")
+			}
+			v.unit(f+".summary.accuracy", b.Summary.Accuracy)
+			if b.Summary.Accuracy != nil && b.Summary.N == 0 {
+				v.add(f+".summary.accuracy", "must be null when n is 0")
+			}
+			if b.Summary.Accuracy != nil && b.Summary.N > 0 &&
+				math.Abs(*b.Summary.Accuracy-float64(b.Summary.Correct)/float64(b.Summary.N)) > 1e-9 {
+				v.add(f+".summary.accuracy", "must equal correct/n")
+			}
+			seenIdx := map[int]bool{}
+			n, correct, errors := 0, 0, 0
+			for j, it := range b.Items {
+				g := fmt.Sprintf("%s.items[%d]", f, j)
+				v.nonNeg(g+".index", it.Index, 0)
+				if seenIdx[it.Index] {
+					v.add(g+".index", "duplicate item index %d", it.Index)
+				}
+				seenIdx[it.Index] = true
+				v.capText(g+".answer", it.Answer)
+				v.num(g+".duration_s", it.DurationS, 0)
+				v.nonNeg(g+".completion_tokens", it.CompletionTokens, 0)
+				if len(it.Name) > 128 {
+					v.add(g+".name", "must be <= 128 bytes")
+				}
+				if len(it.Got) > 512 {
+					v.add(g+".got", "must be <= 512 bytes")
+				}
+				if len(it.Gold) > 512 {
+					v.add(g+".gold", "must be <= 512 bytes")
+				}
+				if len(it.Error) > 1024 {
+					v.add(g+".error", "must be <= 1024 bytes")
+				}
+				if it.Errored {
+					if it.OK {
+						v.add(g+".ok", "must be false when errored")
+					}
+					if it.ErrorKind == "" {
+						v.add(g+".error_kind", "required when errored")
+					} else if !inStrings(ValidAccuracyErrorKinds, it.ErrorKind) {
+						v.add(g+".error_kind", "unknown error kind %q", it.ErrorKind)
+					}
+					errors++
+				} else {
+					if it.ErrorKind != "" {
+						v.add(g+".error_kind", "only allowed when errored")
+					}
+					n++
+					if it.OK {
+						correct++
+					}
+				}
+			}
+			if b.Summary.N != n || b.Summary.Correct != correct || b.Summary.Errors != errors {
+				v.add(f+".summary", "counts must match items (n=%d correct=%d errors=%d)", n, correct, errors)
+			}
+		}
+	}
+
 	if t := r.TelemetrySummary; t != nil {
 		v.num("telemetry_summary.sample_hz", t.SampleHz, 0)
 		for k, p := range t.Phases {
@@ -652,6 +736,13 @@ func (r *Run) CheckSizes() error {
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
 			v.capText(fmt.Sprintf("tasks.items[%d].output", i), it.Output)
+		}
+	}
+	if a := r.Accuracy; a != nil {
+		for i, b := range a.Benches {
+			for j, it := range b.Items {
+				v.capText(fmt.Sprintf("accuracy.benches[%d].items[%d].answer", i, j), it.Answer)
+			}
 		}
 	}
 	if len(v.errs) == 0 {
