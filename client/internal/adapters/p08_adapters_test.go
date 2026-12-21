@@ -47,6 +47,42 @@ func TestTGIDeclarativeAdapter(t *testing.T) {
 	}
 }
 
+func TestMerlinDeclarativeAdapter(t *testing.T) {
+	f := fake(t, map[string]http.HandlerFunc{
+		"/version":             jsonRoute(`{"version":"0.35.0+merlin3.0.3.0.89ebf9e7a9","rust_frontend_version":"0.35.0"}`),
+		"/v1/models":           jsonRoute(`{"object":"list","data":[{"id":"Qwen4-35B-A3B-Strata","object":"model","owned_by":"vllm","max_model_len":1048576,"root":"/models/Qwen4-35B-A3B-Strata"}]}`),
+		"/v1/chat/completions": fx(t, "llamacpp/chat_stream.sse", "text/event-stream"),
+	})
+	// The wheel's +merlin version must outrank the generic vLLM adapter's /version + owned_by score.
+	a, scores := DetectBest(context.Background(), f.URL, nil)
+	if a == nil || a.Name() != "merlin" || scores["merlin"] != 99 {
+		t.Fatalf("detected %v scores %v, want merlin", a, scores)
+	}
+	ei, mi, err := a.Probe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ei.Name != "merlin" || ei.Version != "0.35.0+merlin3.0.3.0.89ebf9e7a9" || ei.Commit != "89ebf9e7a9" ||
+		ei.Backend != "cuda" || ei.NCtx != 1048576 || ei.DetectedBy != "GET /version (+merlin)" {
+		t.Fatalf("engine = %+v", ei)
+	}
+	if len(mi.Evidence.ServedIDs) != 1 || mi.Evidence.ServedIDs[0] != "Qwen4-35B-A3B-Strata" ||
+		mi.Evidence.FileName != "Qwen4-35B-A3B-Strata" {
+		t.Fatalf("model evidence = %+v", mi.Evidence)
+	}
+	caps := a.Capabilities()
+	if !caps.RawCompletions || !caps.Tokenize || !caps.Tools || !caps.JSONSchema || !caps.CacheSalt || !caps.IgnoreEOS || !caps.MinTokens {
+		t.Fatalf("caps = %+v", caps)
+	}
+	if _, err := a.Complete(context.Background(), GenRequest{Messages: []Message{{Role: "user", Content: "x"}}, MaxTokens: 2, DisableThinking: true}); err != nil {
+		t.Fatal(err)
+	}
+	body := f.last("/v1/chat/completions")
+	if body == nil || body["model"] != "Qwen4-35B-A3B-Strata" {
+		t.Fatalf("chat body = %v", body)
+	}
+}
+
 func TestMLXLMDeclarativeAdapter(t *testing.T) {
 	f := fake(t, map[string]http.HandlerFunc{
 		"/v1/models":           jsonRoute(`{"data":[{"id":"qwen3-8b-mlx","owned_by":"mlx-lm","max_model_len":8192}]}`),

@@ -1,0 +1,113 @@
+# Merlin (github.com/halt95/merlin-engine): vLLM 0.35 fork for NVIDIA Ampere/Ada GPUs
+# (sm_80/86/89) with its own W4A16 rotated-GPTQ packs, host-RAM KV/PLE tiers, DFlash2/MTP
+# speculative decoding, OpenAI and Anthropic APIs. Detected by the wheel build version at
+# GET /version (0.35.0+merlin<release>.<commit>). Flags below follow the launcher docs and
+# vLLM's serve arguments (verify against a live server).
+id: "merlin"
+engine: "merlin"
+name: "Merlin"
+repo_url: "https://github.com/halt95/merlin-engine"
+core_engine: "vllm"
+relation: "fork"
+backends: ["cuda"]
+formats: ["safetensors"]
+probe:
+  detect: ["GET /version (+merlin)", "GET /v1/models"]
+  native_timing: "none (client timings; /metrics for load counters)"
+  tokenize: "POST /tokenize"
+  notes: "vLLM 0.35 fork; /version carries the +merlin<release>.<commit> wheel version; OpenAI + Anthropic (/v1/messages); thinking on by default, model-specific off spellings (Qwen4 reasoning_effort=off, Qwen3.8 enable_thinking=false); cache_salt per-request prefix isolation; DFlash2 default on Qwen4-35B-A3B, MTP optional"
+install: null
+binaries: ["merlin", "serve_cli.py", "vllm", "serve", "python", "python3"]
+positional_model: false
+bool_style: "vLLM argparse BooleanOptionalAction (--flag / --no-flag); Merlin launcher flags are plain store_true"
+flag_map:
+  "--model": "model_file"
+  "--tensor-parallel-size": "tensor_parallel"
+  "-tp": "tensor_parallel"
+  "--tp": "tensor_parallel"
+  "--pipeline-parallel-size": "pipeline_parallel"
+  "-pp": "pipeline_parallel"
+  "--quantization": "quantization"
+  "-q": "quantization"
+  "--kv-cache-dtype": "kv_cache_dtype"
+  "--max-num-seqs": "max_num_seqs"
+  "--enable-prefix-caching": "prefix_caching"
+  "--max-model-len": "ctx_size"
+  "--context": "ctx_size"
+  "--gpu-memory-utilization": "gpu_memory_utilization"
+  "--dtype": "dtype"
+  "--speculative-model": "draft_model"
+  "--speculative-config": "speculative_config"
+  "--spec": "spec_method"
+  "--enforce-eager": "enforce_eager"
+  "--max-num-batched-tokens": "max_num_batched_tokens"
+  "--enable-chunked-prefill": "chunked_prefill"
+  "--data-parallel-size": "data_parallel"
+  "-dp": "data_parallel"
+  "--enable-expert-parallel": "enable_expert_parallel"
+  "--cpu-offload-gb": "cpu_offload_gb"
+  "--block-size": "block_size"
+  "--swap-space": "swap_space"
+  "--seed": "seed"
+  "--attention-backend": "attention_backend"
+negations:
+  "--no-enable-prefix-caching": "prefix_caching"
+  "--no-enable-chunked-prefill": "chunked_prefill"
+  "--no-enable-expert-parallel": "enable_expert_parallel"
+fixed: {}
+value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", gpu_memory_utilization: "float", dtype: "string", draft_model: "path", speculative_config: "string", spec_method: "string", enforce_eager: "bool", max_num_batched_tokens: "int", chunked_prefill: "bool", data_parallel: "int", enable_expert_parallel: "bool", cpu_offload_gb: "float", block_size: "int", swap_space: "float", seed: "int", attention_backend: "string"}
+repeatable: []
+ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-keyfile", "--ssl-certfile", "--served-model-name", "--chat-template", "--chat-template-file", "--uds", "--allowed-media-domains", "--allowed-local-media-path"]
+env_map: {"VLLM_ATTENTION_BACKEND": "attention_backend"}
+implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding", spec_method: "spec_decoding"}
+
+api:
+  detected_by: "GET /version (+merlin)"
+  logprob_semantics: raw          # vLLM default logprobs_mode raw_logprobs
+  anthropic_messages_path: /v1/messages
+  detect:
+    rules:
+      - {get: /version, when: [{path: version, regex: '(?i)merlin'}], score: 99}
+  probe:
+    set_model: true
+    sources:
+      - {name: version, get: /version}
+      - {name: models, get: /v1/models, required: true}
+    fields:
+      version:
+        - {from: version, path: version}
+      commit:
+        - {from: version, path: version, regex: '\+merlin(?:[0-9]+(?:\.[0-9]+)*)?\.([0-9a-f]{7,40})$', group: 1}
+      backend:
+        - {value: "cuda"}   # Merlin 3.0.x runs on NVIDIA Ampere/Ada (sm_80/86/89) CUDA only
+      n_ctx:
+        - {from: models, path: "data[0].max_model_len"}
+      served_ids:
+        - {from: models, path: "data[*].id"}
+      model_ref:
+        - {from: models, path: "data[0].root"}
+  endpoints:
+    chat_prefix: /v1
+    raw_completions: true
+    tokenize:
+      path: /tokenize
+      body: {model: "$model", prompt: "$text", add_special_tokens: false}
+      count_paths: [count, tokens]
+  knobs:
+    # No disable_thinking knob: the client's default request already sends
+    # chat_template_kwargs.enable_thinking=false, plus reasoning_effort=off for Qwen4 /
+    # none for Inkling from ThinkingEffortForModel. A static knob here would overwrite
+    # those model-specific spellings.
+    ignore_eos: {ignore_eos: true}
+    min_tokens: {min_tokens: "$min_tokens"}
+    keep_special_tokens: {skip_special_tokens: false}
+    cache_salt: {cache_salt: "$cache_salt"}
+    thinking_always_on: possible
+  timings: {format: none}
+  load:
+    format: prometheus
+    running: ["vllm:num_requests_running"]
+    waiting: ["vllm:num_requests_waiting"]
+    requests: ["vllm:request_success_total"]
+    tokens: ["vllm:generation_tokens_total"]
+  caps: {logprobs: true, echo: true, json_schema: true, tools: true}

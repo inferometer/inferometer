@@ -10,7 +10,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.GPUs) < 140 || len(c.CPUs) < 90 || len(c.Engines) != 18 || len(c.Models) < 28 {
+	if len(c.GPUs) < 140 || len(c.CPUs) < 90 || len(c.Engines) != 19 || len(c.Models) < 28 {
 		t.Fatalf("catalog too small: gpus=%d cpus=%d engines=%d models=%d", len(c.GPUs), len(c.CPUs), len(c.Engines), len(c.Models))
 	}
 }
@@ -74,7 +74,7 @@ func TestRequiredEntries(t *testing.T) {
 	if _, ok := bySlug["radeon-rx-9070-xt"]; !ok {
 		t.Error("missing RX 9070 XT")
 	}
-	for _, id := range []string{"llamacpp", "ik-llamacpp", "pxa", "llamafile", "ollama", "lmstudio", "vllm", "sglang", "tgi", "koboldcpp", "tabbyapi", "mlx-lm"} {
+	for _, id := range []string{"llamacpp", "ik-llamacpp", "pxa", "llamafile", "ollama", "lmstudio", "vllm", "sglang", "tgi", "koboldcpp", "tabbyapi", "mlx-lm", "merlin"} {
 		if _, ok := c.Engine(id); !ok {
 			t.Errorf("missing engine %s", id)
 		}
