@@ -1,0 +1,491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "benchinfo 1.1",
+  "description": "What an inference engine says about itself at /benchinfo. See docs/BENCHINFO.md. Absent means unknown; unknown fields are ignored.",
+  "type": "object",
+  "required": [
+    "schema",
+    "version"
+  ],
+  "properties": {
+    "schema": {
+      "const": "inferometer.benchinfo"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^1(\\.\\d+){0,2}$"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "engine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "backend_version": {
+          "type": "string"
+        },
+        "spec_method": {
+          "type": "string"
+        },
+        "launch_cmd_redacted": {
+          "type": "string"
+        },
+        "wrapper_chain": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "spec_decoding": {
+          "type": "boolean"
+        },
+        "spec_draft_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "base_model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "quant": {
+          "type": "string"
+        },
+        "quant_class": {
+          "type": "string"
+        },
+        "quantizer": {
+          "type": "string"
+        },
+        "dtype": {
+          "type": "string"
+        },
+        "architecture": {
+          "type": "string"
+        },
+        "tokenizer": {
+          "type": "string"
+        },
+        "file_sha256": {
+          "type": "string"
+        },
+        "hf_repo": {
+          "type": "string"
+        },
+        "hf_revision": {
+          "type": "string"
+        },
+        "served_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "params_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "params_active": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "experts_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "experts_active": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "context_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vocab_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "weight_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Main model weights only (experts plus trunk)."
+        },
+        "file_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Everything on disk for this model."
+        },
+        "file_name": {
+          "type": "string",
+          "pattern": "^[^/\\\\]*$"
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "hf_repo": {
+              "type": "string"
+            },
+            "hf_revision": {
+              "type": "string"
+            },
+            "file_name": {
+              "type": "string",
+              "pattern": "^[^/\\\\]*$"
+            },
+            "weight_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "description": "The original file a converted pack was made from."
+        },
+        "parts": {
+          "type": "object",
+          "properties": {
+            "experts": {
+              "$ref": "#/$defs/part"
+            },
+            "trunk": {
+              "$ref": "#/$defs/part"
+            },
+            "engram": {
+              "$ref": "#/$defs/part"
+            },
+            "draft": {
+              "$ref": "#/$defs/part"
+            },
+            "vision": {
+              "$ref": "#/$defs/part"
+            }
+          }
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "properties": {
+        "context_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parallel": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "batch_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ubatch_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gpu_layers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expert_cache_mb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resident_mb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offload": {
+          "type": "string"
+        },
+        "kv_cache_type": {
+          "type": "string"
+        },
+        "kv_cache_dtype": {
+          "type": "string"
+        },
+        "driver_version": {
+          "type": "string"
+        },
+        "runtime_version": {
+          "type": "string"
+        },
+        "flash_attention": {
+          "type": "boolean"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "vendor": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "vram_mb": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "used": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "settings": {
+          "type": "object",
+          "description": "Values in effect, by the engine's own flag names.",
+          "maxProperties": 64,
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "number",
+              "string"
+            ]
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "openai": {
+          "type": "boolean"
+        },
+        "chat": {
+          "type": "boolean"
+        },
+        "completions": {
+          "type": "boolean"
+        },
+        "streaming": {
+          "type": "boolean"
+        },
+        "tokenize": {
+          "type": "boolean"
+        },
+        "native_timings": {
+          "type": "boolean"
+        },
+        "json_schema": {
+          "type": "boolean"
+        },
+        "tools": {
+          "type": "boolean"
+        },
+        "embeddings": {
+          "type": "boolean"
+        },
+        "reasoning": {
+          "type": "boolean"
+        },
+        "logprobs": {
+          "type": "object",
+          "properties": {
+            "prompt": {
+              "type": "boolean"
+            },
+            "completion": {
+              "type": "boolean"
+            },
+            "top_k": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "semantics": {
+              "type": "string"
+            }
+          }
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "properties": {
+        "prompt_cache": {
+          "type": "boolean"
+        },
+        "conversation_cache": {
+          "type": "boolean"
+        },
+        "prefix_cache": {
+          "type": "string"
+        },
+        "cache_control": {
+          "type": "string"
+        },
+        "cache_buster": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "disable_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "health": {
+          "type": "string"
+        },
+        "models": {
+          "type": "string"
+        },
+        "chat": {
+          "type": "string"
+        },
+        "completions": {
+          "type": "string"
+        },
+        "tokenize": {
+          "type": "string"
+        },
+        "props": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "string"
+        },
+        "benchinfo": {
+          "type": "string"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_context": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_batch_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_request_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "builder": {
+          "type": "string"
+        },
+        "binary_sha256": {
+          "type": "string"
+        },
+        "compiler": {
+          "type": "string"
+        },
+        "cuda_version": {
+          "type": "string"
+        },
+        "rocm_version": {
+          "type": "string"
+        },
+        "vulkan_version": {
+          "type": "string"
+        },
+        "build_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "part": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quant": {
+          "type": "string"
+        },
+        "vram_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ram_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "One component: its size, and where it is once loaded."
+    }
+  }
+}

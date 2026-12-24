@@ -316,6 +316,7 @@ func Merge(base, over *schema.QuantDetail) *schema.QuantDetail {
 	out.Trunk = mergePart(out.Trunk, over.Trunk)
 	out.PLE = mergePart(out.PLE, over.PLE)
 	out.MTP = mergePart(out.MTP, over.MTP)
+	out.Vision = mergePart(out.Vision, over.Vision)
 	return &out
 }
 
@@ -347,6 +348,15 @@ func mergePart(base, over *schema.QuantPart) *schema.QuantPart {
 	}
 	if over.VRAM != 0 {
 		out.VRAM = over.VRAM
+	}
+	if over.VRAMBytes != nil {
+		out.VRAMBytes = over.VRAMBytes
+	}
+	if over.HostBytes != nil {
+		out.HostBytes = over.HostBytes
+	}
+	if over.DiskBytes != nil {
+		out.DiskBytes = over.DiskBytes
 	}
 	if over.Host != 0 {
 		out.Host = over.Host

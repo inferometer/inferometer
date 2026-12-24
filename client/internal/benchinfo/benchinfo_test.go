@@ -2,9 +2,13 @@ package benchinfo
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -390,4 +394,136 @@ func TestWrapNil(t *testing.T) {
 	if Wrap(a, nil) != a {
 		t.Fatal("nil document changed the adapter")
 	}
+}
+
+// tegelDoc is a converted pack on a two-card machine: no parameter count, parts with their places, one card used.
+const tegelDoc = `{"schema":"inferometer.benchinfo","version":"1.1.0",
+ "engine":{"name":"tegel","backend":"cuda","spec_decoding":false},
+ "model":{"quant":"UD-IQ4_XS","quantizer":"unsloth","weight_bytes":1000,"file_bytes":2500,"file_name":"/home/someone/models/q.pack",
+  "source":{"hf_repo":"unsloth/X-GGUF","file_name":"C:\\\\Users\\\\someone\\\\X-UD-IQ4_XS.gguf","weight_bytes":950},
+  "parts":{"experts":{"bytes":800,"quant":"IQ4_XS","vram_bytes":200,"ram_bytes":600,"disk_bytes":0},
+           "trunk":{"bytes":200,"vram_bytes":200},"engram":{"bytes":1200,"vram_bytes":0,"ram_bytes":1200},"vision":{"bytes":90}}},
+ "runtime":{"devices":[{"name":"NVIDIA GeForce RTX 3070","used":true},{"name":"NVIDIA GeForce RTX 2070 SUPER","used":false}],
+  "settings":{"--kv":"int8","chunk":4096,"mmap":true,"model-path":"x","api-key":"abc","note":"/home/someone/x","addr":"10.0.0.1","nested":{"a":1}}},
+ "capabilities":{"logprobs":{"completion":true,"top_k":20,"semantics":"raw"}}}`
+
+func TestPackOnTwoCards(t *testing.T) {
+	d, warn := parseDoc([]byte(tegelDoc))
+	if d == nil {
+		t.Fatal(warn)
+	}
+	var e schema.EngineInfo
+	ApplyEngine(d, &e)
+	if e.LogprobSemantics != "raw" || e.SpecDecoding || e.GPULayersFrac == nil || math.Abs(*e.GPULayersFrac-0.4) > 1e-9 {
+		t.Errorf("engine = %+v, frac %v; want raw logprobs and 0.4 of the main weights on the GPU", e, e.GPULayersFrac)
+	}
+	q := QuantDetail(d)
+	if q == nil || q.Source != "benchinfo" || q.Experts.Bytes != 800 || *q.Experts.HostBytes != 600 || *q.Experts.DiskBytes != 0 ||
+		q.PLE.Bytes != 1200 || q.Trunk.HostBytes != nil || q.Vision.Bytes != 90 || q.MTP != nil {
+		t.Errorf("quant detail = %+v", q)
+	}
+	gpus := []schema.GPU{{Index: 0, Name: "NVIDIA GeForce RTX 3070"}, {Index: 1, Name: "NVIDIA GeForce RTX 2070 SUPER"}}
+	if got := GPUsUsed(d, gpus); !reflect.DeepEqual(got, []int{0}) {
+		t.Errorf("gpus used = %v, want [0]", got)
+	}
+	var m schema.ModelInfo
+	ApplyModel(d, &m)
+	if m.Evidence.FileName != "q.pack" || m.Evidence.GGUF != nil {
+		t.Errorf("evidence = %+v", m.Evidence)
+	}
+	b, _ := json.Marshal(m)
+	for _, leak := range []string{"someone", "/home", "api-key", "model-path", "10.0.0.1", "nested"} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("%q reached the run document: %s", leak, b)
+		}
+	}
+	mod := m.Evidence.Raw["benchinfo"].(map[string]any)["model"].(map[string]any)
+	if mod["weight_bytes"] != int64(1000) || mod["file_bytes"] != int64(2500) || mod["source"].(map[string]any)["file_name"] != "X-UD-IQ4_XS.gguf" {
+		t.Errorf("sizes = %+v", mod)
+	}
+	set := m.Evidence.Raw["benchinfo"].(map[string]any)["runtime"].(map[string]any)["settings"].(map[string]any)
+	if !reflect.DeepEqual(set, map[string]any{"kv": "int8", "chunk": 4096.0, "mmap": true}) {
+		t.Errorf("settings = %v", set)
+	}
+}
+
+func TestPlacesStayUnknownRatherThanGuessed(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	for name, p := range map[string]Parts{
+		"nothing":             {},
+		"experts only":        {Experts: &Part{Bytes: 10, VRAMBytes: n(5)}},
+		"trunk has no place":  {Experts: &Part{Bytes: 10, VRAMBytes: n(5)}, Trunk: &Part{Bytes: 5}},
+		"more than the total": {Trunk: &Part{Bytes: 5, VRAMBytes: n(6)}},
+	} {
+		if f, ok := gpuFraction(p); ok {
+			t.Errorf("%s: fraction %v, want unknown", name, f)
+		}
+	}
+	yes, no := true, false
+	two := []schema.GPU{{Index: 0, Name: "RTX 3090"}, {Index: 1, Name: "RTX 3090"}}
+	for name, dev := range map[string][]Device{
+		"not said":            {{Name: "RTX 3090"}},
+		"one of two twins":    {{Name: "RTX 3090", Used: &yes}, {Name: "RTX 3090", Used: &no}},
+		"a card we can't see": {{Name: "RTX 4090", Used: &yes}},
+	} {
+		if got := GPUsUsed(&Doc{Runtime: Runtime{Devices: dev}}, two); got != nil {
+			t.Errorf("%s: %v, want unknown", name, got)
+		}
+	}
+	if got := GPUsUsed(&Doc{Runtime: Runtime{Devices: []Device{{Name: "RTX 3090", Used: &yes}, {Name: "RTX 3090", Used: &yes}}}}, two); len(got) != 2 {
+		t.Errorf("both twins = %v", got)
+	}
+}
+
+func TestFileSizeReadByTheClientWins(t *testing.T) {
+	d := sample()
+	m := schema.ModelInfo{Evidence: schema.ModelEvidence{GGUF: &schema.GGUFInfo{WeightBytes: 42}}}
+	ApplyModel(d, &m)
+	if m.Evidence.GGUF.WeightBytes != 42 {
+		t.Errorf("weight bytes = %d, want the size read from the file", m.Evidence.GGUF.WeightBytes)
+	}
+}
+
+// The published JSON Schema and the Go types must list the same fields.
+func TestSchemaFileMatchesTypes(t *testing.T) {
+	b, err := os.ReadFile("../../../schema/benchinfo.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(b, &root); err != nil {
+		t.Fatal(err)
+	}
+	part := root["$defs"].(map[string]any)["part"].(map[string]any)
+	var check func(path string, ty reflect.Type, s map[string]any)
+	check = func(path string, ty reflect.Type, s map[string]any) {
+		for ty.Kind() == reflect.Pointer || ty.Kind() == reflect.Slice {
+			if ty.Kind() == reflect.Slice {
+				s, _ = s["items"].(map[string]any)
+			}
+			ty = ty.Elem()
+		}
+		if ty.Kind() != reflect.Struct {
+			return
+		}
+		if s["$ref"] == "#/$defs/part" {
+			s = part
+		}
+		props, _ := s["properties"].(map[string]any)
+		seen := 0
+		for i := 0; i < ty.NumField(); i++ {
+			name, _, _ := strings.Cut(ty.Field(i).Tag.Get("json"), ",")
+			p, ok := props[name].(map[string]any)
+			if !ok {
+				t.Errorf("%s.%s is missing from benchinfo.schema.json", path, name)
+				continue
+			}
+			seen++
+			check(path+"."+name, ty.Field(i).Type, p)
+		}
+		if seen != len(props) {
+			t.Errorf("%s: the schema file lists %d fields, the client reads %d", path, len(props), seen)
+		}
+	}
+	check("doc", reflect.TypeOf(Doc{}), root)
 }

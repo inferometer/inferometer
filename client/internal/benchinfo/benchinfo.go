@@ -15,12 +15,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/schema/redact"
 )
 
 const (
@@ -89,10 +92,41 @@ type Model struct {
 	ContextLength int      `json:"context_length"`
 	VocabSize     int      `json:"vocab_size"`
 	Tokenizer     string   `json:"tokenizer"`
-	WeightBytes   int64    `json:"weight_bytes"`
-	FileSHA256    string   `json:"file_sha256"`
-	HFRepo        string   `json:"hf_repo"`
-	HFRevision    string   `json:"hf_revision"`
+	// WeightBytes is the main model's weights only. FileBytes is everything on disk, all files together.
+	WeightBytes int64  `json:"weight_bytes"`
+	FileBytes   int64  `json:"file_bytes"`
+	FileName    string `json:"file_name"`
+	FileSHA256  string `json:"file_sha256"`
+	HFRepo      string `json:"hf_repo"`
+	HFRevision  string `json:"hf_revision"`
+	Source      Source `json:"source"`
+	Parts       Parts  `json:"parts"`
+}
+
+// Source is the original file that a converted pack was made from.
+type Source struct {
+	HFRepo      string `json:"hf_repo"`
+	HFRevision  string `json:"hf_revision"`
+	FileName    string `json:"file_name"`
+	WeightBytes int64  `json:"weight_bytes"`
+}
+
+// Parts splits the files into components. Engram is the n-gram (per-layer embedding) table.
+type Parts struct {
+	Experts *Part `json:"experts"`
+	Trunk   *Part `json:"trunk"`
+	Engram  *Part `json:"engram"`
+	Draft   *Part `json:"draft"`
+	Vision  *Part `json:"vision"`
+}
+
+// Part is one component: its size, and where it is while the model is loaded. A nil place is unknown; 0 means none.
+type Part struct {
+	Bytes     int64  `json:"bytes"`
+	Quant     string `json:"quant"`
+	VRAMBytes *int64 `json:"vram_bytes"`
+	RAMBytes  *int64 `json:"ram_bytes"`
+	DiskBytes *int64 `json:"disk_bytes"`
 }
 
 // Runtime describes how the engine was launched.
@@ -112,6 +146,8 @@ type Runtime struct {
 	Devices        []Device `json:"devices"`
 	DriverVersion  string   `json:"driver_version"`
 	RuntimeVersion string   `json:"runtime_version"`
+	// Settings are the values in effect after defaults and automatic tuning, by the engine's own flag names.
+	Settings map[string]any `json:"settings"`
 }
 
 // Device is informational only. Hardware identity for ranking stays with `inferometer detect`.
@@ -119,6 +155,8 @@ type Device struct {
 	Vendor string `json:"vendor"`
 	Name   string `json:"name"`
 	VRAMMB int64  `json:"vram_mb"`
+	// Used says whether the engine runs any of the model on this device.
+	Used *bool `json:"used"`
 }
 
 // logprobs describes token alternatives the engine returns.
@@ -126,6 +164,8 @@ type logprobs struct {
 	Prompt     bool `json:"prompt"`
 	Completion bool `json:"completion"`
 	TopK       int  `json:"top_k"`
+	// Semantics is raw (the model's own distribution) or post_sampling (after temperature and filters).
+	Semantics string `json:"semantics"`
 }
 
 // Capabilities describes the served API surface.
@@ -440,6 +480,12 @@ func ApplyEngine(d *Doc, e *schema.EngineInfo) {
 	if d.Engine.SpecDecoding != nil {
 		e.SpecDecoding = *d.Engine.SpecDecoding
 	}
+	if s := d.Capabilities.Logprobs.Semantics; s == "raw" || s == "post_sampling" {
+		e.LogprobSemantics = s
+	}
+	if f, ok := gpuFraction(d.Model.Parts); ok && e.GPULayersFrac == nil {
+		e.GPULayersFrac = &f
+	}
 	if n := d.Runtime.ContextSize; n > 0 {
 		// n_ctx is what one request can use. Keep the probe's per-slot value when benchinfo states the total.
 		if sl := max(d.Runtime.Slots, d.Runtime.Parallel); e.NCtx <= 0 || sl <= 1 || n != e.NCtx*sl {
@@ -476,6 +522,9 @@ func ApplyModel(d *Doc, m *schema.ModelInfo) {
 	if d.Model.HFRepo != "" {
 		m.Evidence.HFRepo = d.Model.HFRepo
 	}
+	if n := baseName(d.Model.FileName); n != "" {
+		m.Evidence.FileName = n
+	}
 	if g := m.Evidence.GGUF; g != nil {
 		applyGGUF(d, g)
 	} else if hasRequiredGGUF(d) {
@@ -503,7 +552,8 @@ func applyGGUF(d *Doc, g *schema.GGUFInfo) {
 	if d.Model.Name != "" {
 		g.Name = d.Model.Name
 	}
-	if d.Model.WeightBytes > 0 {
+	// A size read from the file itself is exact; the engine's only fills a gap.
+	if d.Model.WeightBytes > 0 && g.WeightBytes == 0 {
 		g.WeightBytes = d.Model.WeightBytes
 	}
 	if d.Model.ParamsTotal > 0 {
@@ -700,6 +750,15 @@ func rawBlock(d *Doc) map[string]any {
 	if d.Model.HFRevision != "" {
 		mod["hf_revision"] = clip(d.Model.HFRevision, 100)
 	}
+	if d.Model.WeightBytes > 0 {
+		mod["weight_bytes"] = d.Model.WeightBytes
+	}
+	if d.Model.FileBytes > 0 {
+		mod["file_bytes"] = d.Model.FileBytes
+	}
+	if src := sourceBlock(d.Model.Source); len(src) > 0 {
+		mod["source"] = src
+	}
 	if len(mod) > 0 {
 		m["model"] = mod
 	}
@@ -767,6 +826,9 @@ func runtimeBlock(r Runtime) map[string]any {
 	}
 	if r.RuntimeVersion != "" {
 		m["runtime_version"] = clip(r.RuntimeVersion, 64)
+	}
+	if s := settingsBlock(r.Settings); len(s) > 0 {
+		m["settings"] = s
 	}
 	return m
 }
@@ -930,4 +992,154 @@ func validRef(s string) bool {
 		}
 	}
 	return true
+}
+
+// QuantDetail maps model.parts to the run's pack composition, or returns nil when the engine reported none.
+func QuantDetail(d *Doc) *schema.QuantDetail {
+	if d == nil {
+		return nil
+	}
+	p := d.Model.Parts
+	q := &schema.QuantDetail{Experts: p.Experts.run(), Trunk: p.Trunk.run(), PLE: p.Engram.run(), MTP: p.Draft.run(),
+		Vision: p.Vision.run(), Source: "benchinfo"}
+	if q.Experts == nil && q.Trunk == nil && q.PLE == nil && q.MTP == nil && q.Vision == nil {
+		return nil
+	}
+	return q
+}
+
+func (p *Part) run() *schema.QuantPart {
+	if p == nil || p.Bytes <= 0 {
+		return nil
+	}
+	// A place can hold at most the whole part; anything else is a bug in the engine's report, so it stays unknown.
+	place := func(v *int64) *int64 {
+		if v == nil || *v < 0 || *v > p.Bytes {
+			return nil
+		}
+		n := *v
+		return &n
+	}
+	return &schema.QuantPart{Precision: clip(p.Quant, 32), Bytes: p.Bytes, VRAMBytes: place(p.VRAMBytes),
+		HostBytes: place(p.RAMBytes), DiskBytes: place(p.DiskBytes)}
+}
+
+// gpuFraction is the share of the main weights (experts and trunk) held in GPU memory. The engram table is left out: it
+// is made to stay in RAM or on disk. Unknown unless every main part states it.
+func gpuFraction(p Parts) (float64, bool) {
+	var total, vram int64
+	for _, x := range []*schema.QuantPart{p.Experts.run(), p.Trunk.run()} {
+		if x == nil {
+			continue
+		}
+		if x.VRAMBytes == nil {
+			return 0, false
+		}
+		total += x.Bytes
+		vram += *x.VRAMBytes
+	}
+	if total == 0 || p.Trunk.run() == nil { // experts alone say nothing about the rest of the model
+		return 0, false
+	}
+	return float64(vram) / float64(total), true
+}
+
+// GPUsUsed maps the devices the engine marks as used to the client's own GPU list, by name. It returns nil when the
+// engine did not say, when a name is unknown, or when only some of several identical cards are used.
+func GPUsUsed(d *Doc, gpus []schema.GPU) []int {
+	if d == nil {
+		return nil
+	}
+	want := map[string]int{}
+	for _, v := range d.Runtime.Devices {
+		if v.Used == nil {
+			return nil
+		}
+		if *v.Used {
+			want[gpuName(v.Name)]++
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var out []int
+	for name, n := range want {
+		var idx []int
+		for _, g := range gpus {
+			if gpuName(g.Name) == name {
+				idx = append(idx, g.Index)
+			}
+		}
+		if name == "" || len(idx) != n {
+			return nil
+		}
+		out = append(out, idx...)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func gpuName(s string) string {
+	s = strings.NewReplacer("nvidia", "", "amd", "", "geforce", "", "radeon", "", "(tm)", "").Replace(strings.ToLower(s))
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// baseName keeps the last element of a name an engine may have sent as a path.
+func baseName(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\\", "/"))
+	return clip(s[strings.LastIndexByte(s, '/')+1:], 200)
+}
+
+func sourceBlock(s Source) map[string]any {
+	m := map[string]any{}
+	if s.HFRepo != "" {
+		m["hf_repo"] = clip(s.HFRepo, 200)
+	}
+	if s.HFRevision != "" {
+		m["hf_revision"] = clip(s.HFRevision, 100)
+	}
+	if n := baseName(s.FileName); n != "" {
+		m["file_name"] = n
+	}
+	if s.WeightBytes > 0 {
+		m["weight_bytes"] = s.WeightBytes
+	}
+	return m
+}
+
+const maxSettings = 64
+
+var (
+	settingNameRE  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,47}$`)
+	settingValueRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.,:+-]{0,47}$`)
+	secretNameRE   = regexp.MustCompile(`(?i)key|token$|secret|password|auth|host|addr|url|path|file|dir$|user`)
+)
+
+// settingsBlock keeps switches, numbers and short option words. Names or values that could carry a path, an address or a
+// credential are dropped, whatever the engine sent.
+func settingsBlock(in map[string]any) map[string]any {
+	names := make([]string, 0, len(in))
+	for k := range in {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	out := map[string]any{}
+	for _, k := range names {
+		if len(out) >= maxSettings {
+			break
+		}
+		name := strings.TrimLeft(k, "-")
+		if !settingNameRE.MatchString(name) || secretNameRE.MatchString(name) {
+			continue
+		}
+		switch v := in[k].(type) {
+		case bool, float64:
+			out[name] = v
+		case string:
+			if settingValueRE.MatchString(v) && redact.String(v) == v {
+				out[name] = v
+			}
+		}
+	}
+	return out
 }

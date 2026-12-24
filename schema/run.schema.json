@@ -1370,6 +1370,9 @@
         "mtp": {
           "$ref": "#/$defs/QuantPart"
         },
+        "vision": {
+          "$ref": "#/$defs/QuantPart"
+        },
         "kv": {
           "type": "string"
         },
@@ -1413,6 +1416,15 @@
           "type": "integer"
         },
         "host": {
+          "type": "integer"
+        },
+        "vram_bytes": {
+          "type": "integer"
+        },
+        "host_bytes": {
+          "type": "integer"
+        },
+        "disk_bytes": {
           "type": "integer"
         },
         "rows": {

@@ -1,6 +1,6 @@
 # `benchinfo`: a self-describing endpoint for inference engines
 
-Status: **client implemented** (suite 1.8); no engine serves it yet.
+Status: **client implemented** (1.0 in suite 1.8, 1.1 fields added December 2026). First engine: Tegel.
 Goal: let an inference engine describe its build, model, runtime and cache
 behaviour in one versioned JSON document, so Inferometer does not have to guess
 from `/v1/models`, `/props`, log tails, filenames, `ggml-*.dll` libraries or
@@ -48,7 +48,8 @@ location.
 ## 2. Versioning
 
 - `schema`: always `inferometer.benchinfo`.
-- `version`: semver string, current **1.0.0**.
+- `version`: semver string, current **1.1.0**. 1.1 adds `model.file_bytes`, `file_name`, `source` and `parts`,
+  `runtime.settings`, `runtime.devices[].used` and `capabilities.logprobs.semantics`, and says what `weight_bytes` counts.
 - Minor versions add optional fields only; clients ignore unknown fields.
 - Major versions may rename/remove fields; the client supports the majors it
   knows and falls back to probes otherwise.
@@ -65,7 +66,7 @@ versioned with the document.
 ```json
 {
   "schema": "inferometer.benchinfo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "generated_at": "2026-12-01T00:00:00Z",
   "engine": { ... },
   "model": { ... },
@@ -78,7 +79,9 @@ versioned with the document.
 }
 ```
 
-All objects are optional; absent means unknown, never a guessed default.
+All objects are optional; absent means unknown, never a guessed default. So
+send `false` and `0` when you know them: `"spec_decoding": false` says drafting
+is off, a missing field says nobody knows.
 Unknown enum values are allowed and treated as opaque strings.
 
 ### `engine`
@@ -126,11 +129,60 @@ usernames, API keys or URLs with credentials. `backend` is one of
   "vocab_size": 151936,
   "tokenizer": "qwen2",
   "weight_bytes": 4980000000,
+  "file_bytes": 4990000000,
+  "file_name": "Qwen3-8B-Q4_K_M.gguf",
   "file_sha256": "…",
   "hf_repo": "unsloth/Qwen3-8B-GGUF",
   "hf_revision": "…"
 }
 ```
+
+A mixture-of-experts model converted to the engine's own format adds where it
+came from, and what it is made of:
+
+```json
+{
+  "format": "other",
+  "quant": "UD-IQ4_XS",
+  "quantizer": "unsloth",
+  "weight_bytes": 23000000000,
+  "file_bytes": 43800000000,
+  "file_name": "qwen4-35b-a3b-ud-iq4_xs.pack",
+  "source": {
+    "hf_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "file_name": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+    "weight_bytes": 20520000000
+  },
+  "parts": {
+    "experts": { "bytes": 17400000000, "quant": "IQ4_XS",
+                 "vram_bytes": 4000000000, "ram_bytes": 13400000000, "disk_bytes": 0 },
+    "trunk":   { "bytes": 5600000000, "vram_bytes": 5600000000, "ram_bytes": 0, "disk_bytes": 0 },
+    "engram":  { "bytes": 11520000000, "vram_bytes": 0, "ram_bytes": 11520000000, "disk_bytes": 0 },
+    "draft":   { "bytes": 400000000, "vram_bytes": 400000000 },
+    "vision":  { "bytes": 900000000 }
+  }
+}
+```
+
+(The numbers above show the shape; they are not a measurement.)
+
+- `weight_bytes`: the main model's weights only: experts plus trunk. It leaves
+  out the engram table, draft head, vision part, tokenizer, padding and second
+  copies kept in another layout. If you only know the size on disk, send
+  `file_bytes` and leave `weight_bytes` out.
+- `file_bytes`: everything on disk that belongs to this model, all files together.
+- `source`: the file the pack was converted from. Its name and size are what let
+  the same quant be compared across engines, so copy them during conversion.
+  Leave it out when the engine loads the original file directly.
+- `parts`: `experts` are the routed experts, `trunk` is the rest of the main
+  model, `engram` is the n-gram (per-layer embedding) table, `draft` is the
+  drafting head or model, `vision` is the image or audio part. Leave out parts
+  the model doesn't have, and parts you can't size.
+- `vram_bytes`, `ram_bytes`, `disk_bytes` say where a part is once the model has
+  loaded. `disk_bytes` is what is read from disk while running, not the file's
+  copy. A part kept in two places counts in both. `0` means none there.
+- `params_total` and `params_active`: only when the engine knows the original
+  model's count. Don't derive them from a converted file.
 
 - `format`: `gguf|safetensors|exl2|exl3|mlx|awq|gptq|other`.
 - `quant`: the engine's own label; `quant_class` is the coarse bucket used by
@@ -140,7 +192,7 @@ usernames, API keys or URLs with credentials. `backend` is one of
   This is the field that fixes the “Safetensors unknown precision” problem.
 - `file_sha256` is optional but recommended; it lets the server match a file
   pack without scanning a host path.
-- Paths are never included. Use basenames only if needed.
+- Paths are never included. `file_name` is a basename.
 
 ### `runtime`
 
@@ -159,12 +211,23 @@ usernames, API keys or URLs with credentials. `backend` is one of
   "expert_cache_mb": 4096,
   "resident_mb": 0,
   "devices": [
-    { "vendor": "amd", "name": "Radeon RX 9070 XT", "vram_mb": 16304 }
+    { "vendor": "amd", "name": "Radeon RX 9070 XT", "vram_mb": 16304, "used": true }
   ],
   "driver_version": "…",
-  "runtime_version": "…"
+  "runtime_version": "…",
+  "settings": { "kv": "int8", "chunk": 4096, "vram-reserve-mib": 700, "spec": 2 }
 }
 ```
+
+- `devices[].used`: whether any of the model runs on that device. List every
+  device the engine can see and set it on each one. Without it, a run on a
+  two-card machine can't be told apart from a run on one of the cards.
+- `settings`: the values in effect after defaults and automatic tuning, by the
+  engine's own flag names. This is how two runs with different speeds can be
+  explained when the launch command says "auto". Include anything that changes
+  speed or output: cache types, chunk and batch sizes, VRAM reserve, expert
+  placement, threads, drafting. Switches, numbers and short words only; the
+  client drops names and values that could hold a path, address or key.
 
 Hardware identity for ranking stays with the client's `inferometer detect`
 output. `devices` here is informational and must not be used as a substitute.
@@ -178,7 +241,7 @@ output. `devices` here is informational and must not be used as a substitute.
   "completions": true,
   "streaming": true,
   "tokenize": true,
-  "logprobs": { "prompt": true, "completion": true, "top_k": 5 },
+  "logprobs": { "prompt": true, "completion": true, "top_k": 5, "semantics": "raw" },
   "native_timings": true,
   "json_schema": true,
   "tools": false,
@@ -189,6 +252,10 @@ output. `devices` here is informational and must not be used as a substitute.
 ```
 
 `logprobs.top_k` is the number of alternatives returned, not the request limit.
+`logprobs.semantics` is `raw` (the model's own distribution) or `post_sampling`
+(after temperature and filters). Accuracy against a reference can only be
+measured with `raw`.
+
 `native_timings` means the engine reports its own prefill/decode timings, not
 that the client should trust them over wall-clock measurements.
 
@@ -278,6 +345,11 @@ serving binary, not the model.
 | `model.evidence.gguf` arch/context/params | `model.architecture/context_length/params_*` |
 | `engine.n_ctx`, `slots` | `runtime.context_size` (what one request can use, not the total over slots), `runtime.slots` |
 | `flags` / `flags_extra` | `runtime.*`, `engine.launch_cmd_redacted` |
+| `engine.gpus_used` | `runtime.devices[].used`, matched by name |
+| `engine.gpu_layers_frac` | VRAM share of `model.parts.experts` and `trunk` |
+| `engine.logprob_semantics` | `capabilities.logprobs.semantics` |
+| `model.quant_detail` | `model.parts` |
+| model size | a size read from the file by the client, else `model.weight_bytes` |
 | cache warnings | `cache.*` |
 | concurrency sweep limits | `limits.max_concurrency`, `runtime.slots` |
 | capability checks | `capabilities.*` |

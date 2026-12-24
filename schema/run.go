@@ -450,16 +450,18 @@ type QuantDetail struct {
 	Trunk        *QuantPart `json:"trunk,omitempty"`
 	PLE          *QuantPart `json:"ple,omitempty"`
 	MTP          *QuantPart `json:"mtp,omitempty"`
+	Vision       *QuantPart `json:"vision,omitempty"`
 	KV           string     `json:"kv,omitempty"`
 	Spec         string     `json:"spec,omitempty"` // e.g. mtp
 	Layers       int        `json:"layers,omitempty"`
 	Vocab        int        `json:"vocab,omitempty"`
 	EmbedOnHost  bool       `json:"embed_on_host,omitempty"`
-	Source       string     `json:"source,omitempty"` // metrics | log | user
+	Source       string     `json:"source,omitempty"` // metrics | log | user | benchinfo
 }
 
 // QuantPart is one component of a mixed-precision pack. Count, VRAM and Host count the component's
-// units (experts, tensors, rows) and where they live; Bytes is the component's size in bytes.
+// units (experts, tensors, rows) and where they live; Bytes is the component's size in bytes. VRAMBytes, HostBytes and
+// DiskBytes say where those bytes are while the model is loaded; a copy kept in two places counts in both.
 type QuantPart struct {
 	Format    string   `json:"format,omitempty"`
 	BPW       *float64 `json:"bpw,omitempty"`
@@ -468,6 +470,9 @@ type QuantPart struct {
 	Ranks     int      `json:"ranks,omitempty"`
 	VRAM      int64    `json:"vram,omitempty"`
 	Host      int64    `json:"host,omitempty"`
+	VRAMBytes *int64   `json:"vram_bytes,omitempty"`
+	HostBytes *int64   `json:"host_bytes,omitempty"`
+	DiskBytes *int64   `json:"disk_bytes,omitempty"`
 	Rows      int64    `json:"rows,omitempty"`
 	Precision string   `json:"precision,omitempty"`
 }

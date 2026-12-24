@@ -394,6 +394,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if quantdetail.StrataEngines[a.Name()] {
 		qv = quantdetail.FromMetrics(ctx, engineHTTPClient(), o.endpoint)
 	}
+	if parts := benchinfo.QuantDetail(doc); parts != nil {
+		qv = quantdetail.Merge(qv, parts)
+	}
 	if o.quantDetail != "" {
 		explicit, err := quantdetail.Parse(o.quantDetail)
 		if err != nil {
@@ -627,6 +630,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 			return err
 		}
 		run.Engine.GPUsUsed = idx
+	} else if len(run.Engine.GPUsUsed) == 0 && local {
+		run.Engine.GPUsUsed = benchinfo.GPUsUsed(doc, hw.GPUs)
 	}
 	applyNgramQuant(&run.Engine, o.ngramQuant)
 	askSource(in, w, run, o, src)
