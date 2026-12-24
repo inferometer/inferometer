@@ -49,7 +49,11 @@ shown separately instead of being mixed into upstream.
 
 ## Privacy
 - Uploading is opt-in, and you see a preview of exactly what will be sent.
-- No hostnames, usernames, file paths, serial numbers, API keys or endpoint URLs are uploaded.
+- No hostnames, usernames, file paths, IP addresses, serial numbers, API keys or endpoint URLs are uploaded. Paths are
+  reduced to the file name. The server applies the same rules again (`schema/redact`).
+- Model answers are uploaded as the model wrote them, because the server grades them again. Only your API key, home
+  directory and host name are removed from them.
+- `run`, `upload` and `pelican` show the same preview and ask before they upload, unless you pass `--yes`.
 - `inferometer delete <id>` fully deletes a run within 24 h. After that, deletion strips everything identifying, and the anonymous
   numbers stay in the aggregates, marked as withdrawn.
 

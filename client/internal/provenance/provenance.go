@@ -11,6 +11,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/data"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/schema/redact"
 )
 
 // SHA256Hex is the lowercase hex sha256 of b.
@@ -83,13 +84,13 @@ func ScrubArg(t string) string {
 	return t
 }
 
-// ScrubArgv scrubs every argv element with ScrubArg.
+// ScrubArgv removes secrets and private data from argv, then reduces every path with ScrubArg.
 func ScrubArgv(argv []string) []string {
 	if len(argv) == 0 {
 		return nil
 	}
-	out := make([]string, len(argv))
-	for i, a := range argv {
+	out := redact.Argv(argv)
+	for i, a := range out {
 		out[i] = ScrubArg(a)
 	}
 	return out

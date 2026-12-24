@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +71,44 @@ func TestPelicanRunIsValidCanary(t *testing.T) {
 	}
 	if err := r.Validate(); err != nil {
 		t.Fatalf("pelican run rejected: %v", err)
+	}
+}
+
+// pelican --upload must show the same preview, ask the same question and scrub like run does.
+func TestPelicanUploadPreviewsConfirmsAndScrubs(t *testing.T) {
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer srv.Close()
+	report := pelicanReport{
+		Client:   schema.ClientInfo{Version: "test", OS: "linux", Arch: "amd64"},
+		Hardware: schema.Hardware{Source: schema.HardwareLocal, CPU: schema.CPU{Model: "cpu"}, GPUs: []schema.GPU{{Name: "gpu", Vendor: "amd"}}},
+		Engine:   schema.EngineInfo{Name: "llama.cpp", LaunchCmdRaw: "srv -m /home/alice/x.gguf --api-key hunter2"},
+		Model:    schema.ModelInfo{Evidence: schema.ModelEvidence{ServedIDs: []string{"/home/alice/x.gguf"}}},
+		Prompt:   schema.PelicanPrompt, Result: pelicanResult{WallS: 1, SVG: "<svg/>", SVGBytes: 6, ValidSVG: true},
+	}
+	upload := func(answer string, yes bool) (string, error) {
+		var w strings.Builder
+		err := uploadPelican(context.Background(), bufio.NewReader(strings.NewReader(answer)), &w, pelicanOpts{server: srv.URL, yes: yes}, report, time.Now())
+		return w.String(), err
+	}
+	out, err := upload("n\n", false)
+	if err != nil || posts != 0 {
+		t.Fatalf("declined upload: err=%v posts=%d", err, posts)
+	}
+	for _, want := range []string{"Upload preview", "Upload exactly this?", "srv -m x.gguf"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"alice", "hunter2"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("preview shows %q", bad)
+		}
+	}
+	if out, _ = upload("", true); posts != 1 || !strings.Contains(out, "Upload preview") || strings.Contains(out, "Upload exactly this?") {
+		t.Errorf("--yes: posts=%d\n%s", posts, out)
 	}
 }
