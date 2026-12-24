@@ -22,9 +22,10 @@ flag_map:
   "--draft-model-name": "draft_model"
   "--max-batch-size": "max_num_seqs"
   "--cache-size": "cache_size"
+  "--config": "config_file"
 negations: {}
 fixed: {}
-value_types: {model_file: "path", ctx_size: "int", kv_cache_dtype: "string", tensor_parallel: "bool", gpu_split_auto: "bool", tensor_split: "string", batch: "int", draft_model: "path", max_num_seqs: "int", cache_size: "int"}
+value_types: {model_file: "path", ctx_size: "int", kv_cache_dtype: "string", tensor_parallel: "bool", gpu_split_auto: "bool", tensor_split: "string", batch: "int", draft_model: "path", max_num_seqs: "int", cache_size: "int", config_file: "path"}
 repeatable: []
 ignore: ["--host", "--port", "--api-servers", "--disable-auth", "--model-dir", "--config"]
 env_map: {}

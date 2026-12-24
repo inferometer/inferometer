@@ -14,13 +14,13 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/execx"
-	"github.com/inferometer/inferometer/client/internal/flags"
 	"github.com/inferometer/inferometer/client/internal/hwinfo"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/runner"
 	"github.com/inferometer/inferometer/client/internal/telemetry"
 	"github.com/inferometer/inferometer/data"
+	"github.com/inferometer/inferometer/data/flags"
 	"github.com/inferometer/inferometer/schema"
 )
 

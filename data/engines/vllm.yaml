@@ -38,11 +38,12 @@ flag_map:
   "--block-size": "block_size"
   "--swap-space": "swap_space"
   "--seed": "seed"
+  "--chat-template": "chat_template"
 negations:
   "--no-enable-prefix-caching": "prefix_caching"
   "--no-enable-chunked-prefill": "chunked_prefill"
 fixed: {}
-value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", gpu_memory_utilization: "float", dtype: "string", draft_model: "path", speculative_config: "string", enforce_eager: "bool", max_num_batched_tokens: "int", chunked_prefill: "bool", data_parallel: "int", enable_expert_parallel: "bool", cpu_offload_gb: "float", attention_backend: "string", block_size: "int", swap_space: "float", num_gpu_blocks_override: "int", seed: "int"}
+value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", gpu_memory_utilization: "float", dtype: "string", draft_model: "path", speculative_config: "string", enforce_eager: "bool", max_num_batched_tokens: "int", chunked_prefill: "bool", data_parallel: "int", enable_expert_parallel: "bool", cpu_offload_gb: "float", attention_backend: "string", block_size: "int", swap_space: "float", num_gpu_blocks_override: "int", seed: "int", chat_template: "path"}
 repeatable: []
 ignore: ["--host", "--port", "--api-key", "--ssl-keyfile", "--ssl-certfile", "--served-model-name", "--chat-template", "--uds"]
 env_map: {"VLLM_ATTENTION_BACKEND": "attention_backend"}

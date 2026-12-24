@@ -21,9 +21,11 @@ flag_map:
   "--max-tokens": "max_tokens"
   "--decode-concurrency": "parallel"
   "--prompt-concurrency": "prompt_concurrency"
+  "--adapter-path": "lora"
+  "--chat-template": "chat_template"
 negations: {}
 fixed: {}
-value_types: {model_file: "path", draft_model: "path", draft_max: "int", prompt_cache_size: "int", prompt_cache_bytes: "int", max_tokens: "int", parallel: "int", prompt_concurrency: "int"}
+value_types: {model_file: "path", draft_model: "path", draft_max: "int", prompt_cache_size: "int", prompt_cache_bytes: "int", max_tokens: "int", parallel: "int", prompt_concurrency: "int", lora: "path", chat_template: "path"}
 repeatable: []
 ignore: ["--host", "--port", "--adapter-path", "--chat-template"]
 env_map: {}

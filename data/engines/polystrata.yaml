@@ -19,11 +19,37 @@ flag_map:
   "--prompt-cache": "prompt_cache"
   "--conversation-cache-slots": "conversation_cache_slots"
   "--max-context": "ctx_size"
-negations: {}
+  "--model": "model_file"
+  "--ctx": "ctx_size"   # strata-serve wrapper
+  "--context": "ctx_size"   # strata launch
+  "--kv": "kv_cache_type"
+  "--threads": "threads"
+  "--vram-reserve-mib": "vram_reserve_mib"
+  "--expert-profile": "expert_profile"
+  "--prompt-cache-every": "prompt_cache_every"
+  "--conversation-cache-mib": "conversation_cache_mib"
+  "--conversation-cache-min-free-mib": "conversation_cache_min_free_mib"
+  "--layer-split": "layer_split"
+  "--batch": "parallel"
+  "--vision": "vision"
+  "--mmproj": "mmproj"
+  "--mtp": "mtp"   # a draft head file; deploy/runner-strata passes a count
+  "--kv-whole": "kv_whole"
+  "--ram-experts-mib": "ram_experts_mib"
+  "--expert-swaps": "expert_swaps"
+  "--expert-gpu": "expert_gpu"
+  "--expert-gpu-reserve-mib": "expert_gpu_reserve_mib"
+  "--pin-workers": "pin_workers"
+  "--attn-requant": "attn_requant"
+  "--loop-bf16": "loop_bf16"
+  "--tail-skip": "tail_skip"
+  "--prompt-int8": "prompt_int8"
+negations:
+  "--no-draft": "spec_decoding"
 fixed: {}
-value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int"}
+value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int", model_file: "path", kv_cache_type: "string", threads: "int", vram_reserve_mib: "int", expert_profile: "path", prompt_cache_every: "int", conversation_cache_mib: "string", conversation_cache_min_free_mib: "int", layer_split: "string", parallel: "int", vision: "bool", mmproj: "path", mtp: "path", kv_whole: "bool", ram_experts_mib: "int", expert_swaps: "int", expert_gpu: "int", expert_gpu_reserve_mib: "int", pin_workers: "string", attn_requant: "string", loop_bf16: "bool", tail_skip: "int", prompt_int8: "bool", spec_decoding: "bool"}
 repeatable: []
-ignore: []
+ignore: ["--port"]
 env_map: {}
 implies: {}
 

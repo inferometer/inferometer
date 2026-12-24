@@ -11,14 +11,15 @@ var (
 	slugRE  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9.]+)*$`)
 	pciIDRE = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{4}$`)
 
-	gpuVendors  = set("nvidia", "amd", "intel", "apple")
-	cpuVendors  = set("amd", "intel", "apple")
-	memTypes    = set("GDDR5", "GDDR5X", "GDDR6", "GDDR6X", "GDDR7", "HBM2", "HBM2e", "HBM3", "HBM3e", "LPDDR4X", "LPDDR5", "LPDDR5X", "DDR5", "DDR4")
-	backendsSet = set("cuda", "rocm", "vulkan", "metal", "sycl", "cpu", "opencl", "musa", "cann")
-	formatsSet  = set("gguf", "safetensors", "exl2", "exl3", "mlx", "llamafile", "basalt", "ninfer", "strata")
-	valueTypes  = set("bool", "int", "float", "string", "path")
-	aliasKinds  = set("gpu", "cpu", "engine", "model", "quant")
-	quantClass  = set("fp16", "bf16", "fp8", "q8", "6bit", "5bit", "4bit", "3bit", "le2bit")
+	gpuVendors    = set("nvidia", "amd", "intel", "apple")
+	cpuVendors    = set("amd", "intel", "apple")
+	memTypes      = set("GDDR5", "GDDR5X", "GDDR6", "GDDR6X", "GDDR7", "HBM2", "HBM2e", "HBM3", "HBM3e", "LPDDR4X", "LPDDR5", "LPDDR5X", "DDR5", "DDR4")
+	backendsSet   = set("cuda", "rocm", "vulkan", "metal", "sycl", "cpu", "opencl", "musa", "cann")
+	formatsSet    = set("gguf", "safetensors", "exl2", "exl3", "mlx", "llamafile", "basalt", "ninfer", "strata")
+	valueTypes    = set("bool", "int", "float", "string", "path")
+	settingGroups = set("compute", "context", "memory", "caching", "drafting", "output")
+	aliasKinds    = set("gpu", "cpu", "engine", "model", "quant")
+	quantClass    = set("fp16", "bf16", "fp8", "q8", "6bit", "5bit", "4bit", "3bit", "le2bit")
 )
 
 func set(v ...string) map[string]bool {
@@ -172,10 +173,39 @@ func (c *Catalog) Validate() error {
 				add("%s: repeatable key %q has no flag", w, k)
 			}
 		}
+		for _, kv := range e.Fixed {
+			k, _, _ := strings.Cut(kv, "=")
+			keys[k] = true
+		}
+		for _, k := range e.EnvMap {
+			keys[k] = true
+		}
+		for k := range keys {
+			if _, ok := c.Settings.ByKey[k]; !ok {
+				add("%s: canonical key %q has no entry in settings.yaml", w, k)
+			}
+		}
 		for env, k := range e.EnvMap {
 			if _, ok := e.ValueTypes[k]; !ok && k != "kv_cache_type" {
 				add("%s: env %s maps to key %q without value type", w, env, k)
 			}
+		}
+	}
+
+	for k, v := range c.Settings.ByKey {
+		if v.Label == "" || !settingGroups[v.Group] {
+			add("setting %q: needs a label and a known group, got %q/%q", k, v.Label, v.Group)
+		}
+	}
+	for _, f := range c.Settings.IgnoreFlags {
+		if f == "" || strings.HasPrefix(f, "-") {
+			add("settings: ignore flag %q must be written without dashes", f)
+		}
+	}
+
+	for _, x := range c.Settings.PublicWords {
+		if x == "" || x != strings.ToLower(x) || strings.ContainsAny(x, " _-.,:=") {
+			add("settings: public word %q must be one lower-case word", x)
 		}
 	}
 

@@ -74,6 +74,30 @@ flag_map:
   "--rope-freq-scale": "rope_freq_scale"
   "-lcs": "lookup_cache"
   "--lookup-cache-static": "lookup_cache"
+  "--lora": "lora"
+  "--mmproj": "mmproj"
+  "-mm": "mmproj"
+  "--chat-template-file": "chat_template"
+  "-fit": "auto_fit"
+  "--fit": "auto_fit"
+  "-fitt": "auto_fit_margin"
+  "--fit-target": "auto_fit_margin"
+  "-lzm": "lazy_mode"
+  "--lazy-mode": "lazy_mode"
+  "--reasoning": "reasoning"
+  "--min-p": "min_p"
+  "-cram": "cache_ram"
+  "--cache-ram": "cache_ram"
+  "-kvu": "kv_unified"
+  "--kv-unified": "kv_unified"
+  "--swa-full": "swa_full"
+  "--spec-type": "spec_type"
+  "--spec-draft-n-max": "draft_max"
+  "--spec-draft-n-min": "draft_min"
+  "--spec-draft-p-min": "draft_p_min"
+  "--spec-draft-model": "draft_model"
+  "--spec-draft-ngl": "draft_gpu_layers"
+  "--allow-overcommit": "allow_overcommit"   # a fork's flag, seen in submitted runs
 negations:
   "--no-mmap": "mmap"
   "--no-cont-batching": "cont_batching"
@@ -82,7 +106,7 @@ negations:
   "--no-warmup": "warmup"
   "-nocb": "cont_batching"
 fixed: {}
-value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool"}
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool", lora: "path", mmproj: "path", chat_template: "path", auto_fit: "bool", auto_fit_margin: "string", lazy_mode: "string", reasoning: "string", min_p: "float", cache_ram: "int", kv_unified: "bool", swa_full: "bool", spec_type: "string", allow_overcommit: "bool"}
 repeatable: ["override_tensor"]
 ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-key-file", "--ssl-cert-file", "--path", "--api-prefix", "-a", "--alias", "--log-file", "--slot-save-path", "--chat-template-file", "--lora", "--mmproj", "-mm"]
 env_map: {"LLAMA_ARG_N_GPU_LAYERS": "gpu_layers", "LLAMA_ARG_CTX_SIZE": "ctx_size", "LLAMA_ARG_FLASH_ATTN": "flash_attn", "LLAMA_ARG_THREADS": "threads", "LLAMA_ARG_BATCH": "batch", "LLAMA_ARG_UBATCH": "ubatch", "LLAMA_ARG_N_PARALLEL": "parallel", "LLAMA_ARG_MODEL": "model_file"}

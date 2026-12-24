@@ -138,7 +138,7 @@ Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves 
 `data/engines/<engine>.yaml` → `flag_map` into canonical keys such as `gpu_layers`, `flash_attn`, `kv_cache_type_k/v`,
 `batch`, `ubatch`, `tensor_parallel`, `pipeline_parallel`, `quantization`, `kv_cache_dtype`, `max_num_seqs`,
 `prefix_caching`, `spec_decoding`, `draft_model`, `threads`, `numa`, `mmap`, `mlock`, `cpu_moe_offload` / `override_tensor`.
-Unknown flags are kept under `extra`. Whatever the probe reports (n_ctx, slots) overrides the parsed flags when they conflict.
+`data/settings.yaml` gives each canonical key its plain-language name. Unknown flags are kept under `extra`. Whatever the probe reports (n_ctx, slots) overrides the parsed flags when they conflict.
 Speculative decoding **must** be declared, because the plausibility checks treat it differently.
 
 ---

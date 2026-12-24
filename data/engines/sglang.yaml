@@ -36,10 +36,11 @@ flag_map:
   "--chunked-prefill-size": "chunked_prefill_size"
   "--ep-size": "enable_ep"
   "--expert-parallel-size": "enable_ep"
+  "--chat-template": "chat_template"
 negations:
   "--disable-radix-cache": "prefix_caching"
 fixed: {}
-value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", data_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", mem_fraction_static: "float", dtype: "string", draft_model: "path", speculative_config: "string", attention_backend: "string", enable_torch_compile: "bool", chunked_prefill_size: "int", enable_ep: "int"}
+value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", data_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", mem_fraction_static: "float", dtype: "string", draft_model: "path", speculative_config: "string", attention_backend: "string", enable_torch_compile: "bool", chunked_prefill_size: "int", enable_ep: "int", chat_template: "path"}
 repeatable: []
 ignore: ["--host", "--port", "--api-key", "--served-model-name", "--chat-template"]
 env_map: {}

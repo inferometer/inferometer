@@ -14,11 +14,33 @@ bool_style: ""
 flag_map:
   "--cache-ram": "cache_ram"
   "--ctx": "ctx_size"
+  "--model": "model_file"
+  "--gpu": "use_gpu"
+  "--backend": "backend"
+  "--device": "device"
+  "--split": "tensor_split"
+  "--kv": "kv_cache_type"
+  "--k": "kv_cache_type_k"
+  "--v": "kv_cache_type_v"
+  "--parallel": "parallel"
+  "--threads": "threads"
+  "--arena": "arena"
+  "--vram-margin": "vram_reserve_mib"
+  "--prompt-cache": "prompt_cache"   # a file or folder
+  "--mtp": "draft_max"   # MTP drafts per step; the count is optional
+  "--mtp-model": "mtp"
+  "--draft-model": "draft_model"
+  "--spec-type": "spec_type"
+  "--tail-skip": "tail_skip"
+  "--jinja": "jinja"
+  "--chat-template": "chat_template"
+  "--mmproj": "mmproj"
+  "--lora": "lora"
 negations: {}
 fixed: {}
-value_types: {cache_ram: "int", ctx_size: "int"}
+value_types: {cache_ram: "int", ctx_size: "int", model_file: "path", use_gpu: "bool", backend: "string", device: "string", tensor_split: "string", kv_cache_type: "string", kv_cache_type_k: "string", kv_cache_type_v: "string", parallel: "int", threads: "int", arena: "bool", vram_reserve_mib: "string", prompt_cache: "path", draft_max: "int", mtp: "path", draft_model: "path", spec_type: "string", tail_skip: "int", jinja: "bool", chat_template: "path", mmproj: "path", lora: "path"}
 repeatable: []
-ignore: []
+ignore: ["--addr", "--no-webui", "--usage-log"]
 env_map: {}
 implies: {}
 
