@@ -616,13 +616,18 @@ before bundling.
   wall-clock cap, and its wall time is paused out of the planner clock so the reserved tail phases are not starved.
   Only cancellation of the run itself (interrupt / outer timeout) stops it. The `quick` profile has no P7 phase. The CI
   makes small-sample noise visible.
-- **Task-suite coverage (suite 1.8).** A task score is only comparable with a *full* task suite: the run's stored profile is
-  `standard` or `full` (the `quick` profile has no P7 phase, §1), every suite family has a publishable stored score
-  (`task_scores` row, server-graded from 1.3 on), and every family has at least the 8 items mandated above. A run from an older
-  client stopped by the hard cap (§10 step 5), an old quick run carrying a task score, or a run with a withheld/missing family is a *partial* suite:
-  its score stays on the submission page but is withheld from published task-score aggregates and Pareto task-error points.
-  No new metric is stored; the gate reads the already-stored profile, suite version, family count and family item counts. This
-  is a publishing rule, independent of the suite-minor filter already applied by the web.
+- **Published task score (suite 1.8, one definition from suite 2.0).** The published score is the unweighted mean of the
+  server-graded accuracy of every suite family. The client's own `correct` is never published, for any suite version. The score
+  is withheld, with a reason, unless the suite is complete: the stored profile is `standard` or `full`, every suite family has a
+  server grade, and every family has at least the 8 scored items mandated above. The reasons are `not_run` (no task results),
+  `partial_profile`, `incomplete` (a family did not run), `pending` (not graded yet), `ungraded` (the server could not verify a
+  family) and `too_few_items`. The run list, the run page, share cards, reports and the snapshot aggregates all use this rule.
+- **Uncertainty of a task score (suite 2.0).** A published score carries its number of scored items and a 95% interval: the
+  normal interval of the family mean, with each family's variance taken at `(correct + 2) / (n + 4)`. Repeated runs answer the same
+  items, so they do not narrow it. To compare two engines on the same model, quant and suite, use the paired difference over
+  the fixed items both answered (mean of the family differences, with half a discordant item on each side added so
+  identical answers do not give a zero-width interval). Two overlapping score intervals do not show that two engines are equal.
+- **Item count bound.** `tasks.summary[family].n` and `.errors` are at most 10000; a larger value fails schema validation.
 - **Harness errors are not wrong answers (suite 1.3).** HTTP errors, timeouts and truncated streams are excluded from the
   denominator and counted per family as `errors`. A family with no scorable item reports `accuracy: null` ("withheld"), never 0.
 - **Two-sided grading (suite 1.3).** An item can list forbidden strings next to the expected answer; it passes only when the

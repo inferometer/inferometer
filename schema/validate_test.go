@@ -118,6 +118,8 @@ func TestInvalid(t *testing.T) {
 		{"negative peak", func(r *Run) { r.Concurrency[0].PeakInFlight = ip(-1) }, "concurrency[0].peak_in_flight"},
 		{"negative other procs", func(r *Run) { r.Hardware.GPUs[0].OtherComputeProcesses = ip(-1) }, "hardware.gpus[0].other_compute_processes"},
 		{"accuracy with n=0", func(r *Run) { r.Tasks.Summary["x"] = TaskSummary{Accuracy: fp(0.5)} }, "tasks.summary.x.accuracy"},
+		{"task n over the cap", func(r *Run) { r.Tasks.Summary["x"] = TaskSummary{N: 1<<32 + 1, Correct: 100} }, "tasks.summary.x"},
+		{"task errors over the cap", func(r *Run) { r.Tasks.Summary["x"] = TaskSummary{Errors: 1 << 32} }, "tasks.summary.x"},
 		{"air > n", func(r *Run) { r.Tasks.Summary["x"] = TaskSummary{N: 2, Correct: 1, AnswerInReasoning: 3} }, "tasks.summary.x.answer_in_reasoning"},
 		{"template check pass > n", func(r *Run) {
 			r.Tasks.TemplateChecks = []TemplateCheck{{Structure: "system", N: 2, StructuredPass: 3}}

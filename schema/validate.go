@@ -30,6 +30,7 @@ const (
 	maxDepth     = 2_000_000
 	// MaxLogTail caps failure.log_tail in bytes.
 	MaxLogTail      = 8192
+	maxTaskItems    = 10000 // per family; far above any suite, and the server stores the count as int32
 	maxForbidden    = 64
 	maxForbiddenLen = 128
 )
@@ -550,6 +551,9 @@ func (r *Run) Validate() error {
 			f := "tasks.summary." + k
 			if s.N < 0 || s.Correct < 0 || s.Correct > s.N {
 				v.add(f, "need 0 <= correct <= n")
+			}
+			if s.N > maxTaskItems || s.Errors > maxTaskItems {
+				v.add(f, "at most %d items per family", maxTaskItems)
 			}
 			v.nonNeg(f+".errors", s.Errors, 0)
 			v.nonNeg(f+".answer_in_reasoning", s.AnswerInReasoning, 0)
