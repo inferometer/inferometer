@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -52,11 +53,19 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.URL, e.Status, e.Body)
+	// The path only: this text is stored in the run, and the host is the user's machine.
+	p := e.URL
+	if u, err := url.Parse(e.URL); err == nil && u.Host != "" {
+		p = u.Path
+	}
+	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, p, e.Status, e.Body)
 }
 
 func snippet(b []byte) string {
 	s := strings.TrimSpace(string(b))
+	if strings.HasPrefix(s, "<") { // a proxy's HTML error page, which often shows the visitor's IP address
+		return "(HTML error page)"
+	}
 	if len(s) > 300 {
 		s = s[:300] + "..."
 	}
