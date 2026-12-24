@@ -540,6 +540,37 @@ func ApplyModel(d *Doc, m *schema.ModelInfo) {
 	}
 }
 
+// RecordSize records the size the engine reports for its own model. A size the client read from the files stays.
+// Version 1.0 did not say whether weight_bytes includes the engram table and other parts, so it only counts from 1.1.
+func RecordSize(d *Doc, e *schema.ModelEvidence) bool {
+	if d == nil || !versionAtLeast(d.Version, 1, 1) {
+		return false
+	}
+	m := d.Model
+	if m.FileBytes > 0 && m.WeightBytes > m.FileBytes {
+		return false // the parts cannot be larger than the whole
+	}
+	engram := int64(0)
+	if m.Parts.Engram != nil {
+		engram = m.Parts.Engram.Bytes
+	}
+	return e.SetSize(m.WeightBytes, engram, m.FileName, "", schema.SizeSourceEngine)
+}
+
+// versionAtLeast compares the first two components; a missing minor is 0.
+func versionAtLeast(v string, major, minor int) bool {
+	got, ok := majorVersion(v)
+	if !ok || got != major {
+		return ok && got > major
+	}
+	p := strings.SplitN(strings.TrimSpace(v), ".", 3)
+	if len(p) < 2 {
+		return minor == 0
+	}
+	n, err := strconv.Atoi(p[1])
+	return err == nil && n >= minor
+}
+
 func hasRequiredGGUF(d *Doc) bool {
 	return d.Model.Architecture != "" && d.Model.WeightBytes > 0 &&
 		d.Model.ParamsTotal > 0 && d.Model.ParamsActive > 0

@@ -598,6 +598,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		attachTelemetry(run, teleStop())
 	}
 	size.apply(&run.Model.Evidence)
+	benchinfo.RecordSize(doc, &run.Model.Evidence)
 	// A sampler that never got a GPU reading records why (e.g. WSL2 with no sysfs card and no AMD
 	// tool), so the site can explain the empty GPU columns instead of saying "no signal".
 	if tw, ok := tele.(interface{ Warnings() []string }); ok {
