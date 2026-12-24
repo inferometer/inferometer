@@ -23,6 +23,7 @@ quants:
   - {format: "gguf", quant: "Q5_K_S", class: "5bit", bpw: 5.54}
   - {format: "gguf", quant: "Q5_0", class: "5bit", bpw: 5.5}
   - {format: "gguf", quant: "Q5_1", class: "5bit", bpw: 6.0}
+  - {format: "gguf", quant: "Q4_K_XL", class: "4bit", bpw: 5.0, note: "dynamic (unsloth) quant, a different and larger file than Q4_K_M; bpw approximate"}
   - {format: "gguf", quant: "Q4_K_M", class: "4bit", bpw: 4.85}
   - {format: "gguf", quant: "Q4_K_S", class: "4bit", bpw: 4.58}
   - {format: "gguf", quant: "Q4_0", class: "4bit", bpw: 4.5}

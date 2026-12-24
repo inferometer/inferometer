@@ -357,10 +357,10 @@ aliases:
   - {kind: "quant", alias: "f16", canonical: "F16"}
   - {kind: "quant", alias: "bf16", canonical: "BF16"}
   - {kind: "quant", alias: "mxfp4", canonical: "MXFP4"}
-  - {kind: "quant", alias: "Q4_K_XL", canonical: "Q4_K_M"}
-  - {kind: "quant", alias: "UD-Q4_K_XL", canonical: "Q4_K_M"}
-  - {kind: "quant", alias: "Q2_K_XL", canonical: "Q2_K"}
-  - {kind: "quant", alias: "UD-Q2_K_XL", canonical: "Q2_K"}
+  - {kind: "quant", alias: "Q4_K_XL", canonical: "Q4_K_XL"}
+  - {kind: "quant", alias: "UD-Q4_K_XL", canonical: "Q4_K_XL"}
+  - {kind: "quant", alias: "Q2_K_XL", canonical: "Q2_K_XL"}
+  - {kind: "quant", alias: "UD-Q2_K_XL", canonical: "Q2_K_XL"}
   # Unsloth UD-* (dynamic) quant prefixes: classify as their base quant type.
   - {kind: "quant", alias: "UD-Q4_K_M", canonical: "Q4_K_M"}
   - {kind: "quant", alias: "UD-Q3_K_M", canonical: "Q3_K_M"}
