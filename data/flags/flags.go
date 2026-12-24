@@ -4,6 +4,9 @@
 // Privacy: model paths are reduced to their basename (key "model_file"); secrets (api keys,
 // tokens, passwords), hosts and ports are never recorded; only an allow-list of environment
 // variables is kept.
+//
+// Two readers share one tokenizer and walk. Normalize fills engine.flags in a run. ParseLaunch (launch.go) lists the
+// settings of a stored command for the public launch list.
 package flags
 
 import (
@@ -205,40 +208,85 @@ func (st *state) set(key string, val any) {
 	}
 }
 
-func (st *state) env(tok string) {
-	name, val, _ := strings.Cut(tok, "=")
-	if key, ok := st.spec.EnvMap[name]; ok {
-		st.set(key, convert(st.spec.ValueTypes[key], val))
-		return
-	}
-	for _, p := range envKeepPref {
-		if strings.HasPrefix(name, p) && !secretRE.MatchString(name) && !hostRE.MatchString(name) {
-			st.extra["env:"+name] = val
-			return
-		}
+// env keeps an environment variable that is not in the spec when its name is on the allow-list.
+func (st *state) env(name, val string) {
+	if keepEnv(name) {
+		st.extra["env:"+name] = val
 	}
 }
 
-// Normalize turns a launch command line into canonical flags plus unknown (extra) flags.
-// Unrecognized valued flags go to extra under their name without leading dashes.
-func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra map[string]any) {
-	st := &state{spec: spec, flags: map[string]any{}, extra: map[string]any{}}
+func keepEnv(name string) bool {
+	for _, p := range envKeepPref {
+		if strings.HasPrefix(name, p) && !secretRE.MatchString(name) && !hostRE.MatchString(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// argKind says how the spec classified one flag or environment assignment.
+type argKind uint8
+
+const (
+	argUnknown argKind = iota // not in the spec
+	argMapped                 // flag_map or env_map: key is the canonical key
+	argOff                    // negation: sets key to false
+	argFixed                  // fixed: sets key to val, takes no value
+	argIgnored                // ignore list
+	argEnv                    // environment variable that is not in env_map
+)
+
+// arg is one flag of a command line with its value.
+type arg struct {
+	kind   argKind
+	flag   string // as typed, or the environment variable's name
+	key    string // canonical key, "" when unknown
+	val    string
+	hasVal bool
+}
+
+// dockerSwitches are the options of docker run that take no value.
+var dockerSwitches = map[string]bool{"--rm": true, "--init": true, "-d": true, "--detach": true, "-i": true, "--interactive": true,
+	"-t": true, "--tty": true, "-it": true, "-ti": true, "--privileged": true, "--read-only": true, "--no-healthcheck": true}
+
+// walk splits a command line into its flags. arg gets every flag and environment assignment in order; positional gets
+// each other word that is not a wrapper, launcher or interpreter, and whether a flag came before it. With mapFirst a
+// flag that is both mapped and ignored is mapped.
+func (spec EngineFlagSpec) walk(cmdline string, mapFirst bool, emit func(arg), positional func(tok string, afterFlag bool)) {
+	env := func(tok string) {
+		name, val, _ := strings.Cut(tok, "=")
+		if key, ok := spec.EnvMap[name]; ok {
+			emit(arg{kind: argMapped, flag: name, key: key, val: val, hasVal: true})
+			return
+		}
+		emit(arg{kind: argEnv, flag: name, val: val, hasVal: true})
+	}
 	toks := Tokenize(cmdline)
 	i := 0
 	// leading wrappers and VAR=value assignments
 	for ; i < len(toks); i++ {
 		t := toks[i]
-		switch {
-		case envRE.MatchString(t):
-			st.env(t)
-		case t == "env" || t == "sudo" || t == "exec":
-		default:
-			goto body
+		if envRE.MatchString(t) {
+			env(t)
+		} else if t != "env" && t != "sudo" && t != "exec" {
+			break
 		}
 	}
-body:
-	var model string
-	dashdash := false
+	// docker run [options] image: the options belong to docker, not to the engine
+	if i+1 < len(toks) && (binName(toks[i]) == "docker" || binName(toks[i]) == "podman") && toks[i+1] == "run" {
+		for i += 2; i < len(toks) && looksLikeFlag(toks[i]); i++ {
+			name, val, hasVal := strings.Cut(toks[i], "=")
+			if !hasVal && !dockerSwitches[name] && i+1 < len(toks) {
+				i++
+				val = toks[i]
+			}
+			if (name == "-e" || name == "--env") && envRE.MatchString(val) {
+				env(val)
+			}
+		}
+		i++ // the image
+	}
+	dashdash, seenFlag := false, false
 	for ; i < len(toks); i++ {
 		t := toks[i]
 		if !dashdash && t == "--" {
@@ -247,7 +295,7 @@ body:
 		}
 		if dashdash || !looksLikeFlag(t) {
 			if envRE.MatchString(t) && !strings.ContainsAny(t, "/\\") && !dashdash {
-				st.env(t) // env assignment after "env" or between wrappers
+				env(t) // env assignment after "env" or between wrappers
 				continue
 			}
 			if pythonRE.MatchString(binName(t)) {
@@ -256,81 +304,89 @@ body:
 				}
 				continue
 			}
-			if spec.Binaries[binName(t)] {
-				continue
-			}
-			if spec.PositionalModel && model == "" {
-				model = basename(t)
+			if !spec.Binaries[binName(t)] {
+				positional(t, seenFlag)
 			}
 			continue
 		}
-		name, val, hasVal := t, "", false
+		seenFlag = true
+		a := arg{flag: t}
 		if strings.HasPrefix(t, "--") {
-			if k, v, ok := strings.Cut(t, "="); ok {
-				name, val, hasVal = k, v, true
-			}
+			a.flag, a.val, a.hasVal = strings.Cut(t, "=")
 		}
-		// peek returns the next token as a value candidate.
-		next := func(always bool) (string, bool) {
-			if i+1 < len(toks) && (always || !looksLikeFlag(toks[i+1])) {
+		// next takes the following token as the value.
+		next := func(always bool) {
+			if !a.hasVal && i+1 < len(toks) && (always || !looksLikeFlag(toks[i+1])) {
 				i++
-				return toks[i], true
+				a.val, a.hasVal = toks[i], true
 			}
-			return "", false
 		}
+		mapped := spec.FlagMap[a.flag] != ""
 		switch {
-		case spec.Ignore[name]:
-			if !hasVal {
-				next(false)
-			}
-		case spec.Negations[name] != "":
-			st.set(spec.Negations[name], false)
-		case spec.Fixed[name] != "":
-			k, v, _ := strings.Cut(spec.Fixed[name], "=")
-			st.set(k, convert(spec.ValueTypes[k], v))
-		case spec.FlagMap[name] != "":
-			key := spec.FlagMap[name]
-			typ := spec.ValueTypes[key]
-			if typ == "bool" {
-				switch {
-				case hasVal:
-					st.set(key, convert(typ, val))
-				case i+1 < len(toks) && isBoolWord(toks[i+1]):
-					i++
-					st.set(key, convert(typ, toks[i]))
-				default:
-					st.set(key, true)
-				}
-				break
-			}
-			if !hasVal {
-				v, ok := next(true)
-				if !ok {
-					break
-				}
-				val = v
-			}
-			st.set(key, convert(typ, val))
-		default:
-			bare := strings.TrimLeft(name, "-")
-			if secretRE.MatchString(bare) {
-				if !hasVal {
+		case spec.Ignore[a.flag] && !(mapFirst && mapped):
+			a.kind = argIgnored
+			next(false)
+		case spec.Negations[a.flag] != "":
+			a.kind, a.key = argOff, spec.Negations[a.flag]
+		case spec.Fixed[a.flag] != "":
+			a.kind = argFixed
+			a.key, a.val, _ = strings.Cut(spec.Fixed[a.flag], "=")
+			a.hasVal = true
+		case mapped:
+			a.kind, a.key = argMapped, spec.FlagMap[a.flag]
+			switch spec.ValueTypes[a.key] {
+			case "bool":
+				if i+1 < len(toks) && isBoolWord(toks[i+1]) {
 					next(false)
 				}
-				break
+			case "int", "float":
+				next(false) // the number can be optional (rustingstrata --mtp [N]); "-1" is not a flag
+			default:
+				next(true)
 			}
-			if !hasVal {
-				if v, ok := next(false); ok {
-					val, hasVal = v, true
-				}
+		default:
+			next(false)
+		}
+		emit(a)
+	}
+}
+
+// Normalize turns a launch command line into canonical flags plus unknown (extra) flags.
+// Unrecognized valued flags go to extra under their name without leading dashes.
+func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra map[string]any) {
+	st := &state{spec: spec, flags: map[string]any{}, extra: map[string]any{}}
+	var model string
+	spec.walk(cmdline, false, func(a arg) {
+		typ := spec.ValueTypes[a.key]
+		switch a.kind {
+		case argEnv:
+			st.env(a.flag, a.val)
+		case argOff:
+			st.set(a.key, false)
+		case argFixed:
+			st.set(a.key, convert(typ, a.val))
+		case argMapped:
+			switch {
+			case a.hasVal:
+				st.set(a.key, convert(typ, a.val))
+			case typ == "bool" || typ == "int" || typ == "float":
+				st.set(a.key, true)
 			}
-			if hasVal {
-				st.extra[bare] = infer(val)
-			} else {
+		case argUnknown:
+			bare := strings.TrimLeft(a.flag, "-")
+			switch {
+			case secretRE.MatchString(bare):
+			case a.hasVal:
+				st.extra[bare] = infer(a.val)
+			default:
 				st.extra[bare] = true
 			}
 		}
-	}
+	}, func(tok string, _ bool) {
+		if spec.PositionalModel && model == "" {
+			model = basename(tok)
+		}
+	})
 	if model != "" {
 		if _, ok := st.flags["model_file"]; !ok {
 			st.flags["model_file"] = model

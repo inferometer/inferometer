@@ -14,7 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed gpus.yaml cpus.yaml models.yaml quant_classes.yaml aliases.yaml engines/*.yaml
+//go:embed gpus.yaml cpus.yaml models.yaml quant_classes.yaml aliases.yaml settings.yaml engines/*.yaml
 var files embed.FS
 
 // GPU mirrors gpu_models + gpu_pci_ids. Pointer fields are nil when not applicable/unknown
@@ -92,7 +92,7 @@ type Engine struct {
 	// Flag normalization (docs/BENCHMARK_SPEC.md §2.4).
 	Binaries        []string `yaml:"binaries"`         // launcher names skipped as positionals (llama-server, vllm, serve, ...)
 	PositionalModel bool     `yaml:"positional_model"` // first remaining positional is the model
-	// FlagMap maps every raw spelling (long and short aliases) to a canonical key.
+	// FlagMap maps every raw spelling (long and short aliases) to a canonical key. settings.yaml names the keys.
 	FlagMap map[string]string `yaml:"flag_map"`
 	// Negations: raw spelling that sets the canonical key to false (e.g. --no-mmap -> mmap).
 	Negations map[string]string `yaml:"negations"`
@@ -101,10 +101,12 @@ type Engine struct {
 	// ValueTypes: canonical key -> bool|int|float|string|path.
 	ValueTypes map[string]string `yaml:"value_types"`
 	// BoolStyle is documentation of how booleans are expressed on this engine.
-	BoolStyle  string            `yaml:"bool_style"`
-	Repeatable []string          `yaml:"repeatable"` // canonical keys collected into lists
-	Ignore     []string          `yaml:"ignore"`     // raw flags dropped (value consumed): host, port, secrets
-	EnvMap     map[string]string `yaml:"env_map"`    // env var -> canonical key
+	BoolStyle  string   `yaml:"bool_style"`
+	Repeatable []string `yaml:"repeatable"` // canonical keys collected into lists
+	// Ignore lists raw flags that never reach engine.flags (value consumed): host, port, secrets. A flag that is also in
+	// FlagMap still counts as a launch setting, with its value hidden (flags.ParseLaunch).
+	Ignore []string          `yaml:"ignore"`
+	EnvMap map[string]string `yaml:"env_map"` // env var -> canonical key
 	// Implies: if canonical key (left) is present, set key (right) to true.
 	Implies map[string]string `yaml:"implies"`
 }
@@ -161,6 +163,21 @@ type Alias struct {
 	Canonical string `yaml:"canonical"`
 }
 
+// LaunchSetting is the plain-language description of one canonical launch setting (settings.yaml).
+type LaunchSetting struct {
+	Label     string `yaml:"label"`
+	Group     string `yaml:"group"`      // compute | context | memory | caching | drafting | output
+	GPUChoice bool   `yaml:"gpu_choice"` // only says which GPU to use
+	Skip      bool   `yaml:"skip"`       // parsed, but not a setting that affects inference
+}
+
+// Settings is settings.yaml.
+type Settings struct {
+	ByKey       map[string]LaunchSetting `yaml:"settings"`     // canonical key -> description
+	IgnoreFlags []string                 `yaml:"ignore_flags"` // flags without dashes that are never settings, on any engine
+	PublicWords []string                 `yaml:"public_words"` // the only words a published setting value may contain
+}
+
 // Catalog is the whole embedded dataset.
 type Catalog struct {
 	GPUs    []GPU
@@ -169,6 +186,8 @@ type Catalog struct {
 	Models  []BaseModel
 	Quants  QuantCatalog
 	Aliases []Alias
+	// Settings names the canonical launch settings of the engines.
+	Settings Settings
 }
 
 func decode(name string, out any) error {
@@ -199,7 +218,7 @@ func Load() (*Catalog, error) {
 	var af struct {
 		Aliases []Alias `yaml:"aliases"`
 	}
-	for name, out := range map[string]any{"gpus.yaml": &gf, "cpus.yaml": &cf, "models.yaml": &mf, "aliases.yaml": &af, "quant_classes.yaml": &c.Quants} {
+	for name, out := range map[string]any{"gpus.yaml": &gf, "cpus.yaml": &cf, "models.yaml": &mf, "aliases.yaml": &af, "quant_classes.yaml": &c.Quants, "settings.yaml": &c.Settings} {
 		if err := decode(name, out); err != nil {
 			return nil, err
 		}

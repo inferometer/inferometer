@@ -7,6 +7,11 @@ registers one adapter per profile (name = `engine`), so supporting a new OpenAI-
 (`client/internal/adapters/ollama.go`, `vllm.go`). The built-in fallback `generic` is a Go-literal profile.
 Schema types: `data/catalog.go` (`API`); validation: `data/validate.go` (`validateAPI`).
 
+Every canonical name used in `flag_map`, `negations`, `fixed` and `env_map` needs an entry in `../settings.yaml` with its
+plain-language label; `make test` fails without it. The website shows launch settings under those names. `ignore` keeps a flag
+out of `engine.flags`; a flag that is in both `ignore` and `flag_map` (such as `--lora`) still shows as a launch setting, without
+its value.
+
 Mark anything not checked against a real server with `# verify`.
 
 ## JSON paths

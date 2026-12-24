@@ -31,6 +31,8 @@ flag_map:
   "--moecpu": "n_cpu_moe"
   "--overridetensors": "override_tensor"
   "--usecpu": "use_cpu"
+  "--mmproj": "mmproj"
+  "--config": "config_file"
 negations:
   "--nommap": "mmap"
   "--noflashattention": "flash_attn"
@@ -41,9 +43,9 @@ fixed:
   # Use the model's own chat template (llama.cpp-compatible). Without it KoboldCpp applies its
   # built-in template, which ignores chat_template_kwargs.enable_thinking=false (BENCHMARK_SPEC §8.3).
   "--jinja": "jinja=true"
-value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", flash_attn: "bool", kv_cache_quant: "int", threads: "int", threads_batch: "int", batch: "int", mlock: "bool", parallel: "int", tensor_split: "string", draft_model: "path", draft_gpu_layers: "int", n_cpu_moe: "int", override_tensor: "string", use_cpu: "bool", mmap: "bool", backend: "string", jinja: "bool"}
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", flash_attn: "bool", kv_cache_quant: "int", threads: "int", threads_batch: "int", batch: "int", mlock: "bool", parallel: "int", tensor_split: "string", draft_model: "path", draft_gpu_layers: "int", n_cpu_moe: "int", override_tensor: "string", use_cpu: "bool", mmap: "bool", backend: "string", jinja: "bool", mmproj: "path", config_file: "path"}
 repeatable: ["override_tensor"]
-ignore: ["--host", "--port", "--password", "--config", "--sdmodel", "--whispermodel", "--ttsmodel", "--embeddingsmodel", "--mmproj"]
+ignore: ["--host", "--port", "--password", "--config", "--sdmodel", "--whispermodel", "--ttsmodel", "--embeddingsmodel", "--mmproj", "--skiplauncher", "--quiet"]
 env_map: {}
 implies: {draft_model: "spec_decoding"}
 

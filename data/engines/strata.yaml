@@ -17,11 +17,37 @@ flag_map:
   "--prompt-cache": "prompt_cache"
   "--conversation-cache-slots": "conversation_cache_slots"
   "--max-context": "ctx_size"
+  "--model": "model_file"
+  "--ctx": "ctx_size"   # strata-serve wrapper
+  "--context": "ctx_size"   # strata launch
+  "--kv": "kv_cache_type"
+  "--threads": "threads"
+  "--vram-reserve-mib": "vram_reserve_mib"
+  "--expert-profile": "expert_profile"
+  "--prompt-cache-every": "prompt_cache_every"
+  "--conversation-cache-mib": "conversation_cache_mib"
+  "--conversation-cache-min-free-mib": "conversation_cache_min_free_mib"
+  "--layer-split": "layer_split"
+  "--batch": "parallel"
+  "--vision": "vision"
+  "--mmproj": "mmproj"
+  "--mtp": "mtp"   # a draft head file; deploy/runner-strata passes a count
+  "--spec": "draft_max"
+  "--spec-min-p": "draft_p_min"
+  "--suffix-draft": "suffix_draft"
+  "--prefill": "prefill_chunk"
+  "--expert-cache": "expert_cache"
+  "--mmap-experts": "mmap_experts"
+  "--resident-budget-gib": "resident_budget_gib"
+  "--ple": "ngram_table"
+  "--ple-io": "ngram_table_io"
+  "--tune": "launcher_tune"
+  "--set": "launcher_override"
 negations: {}
 fixed: {}
-value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int"}
-repeatable: []
-ignore: []
+value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int", model_file: "path", kv_cache_type: "string", threads: "int", vram_reserve_mib: "int", expert_profile: "path", prompt_cache_every: "int", conversation_cache_mib: "string", conversation_cache_min_free_mib: "int", layer_split: "string", parallel: "int", vision: "bool", mmproj: "path", mtp: "path", draft_max: "int", draft_p_min: "float", suffix_draft: "int", prefill_chunk: "string", expert_cache: "string", mmap_experts: "bool", resident_budget_gib: "int", ngram_table: "string", ngram_table_io: "string", launcher_tune: "string", launcher_override: "string"}
+repeatable: ["launcher_override"]
+ignore: ["--port"]
 env_map: {}
 implies: {}
 

@@ -1,0 +1,213 @@
+# Plain-language names for the canonical launch settings: the values of flag_map, negations, fixed and env_map in
+# engines/*.yaml, so one name covers every engine's spelling (-c, --ctx, --max-model-len -> ctx_size).
+# The website reads them through launches.json (inferometer-backend docs/DATA_MODEL.md §3).
+#
+# label:      what the setting is, in a few words.
+# group:      compute | context | memory | caching | drafting | output.
+# gpu_choice: true when the setting only says which GPU to use. On a one-GPU run it is not a setting that can differ.
+# skip:       true when the setting does not affect inference, or says what is measured rather than how
+#             (model file, names, web UI). It is parsed but never shown as a launch setting.
+#
+# Do not list engine flags here: a flag gets its canonical name in engines/<engine>.yaml.
+settings:
+  # context
+  ctx_size: {label: "Context size", group: context}
+  kv_cache_type: {label: "KV cache type", group: context}
+  kv_cache_type_k: {label: "KV cache type (keys)", group: context}
+  kv_cache_type_v: {label: "KV cache type (values)", group: context}
+  kv_cache_dtype: {label: "KV cache type", group: context}
+  kv_cache_quant: {label: "KV cache quantization", group: context}
+  kv_offload: {label: "KV cache on the GPU", group: context}
+  kv_whole: {label: "Whole KV cache allocated at start", group: context}
+  kv_unified: {label: "KV cache shared by all slots", group: context}
+  swa_full: {label: "Full-size sliding-window cache", group: context}
+  rope_scaling: {label: "RoPE scaling", group: context}
+  rope_freq_scale: {label: "RoPE frequency scale", group: context}
+  block_size: {label: "KV block size", group: context}
+  num_gpu_blocks_override: {label: "KV blocks on the GPU", group: context}
+
+  # memory placement
+  gpu_layers: {label: "GPU layers", group: memory}
+  auto_fit: {label: "Fit to VRAM automatically", group: memory}
+  auto_fit_margin: {label: "VRAM kept free by auto fit", group: memory}
+  allow_overcommit: {label: "VRAM overcommit", group: memory}
+  lazy_mode: {label: "Read some tensors on demand", group: memory}
+  mmap: {label: "Memory-map the model", group: memory}
+  mlock: {label: "Lock the model in RAM", group: memory}
+  override_tensor: {label: "Tensor placement", group: memory}
+  cpu_moe_offload: {label: "All experts on the CPU", group: memory}
+  n_cpu_moe: {label: "Layers with experts on the CPU", group: memory}
+  cpu_offload_gb: {label: "Weights offloaded to RAM", group: memory}
+  swap_space: {label: "RAM swap space", group: memory}
+  gpu_memory_utilization: {label: "Share of VRAM to use", group: memory}
+  mem_fraction_static: {label: "Share of VRAM for weights and KV cache", group: memory}
+  vram_reserve_mib: {label: "VRAM kept free", group: memory}
+  expert_cache: {label: "Experts cached in VRAM", group: memory}
+  expert_profile: {label: "Expert placement profile", group: memory}
+  expert_swaps: {label: "Expert swapping", group: memory}
+  expert_gpu: {label: "Experts on a second GPU", group: memory}
+  expert_gpu_reserve_mib: {label: "VRAM kept free on the expert GPU", group: memory}
+  ram_experts_mib: {label: "RAM for experts", group: memory}
+  resident_budget_gib: {label: "RAM budget for experts", group: memory}
+  mmap_experts: {label: "Memory-map the experts", group: memory}
+  arena: {label: "Copy the model into RAM", group: memory}
+  ngram_table: {label: "N-gram table type", group: memory}
+  ngram_table_io: {label: "Where the n-gram table is read from", group: memory}
+  split_mode: {label: "How the model is split over GPUs", group: memory}
+  tensor_split: {label: "Share of the model per GPU", group: memory}
+  gpu_split_auto: {label: "Split over GPUs automatically", group: memory}
+  layer_split: {label: "Layers per GPU", group: memory}
+
+  # compute
+  backend: {label: "Backend", group: compute}
+  use_gpu: {label: "Run on the GPU", group: compute}
+  use_cpu: {label: "Run on the CPU", group: compute}
+  gpu_backend: {label: "GPU vendor", group: compute, gpu_choice: true}
+  device: {label: "GPU selection", group: compute, gpu_choice: true}
+  main_gpu: {label: "Main GPU", group: compute, gpu_choice: true}
+  "env:CUDA_VISIBLE_DEVICES": {label: "Visible GPUs", group: compute, gpu_choice: true}
+  "env:HIP_VISIBLE_DEVICES": {label: "Visible GPUs", group: compute, gpu_choice: true}
+  "env:ROCR_VISIBLE_DEVICES": {label: "Visible GPUs", group: compute, gpu_choice: true}
+  "env:GGML_VK_VISIBLE_DEVICES": {label: "Visible GPUs", group: compute, gpu_choice: true}
+  threads: {label: "CPU threads", group: compute}
+  threads_batch: {label: "CPU threads for prompts", group: compute}
+  numa: {label: "NUMA placement", group: compute}
+  pin_workers: {label: "CPU pinning", group: compute}
+  flash_attn: {label: "Flash attention", group: compute}
+  attention_backend: {label: "Attention backend", group: compute}
+  attn_max_batch: {label: "Attention batch limit", group: compute}
+  attn_requant: {label: "Attention weights requantized", group: compute}
+  mla: {label: "MLA attention mode", group: compute}
+  loop_bf16: {label: "BF16 loop", group: compute}
+  prompt_int8: {label: "INT8 prompt pass", group: compute}
+  tail_skip: {label: "Skip low-ranked experts", group: compute}
+  batch: {label: "Batch size", group: compute}
+  ubatch: {label: "Physical batch size", group: compute}
+  prefill_chunk: {label: "Prompt chunk size", group: compute}
+  chunked_prefill: {label: "Chunked prefill", group: compute}
+  chunked_prefill_size: {label: "Prompt chunk size", group: compute}
+  max_num_batched_tokens: {label: "Tokens per batch", group: compute}
+  parallel: {label: "Parallel slots", group: compute}
+  max_num_seqs: {label: "Requests at once", group: compute}
+  prompt_concurrency: {label: "Prompts at once", group: compute}
+  max_queue: {label: "Request queue limit", group: compute}
+  cont_batching: {label: "Continuous batching", group: compute}
+  tensor_parallel: {label: "GPUs per layer (tensor parallel)", group: compute}
+  pipeline_parallel: {label: "GPUs in a pipeline", group: compute}
+  data_parallel: {label: "Model copies (data parallel)", group: compute}
+  enable_expert_parallel: {label: "Expert parallel", group: compute}
+  enable_ep: {label: "Expert parallel", group: compute}
+  dtype: {label: "Weight type", group: compute}
+  quantization: {label: "Quantization method", group: compute}
+  enforce_eager: {label: "Eager mode (no graph capture)", group: compute}
+  enable_torch_compile: {label: "torch.compile", group: compute}
+  run_time_repack: {label: "Repack weights at load", group: compute}
+  fused_moe: {label: "Fused MoE", group: compute}
+  grouped_expert_routing: {label: "Grouped expert routing", group: compute}
+  smart_expert_reduction: {label: "Smart expert reduction", group: compute}
+  launcher_override: {label: "Launcher override", group: compute}
+  launcher_tune: {label: "Launcher tuning", group: compute}
+
+  # caching
+  cache_ram: {label: "Prompt cache in RAM", group: caching}
+  prompt_cache: {label: "Prompt cache", group: caching}
+  prompt_cache_every: {label: "Prompt cache interval", group: caching}
+  prompt_cache_size: {label: "Prompt cache entries", group: caching}
+  prompt_cache_bytes: {label: "Prompt cache size", group: caching}
+  conversation_cache_slots: {label: "Conversation cache", group: caching}
+  conversation_cache_mib: {label: "Conversation cache size", group: caching}
+  conversation_cache_min_free_mib: {label: "RAM kept free by the conversation cache", group: caching}
+  cache_size: {label: "KV cache tokens", group: caching}
+  prefix_caching: {label: "Prefix caching", group: caching}
+
+  # drafting (speculative decoding)
+  spec_decoding: {label: "Drafting", group: drafting}
+  spec_type: {label: "Draft method", group: drafting}
+  spec_method: {label: "Draft method", group: drafting}
+  speculative_config: {label: "Drafting setup", group: drafting}
+  draft_model: {label: "Draft model", group: drafting}
+  draft_max: {label: "Draft length", group: drafting}
+  draft_min: {label: "Shortest draft", group: drafting}
+  draft_p_min: {label: "Draft confidence limit", group: drafting}
+  draft_gpu_layers: {label: "Draft model GPU layers", group: drafting}
+  mtp: {label: "MTP draft head", group: drafting}
+  suffix_draft: {label: "Suffix draft", group: drafting}
+  lookup_cache: {label: "Lookup cache", group: drafting}
+
+  # output: what the model is asked to do
+  jinja: {label: "Model's own chat template", group: output}
+  chat_template: {label: "Custom chat template", group: output}
+  reasoning: {label: "Reasoning", group: output}
+  min_p: {label: "Min-p sampling", group: output}
+  vision: {label: "Image input", group: output}
+  mmproj: {label: "Image projector", group: output}
+  lora: {label: "LoRA adapter", group: output}
+  config_file: {label: "Settings file", group: output}
+
+  # not settings
+  model_file: {label: "Model file", group: output, skip: true}
+  identifier: {label: "Model name", group: output, skip: true}
+  format: {label: "Output format", group: output, skip: true}
+  verbose: {label: "Verbose output", group: output, skip: true}
+  max_tokens: {label: "Reply length limit", group: output, skip: true}
+  seed: {label: "Random seed", group: output, skip: true}
+  ttl: {label: "Unload after", group: output, skip: true}
+  keep_alive: {label: "Unload after", group: output, skip: true}
+  warmup: {label: "Warm-up at start", group: output, skip: true}
+
+# Flags of any engine, without their dashes, that never are settings: where the server listens, names, logs, web pages
+# and the model's own files. A flag that an engine file maps is decided by the mapped name above instead.
+ignore_flags:
+  - model
+  - m
+  - model-path
+  - native
+  - native-dense-gguf
+  - pack
+  - ple-gguf
+  - shard
+  - family
+  - alias
+  - a
+  - name
+  - served-model-name
+  - host
+  - port
+  - addr
+  - listen
+  - access
+  - engine
+  - serve
+  - server
+  - api-key
+  - usage-log
+  - log-file
+  - log-disable
+  - no-webui
+  - webui
+  - ui
+  - no-ui
+  - skiplauncher
+  - nobrowser
+  - quiet
+  - verbose
+  - v
+  - metrics
+  - slots
+  - max-tokens
+  - seed
+  - no-warmup
+  - trust-remote-code
+
+# The only words, in lower case, that a published setting value may contain, next to numbers, data types (q8_0, bf16) and
+# device names (CUDA0). Any other value is shown as "file" or "hidden", so a name or a password can't get out through a
+# launch command. Add engine option words here when a useful value shows as "hidden".
+public_words: [auto, none, "on", "off", "true", "false", all, max, min, dynamic, default, skip, quick, full, lazy,
+  cpu, gpu, cuda, rocm, hip, vulkan, metal, sycl, opencl, musa, cann, nvidia, amd, intel, apple, disable,
+  ram, vram, disk, ssd, mmap, layer, layers, row, tensor, split, k, m, s, l, n, p, nl, xs, xxs, h, a, b, kv,
+  half, float, awq, gptq, bitsandbytes, gguf, exl2, exl3, compressed, tensors,
+  flashinfer, xformers, eager, sdpa, flash, attention, torch, native, fa3, triton,
+  mtp, suffix, ngram, simple, map, mod, cache, draft, eagle, eagle3, dflash, medusa, nextn, lookup, spec, dspark,
+  linear, yarn, longrope, distribute, isolate, numactl,
+  exps, exp, ffn, attn, blk, weight, bias, per, token, embd, output, up, down, gate, norm,
+  strata, poly, "no", chunk, prefill, reserve, mib, gib, resident, deepseek, low, medium, high]

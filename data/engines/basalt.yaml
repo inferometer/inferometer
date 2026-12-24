@@ -11,12 +11,17 @@ install: null
 binaries: []
 positional_model: false
 bool_style: ""
-flag_map: {}
+flag_map:   # spellings seen in submitted `basalt serve` commands
+  "--model": "model_file"
+  "--max-context": "ctx_size"
+  "--mtp": "mtp"
+  "--gpu": "device"
+  "--gpu-mode": "split_mode"
 negations: {}
 fixed: {}
-value_types: {}
+value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string"}
 repeatable: []
-ignore: []
+ignore: ["--host", "--port", "--alias"]
 env_map: {}
 implies: {}
 
