@@ -219,12 +219,22 @@ func (r *ReleaseResolver) apiGet(ctx context.Context, p string, v any) error {
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: status %d: %s", u, resp.StatusCode, tail(string(b), 300))
+		return fmt.Errorf("GET %s: %s", u, githubStatus(resp))
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		return fmt.Errorf("GET %s: %w", u, err)
 	}
 	return nil
+}
+
+// githubStatus describes a failed API response with fixed text. The response body must never be used: GitHub's
+// rate-limit message contains the caller's public IP address, and this error is stored in the run.
+func githubStatus(resp *http.Response) string {
+	if resp.StatusCode == http.StatusTooManyRequests ||
+		resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "") {
+		return fmt.Sprintf("github rate limited (%d)", resp.StatusCode)
+	}
+	return fmt.Sprintf("github returned status %d", resp.StatusCode)
 }
 
 // latestRelease returns the newest non-prerelease, non-draft release. Results are cached per repo

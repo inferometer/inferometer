@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/manifest"
+	"github.com/inferometer/inferometer/schema/redact"
 )
 
 // Installed describes an engine ready to launch.
@@ -235,7 +236,8 @@ func (in *Installer) installRelease(ctx context.Context, e *manifest.Engine) (*I
 			return inst, nil
 		}
 	}
-	reason := fmt.Sprintf("latest release for %s could not be used: %v; using pinned %s", e.Install.Repo, err, e.Install.Pin)
+	// The reason is stored in the run. A network error can name the local DNS server or a proxy.
+	reason := redact.String(fmt.Sprintf("latest release for %s could not be used: %v; using pinned %s", e.Install.Repo, err, e.Install.Pin))
 	pinned := in.pinnedPlan(e, manifest.ChannelLatest)
 	if pinned == nil {
 		in.recordResolution(e.ID, &ReleaseResolution{Channel: manifest.ChannelLatest, Repo: e.Install.Repo,

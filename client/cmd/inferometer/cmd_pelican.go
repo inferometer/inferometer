@@ -5,6 +5,7 @@ package main
 // the difference between "fast decode" and "actually finishes the drawing", especially for thinking models.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -35,6 +36,7 @@ type pelicanOpts struct {
 	maxTokens, seed                                int
 	temperature                                    float64
 	disableThinking, jsonOut, upload, ramOffload   bool
+	yes                                            bool
 	timeout                                        time.Duration
 }
 
@@ -73,11 +75,10 @@ func pelicanCmd() *cobra.Command {
 		Long: "A separate canary, not a ranking run: detects the engine/model/hardware, asks for one fixed SVG, and\n" +
 			"reports wall-clock draw time, TTFT, completion tokens and decode tok/s. Thinking models are measured with\n" +
 			"thinking enabled by default; use --disable-thinking to compare. The report is written locally; --upload\n" +
-			"also submits it as a pelican-mode run and creates its gallery entry.",
+			"also submits it as a pelican-mode run and creates its gallery entry, after a preview and a confirmation\n" +
+			"(--yes skips the question).",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), o.timeout)
-			defer cancel()
-			return runPelican(ctx, cmd.OutOrStdout(), o)
+			return runPelican(cmd.Context(), bufio.NewReader(cmd.InOrStdin()), cmd.OutOrStdout(), o)
 		},
 	}
 	f := cmd.Flags()
@@ -94,9 +95,7 @@ func pelicanCmd() *cobra.Command {
 	f.StringVar(&o.out, "out", o.out, "where to write the pelican report JSON")
 	f.BoolVar(&o.jsonOut, "json", false, "print the full report JSON instead of the summary")
 	f.BoolVar(&o.upload, "upload", false, "submit the canary as a pelican-mode run and create its gallery entry")
-	// Pelican never prompts for upload, but scripts share flags with `run`; accept --yes so a
-	// combined command line does not fail on it.
-	f.BoolVar(new(bool), "yes", false, "accepted for symmetry with run; pelican upload does not prompt")
+	f.BoolVar(&o.yes, "yes", false, "with --upload: upload after the preview without asking")
 	f.StringVar(&o.server, "server", "", "Inferometer API base URL for --upload (default: the public server)")
 	f.StringVar(&o.baseModel, "base-model", "", "canonical model name/display for engines that do not report GGUF metadata")
 	f.StringVar(&o.quant, "quant", "", "quant label for engines that do not report GGUF metadata (requires --base-model)")
@@ -109,7 +108,10 @@ func pelicanCmd() *cobra.Command {
 
 func init() { rootCmd.AddCommand(pelicanCmd()) }
 
-func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
+func runPelican(parent context.Context, in *bufio.Reader, w io.Writer, o pelicanOpts) error {
+	// The cap is for the draw. The upload question may wait longer than that.
+	ctx, cancel := context.WithTimeout(parent, o.timeout)
+	defer cancel()
 	endpoint := strings.TrimRight(strings.TrimSpace(o.endpoint), "/")
 	if endpoint == "" {
 		return fmt.Errorf("--endpoint is required")
@@ -237,7 +239,7 @@ func runPelican(ctx context.Context, w io.Writer, o pelicanOpts) error {
 		if o.jsonOut {
 			uw = os.Stderr
 		}
-		if err := uploadPelican(ctx, uw, o, report, start); err != nil {
+		if err := uploadPelican(parent, in, uw, o, report, start); err != nil {
 			return err
 		}
 	}
@@ -282,10 +284,25 @@ func pelicanRun(report pelicanReport, o pelicanOpts, started time.Time) *schema.
 	}
 }
 
-func uploadPelican(ctx context.Context, w io.Writer, o pelicanOpts, report pelicanReport, started time.Time) error {
+// uploadPelican scrubs, previews, confirms and uploads the canary, like uploadRun does for a run.
+func uploadPelican(ctx context.Context, in *bufio.Reader, w io.Writer, o pelicanOpts, report pelicanReport, started time.Time) error {
 	server := serverURL(o.server)
-	c := &upload.Client{Server: server}
-	res, err := c.Upload(ctx, pelicanRun(report, o, started), nil)
+	c := &upload.Client{Server: server, Scrub: scrubOptions(o.endpoint)}
+	clean, err := c.Prepare(pelicanRun(report, o, started))
+	if err != nil {
+		return err
+	}
+	if _, err := upload.Check(clean); err != nil {
+		return fmt.Errorf("pelican: %w", err)
+	}
+	if err := showPreview(w, clean, -1, false); err != nil {
+		return err
+	}
+	if !confirmUpload(in, w, server, o.yes) {
+		fmt.Fprintln(w, "Upload cancelled; nothing was sent. To upload without this question, add --yes.")
+		return nil
+	}
+	res, err := c.Upload(ctx, clean, nil)
 	if err != nil {
 		return fmt.Errorf("uploading pelican: %w", err)
 	}

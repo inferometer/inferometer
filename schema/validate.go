@@ -25,9 +25,10 @@ var (
 )
 
 const (
-	maxTokPerSec    = 1e7
-	maxDepth        = 2_000_000
-	maxLogTail      = 8192
+	maxTokPerSec = 1e7
+	maxDepth     = 2_000_000
+	// MaxLogTail caps failure.log_tail in bytes.
+	MaxLogTail      = 8192
 	maxTaskItems    = 10000 // per family; far above any suite, and the server stores the count as int32
 	maxForbidden    = 64
 	maxForbiddenLen = 128
@@ -615,8 +616,8 @@ func (r *Run) Validate() error {
 			// Curation-only: a client cannot excuse its own failure from support/reliability verdicts.
 			v.add("failure.class", "harness_error is assigned by server-side curation, not by clients")
 		}
-		if len(r.Failure.LogTail) > maxLogTail {
-			v.add("failure.log_tail", "exceeds %d bytes", maxLogTail)
+		if len(r.Failure.LogTail) > MaxLogTail {
+			v.add("failure.log_tail", "exceeds %d bytes", MaxLogTail)
 		}
 	}
 

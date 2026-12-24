@@ -446,3 +446,39 @@ func ExampleReleaseResolver() {
 	fmt.Println("engine channel latest resolves a GitHub release at install time")
 	// Output: engine channel latest resolves a GitHub release at install time
 }
+
+// GitHub's rate-limit body names the caller's public IP address. It must not reach the recorded reason.
+func TestFallbackReasonNeverContainsTheResponseBody(t *testing.T) {
+	for _, c := range []struct {
+		status    int
+		remaining string
+		want      string
+	}{
+		{http.StatusForbidden, "0", "github rate limited (403)"},
+		{http.StatusTooManyRequests, "", "github rate limited (429)"},
+		{http.StatusForbidden, "", "github returned status 403"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c.remaining != "" {
+				w.Header().Set("X-RateLimit-Remaining", c.remaining)
+			}
+			w.WriteHeader(c.status)
+			fmt.Fprint(w, `{"message":"API rate limit exceeded for 203.0.113.7. (But here's the good news"}`)
+		}))
+		in := &Installer{CacheDir: t.TempDir(), Platform: "linux-amd64", HTTP: srv.Client(), APIBase: srv.URL, DownloadBase: srv.URL, DefaultChannel: manifest.ChannelLatest}
+		_, _ = in.Install(context.Background(), fakeEngine(srv.URL))
+		srv.Close()
+		res := in.Resolution("fake")
+		if res == nil {
+			t.Fatal("no resolution recorded")
+		}
+		for _, s := range []string{res.FallbackReason, res.Error} {
+			if strings.Contains(s, "203.0.113") || strings.Contains(s, "good news") {
+				t.Errorf("status %d: the response body was recorded: %q", c.status, s)
+			}
+		}
+		if !strings.Contains(res.FallbackReason, c.want) {
+			t.Errorf("status %d: reason %q lacks %q", c.status, res.FallbackReason, c.want)
+		}
+	}
+}
