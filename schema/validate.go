@@ -20,7 +20,8 @@ import (
 var (
 	ValidModes          = []Mode{ModeRun, ModeCompare, ModePelican}
 	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning, ProfilePelican}
-	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted}
+	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached}
+	ValidDepthStops     = []string{StopServerContext, StopModelContext, StopRestricted, StopSlowPrefill, StopSafetyCeiling, StopMemory, StopNotReached, StopError}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
 
@@ -31,6 +32,9 @@ const (
 	maxForbidden    = 64
 	maxForbiddenLen = 128
 )
+
+// MinDepthReached is the smallest share of a nominal depth that still counts as a measurement at it.
+const MinDepthReached = 0.9
 
 var (
 	buildHashRe   = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -332,6 +336,9 @@ func (r *Run) Validate() error {
 		if g.ParamsActive < 0 || g.ParamsActive > g.ParamsTotal {
 			v.add("model.evidence.gguf.params_active", "must be within 0..params_total")
 		}
+		if g.KVBytesPerToken < 0 || g.KVSlidingBytesPerToken < 0 || g.KVSlidingWindow < 0 {
+			v.add("model.evidence.gguf.kv_bytes_per_token", "KV geometry must not be negative")
+		}
 		if g.BlockCount < 0 {
 			v.add("model.evidence.gguf.block_count", "must not be negative")
 		}
@@ -344,8 +351,21 @@ func (r *Run) Validate() error {
 			v.add(f+".test", "required")
 		}
 		v.nonNeg(f+".depth", p.Depth, maxDepth)
+		v.nonNeg(f+".depth_actual", p.DepthActual, maxDepth*2)
 		v.nonNeg(f+".prompt_tokens", p.PromptTokens, maxDepth*2)
 		v.nonNeg(f+".gen_tokens", p.GenTokens, maxDepth)
+		if p.DepthActual > 0 && float64(p.DepthActual) < MinDepthReached*float64(p.Depth) {
+			v.add(f+".depth_actual", "%d tokens is not a measurement at depth %d", p.DepthActual, p.Depth)
+		}
+		if iv := p.PrefillInterval; iv != nil {
+			v.nonNeg(f+".prefill_interval.from_tokens", iv.FromTokens, maxDepth*2)
+			v.nonNeg(f+".prefill_interval.to_tokens", iv.ToTokens, maxDepth*2)
+			v.num(f+".prefill_interval.seconds", iv.Seconds, 0)
+			v.num(f+".prefill_interval.pp", iv.PP, maxTokPerSec)
+			if iv.ToTokens <= iv.FromTokens {
+				v.add(f+".prefill_interval", "to_tokens must exceed from_tokens")
+			}
+		}
 		v.nonNeg(f+".concurrency", p.Concurrency, 100000)
 		v.stat(f+".pp", p.PP)
 		v.stat(f+".tg", p.TG)
@@ -430,7 +450,16 @@ func (r *Run) Validate() error {
 		f := fmt.Sprintf("depth_plan[%d]", i)
 		v.nonNeg(f+".depth", p.Depth, maxDepth)
 		v.num(f+".est_gb", p.EstGB, 0)
+		v.nonNeg(f+".prompt_tokens", p.PromptTokens, maxDepth*2)
+		v.num(f+".predicted_s", p.PredictedS, 0)
 		planDecision(v, f, p.Decision, p.Reason)
+	}
+	if s := r.DepthStop; s != nil {
+		if !inStrings(ValidDepthStops, s.Reason) {
+			v.add("depth_stop.reason", "unknown reason %q", s.Reason)
+		}
+		v.nonNeg("depth_stop.depth", s.Depth, maxDepth)
+		v.nonNeg("depth_stop.set_context", s.SetContext, maxDepth)
 	}
 	for i, s := range r.Scenarios {
 		f := fmt.Sprintf("scenarios[%d]", i)
@@ -781,6 +810,15 @@ func (p *Provenance) validate(v *validator) {
 					v.add(fmt.Sprintf("provenance.manifest.engine.assets[%d].sha256", i), "must be 64 lowercase hex chars (sha256)")
 				}
 			}
+		}
+	}
+	if lc := p.LaunchContext; lc != nil {
+		v.nonNeg("provenance.launch_context.tokens", lc.Tokens, maxDepth)
+		v.nonNeg("provenance.launch_context.base_tokens", lc.BaseTokens, maxDepth)
+		v.num("provenance.launch_context.est_gb", lc.EstGB, 0)
+		v.num("provenance.launch_context.budget_gb", lc.BudgetGB, 0)
+		if len(lc.Reason) > MaxLaunchArgvLen {
+			v.add("provenance.launch_context.reason", "longer than %d bytes", MaxLaunchArgvLen)
 		}
 	}
 	if len(p.LaunchArgv) > MaxLaunchArgv {

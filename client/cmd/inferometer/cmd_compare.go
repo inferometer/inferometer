@@ -116,21 +116,6 @@ func init() {
 	rootCmd.AddCommand(cmd)
 }
 
-// compareCtx is the shared context size: the deepest perf depth of the profile plus headroom.
-func compareCtx(p schema.Profile) int {
-	max := 0
-	for _, d := range runner.Profiles(p).Depths {
-		if d > max {
-			max = d
-		}
-	}
-	c := (max + 4096 + 1023) / 1024 * 1024
-	if c < 8192 {
-		c = 8192
-	}
-	return c
-}
-
 var slugRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
 func fileSlug(s string) string { return strings.Trim(slugRe.ReplaceAllString(s, "_"), "_") }
@@ -259,14 +244,17 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			phases.ReferencePack = o.refPack
 		}
 	}
-	ctxSize := o.ctxSize
-	if ctxSize == 0 {
-		ctxSize = compareCtx(prof)
+	depthLevels, err := parseDepths(o.depths)
+	if err != nil {
+		return err
 	}
-	if o.maxContext > 0 && o.maxContext < ctxSize {
-		fmt.Fprintf(w, "context capped to %d by --max-context (profile needs %d)\n", o.maxContext, ctxSize)
-		ctxSize = o.maxContext
+	launchCtx := schema.LaunchContext{Tokens: o.ctxSize, Reason: "--engine-ctx-size"}
+	if o.ctxSize == 0 {
+		launchCtx = chooseLaunchContext(prof, o.model, depthLevels, o.maxContext, hw.GPUs)
+	} else if o.maxContext > 0 && o.maxContext < o.ctxSize {
+		launchCtx = schema.LaunchContext{Tokens: o.maxContext, Reason: "--max-context"}
 	}
+	ctxSize := launchCtx.Tokens
 	type job struct {
 		e *manifest.Engine
 		v orchestrator.Variant
@@ -281,7 +269,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			}
 		}
 	}
-	fmt.Fprintf(w, "Model: %s (%s), context %d, profile %s\n", filepath.Base(o.model), format, ctxSize, o.profile)
+	fmt.Fprintf(w, "Model: %s (%s), context %d (%s), profile %s\n", filepath.Base(o.model), format, ctxSize, launchCtx.Reason, o.profile)
 	if o.engineChannelSet || o.engineRelease != "" {
 		fmt.Fprintf(w, "Engine channel: %s%s\n", channel, refNote(o.engineRelease))
 	} else {
@@ -325,6 +313,12 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 		if i == len(jobs)-1 {
 			sess.Cooldown = 0
 		}
+		lc := launchCtx
+		if j.v.Label != "" && lc.BaseTokens > 0 && lc.BaseTokens < lc.Tokens {
+			// flag-grid variants change KV types and batch sizes, which the fit estimate does not cover
+			lc = schema.LaunchContext{Tokens: lc.BaseTokens, BaseTokens: lc.BaseTokens, Reason: "kept: flag-sweep variant"}
+		}
+		sess.Ctx = lc.Tokens
 		var ran bool
 		fail, err := sess.Run(ctx, j.e, j.v, func(ctx context.Context, l orchestrator.Launched) error {
 			// compare launched this manifest entry: use its catalog adapter as-is. Never detect here —
@@ -343,7 +337,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
 				baseModel: id.BaseModel, quant: id.Quant, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
-				maxContext: o.maxContext, depths: o.depths, partialAsError: true}
+				maxContext: o.maxContext, depths: o.depths, partialAsError: true, launchContext: &lc}
 			os.Remove(out)
 			ran = true
 			return runBenchmark(ctx, nil, w, ro)
@@ -391,6 +385,10 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			}
 			run = failureRun(session, m, j.p, started, hw, j.e, j.v, id, fail)
 			applyRelease(run, m, j.e, res)
+			if run.Provenance == nil {
+				run.Provenance = &schema.Provenance{}
+			}
+			run.Provenance.LaunchContext = &lc
 			if werr := writeJSON(out, run); werr != nil {
 				fmt.Fprintf(w, "warning: %v\n", werr)
 			}

@@ -19,6 +19,7 @@ import (
 const (
 	probeTimeout   = 5 * time.Second
 	detectTimeout  = 2 * time.Second
+	tokenizeDur    = 60 * time.Second // a 256k-token prompt is over a megabyte of text
 	maxCompleteDur = 30 * time.Minute // cap applied when the caller's ctx has no deadline
 )
 
@@ -258,4 +259,9 @@ func contains(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// postTokenize is postJSON for a tokenize endpoint, whose input can be a very long prompt.
+func (b *base) postTokenize(ctx context.Context, p string, body, out any) error {
+	return b.do(ctx, http.MethodPost, p, body, out, tokenizeDur)
 }

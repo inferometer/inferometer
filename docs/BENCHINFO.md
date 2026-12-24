@@ -276,7 +276,7 @@ serving binary, not the model.
 | `model.quant_class` | `model.quant_class` |
 | `model.dtype` | `model.dtype` (fixes safetensors lanes) |
 | `model.evidence.gguf` arch/context/params | `model.architecture/context_length/params_*` |
-| `engine.n_ctx`, `slots` | `runtime.context_size`, `runtime.slots` |
+| `engine.n_ctx`, `slots` | `runtime.context_size` (what one request can use, not the total over slots), `runtime.slots` |
 | `flags` / `flags_extra` | `runtime.*`, `engine.launch_cmd_redacted` |
 | cache warnings | `cache.*` |
 | concurrency sweep limits | `limits.max_concurrency`, `runtime.slots` |

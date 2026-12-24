@@ -173,6 +173,7 @@ func ReadInfo(r io.ReaderAt, size int64) (*schema.GGUFInfo, *Metadata, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	FillKV(info, m)
 	return info, m, nil
 }
 

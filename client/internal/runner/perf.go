@@ -105,6 +105,8 @@ func (WarmupPhase) Run(ctx context.Context, e *Env) error {
 	if err != nil {
 		return wrap("warmup (steady state)", err)
 	}
+	e.completeProbe(ctx)
+	e.hintContext()
 	if steady > 0 {
 		e.Planner.SetBaseline(0, steady)
 		e.Emit("item", "warmup steady", fmt.Sprintf("steady tg~%.1f tok/s after %d windows", steady, windows), 1, 1)
@@ -201,49 +203,6 @@ func BasePerfItems(def ProfileDef) []Item {
 	}
 }
 
-// DepthPerfItems are the deep-context tests. They run after P5/P6/P7 so a depth OOM cannot lose the
-// accuracy data. Depths are ascending; the phase runs them as a staircase.
-func DepthPerfItems(def ProfileDef) []Item {
-	var items []Item
-	for i, d := range def.Depths {
-		req := false
-		for _, rd := range def.RequiredDepths {
-			req = req || rd == d
-		}
-		pri := i + 1
-		if !req {
-			pri++
-		}
-		reps := def.repsForDepth(d)
-		items = append(items, Item{
-			ID: fmt.Sprintf("d%d", d), Kind: "pair", Depth: d,
-			Tests:        []string{fmt.Sprintf("pp512@d%d", d), fmt.Sprintf("tg128@d%d", d)},
-			PromptTokens: d + 512, GenTokens: 128, Reps: reps, Required: req, Priority: pri,
-		})
-	}
-	return items
-}
-
-// depthItems applies --depths to the profile's depth list. An explicit list may add a depth the
-// profile does not contain (e.g. 256k); 0 is the base marker and is ignored here. --max-context is
-// applied by DepthPhase so an excluded depth is still explained as skipped: ctx.
-func (e *Env) depthItems() []Item {
-	def := e.Profile
-	if len(e.Depths) > 0 {
-		var depths []int
-		seen := map[int]bool{}
-		for _, d := range e.Depths {
-			if d > 0 && !seen[d] {
-				seen[d] = true
-				depths = append(depths, d)
-			}
-		}
-		sort.Ints(depths)
-		def.Depths = depths
-	}
-	return DepthPerfItems(def)
-}
-
 // errNoUsablePerf marks a perf sweep that ran but produced no publishable rate. It uses the runner's
 // existing fail-soft path: complete=false, a skip for each unusable test, and a warning with the reason.
 var errNoUsablePerf = errors.New("perf: no usable measurement in any test")
@@ -315,87 +274,6 @@ func requiredPerfFailed(results []schema.PerfResult, test string) bool {
 		}
 	}
 	return false
-}
-
-// DepthPhase (P3b) runs the deep-context tests after the accuracy phases. It is an ascending
-// staircase: the first failing depth is marked failed and every deeper depth is engine_limit; the
-// phase itself succeeds so the run keeps P0-P3/P5-P7 (BENCHMARK_SPEC §6.3, suite 1.6).
-type DepthPhase struct{}
-
-func (DepthPhase) ID() string { return P3b }
-func (DepthPhase) Run(ctx context.Context, e *Env) error {
-	items := e.depthItems()
-	if len(items) == 0 {
-		return nil
-	}
-	limit := e.NCtx
-	if e.ModelMax > 0 && (limit == 0 || e.ModelMax < limit) {
-		limit = e.ModelMax
-	}
-	var runnable []Item
-	for _, it := range items {
-		if e.MaxContext > 0 && it.Depth > e.MaxContext {
-			e.SkipTests("perf", it, schema.SkipCtx)
-			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanSkip,
-				Reason: schema.SkipCtx, Detail: fmt.Sprintf("context limit %s", depthLabel(e.MaxContext))})
-			e.Emit("item", it.ID, fmt.Sprintf("depth %s: skipped (context limit %s)", depthLabel(it.Depth), depthLabel(e.MaxContext)), 0, len(items))
-			continue
-		}
-		if limit > 0 && it.PromptTokens+it.GenTokens > limit {
-			e.SkipTests("perf", it, schema.SkipCtx)
-			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanSkip,
-				Reason: schema.SkipCtx, Detail: fmt.Sprintf("context limit %s", depthLabel(limit))})
-			e.Emit("item", it.ID, fmt.Sprintf("depth %s: skipped (context limit %s)", depthLabel(it.Depth), depthLabel(limit)), 0, len(items))
-			continue
-		}
-		if it.Depth > 0 {
-			if fit := e.fitsDepth(it.Depth, it.GenTokens); fit.Known && !fit.OK {
-				e.SkipTests("perf", it, schema.SkipVRAM)
-				e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, EstGB: fit.NeedGB,
-					Decision: schema.PlanSkip, Reason: schema.SkipVRAM, Detail: fit.Detail})
-				e.Emit("item", it.ID, fitLine("depth "+depthLabel(it.Depth), fit), 0, len(items))
-				continue
-			}
-		}
-		runnable = append(runnable, it)
-	}
-	done := 0
-	for i, it := range runnable {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		d := e.Planner.Plan(it, 0)
-		if !d.Run {
-			e.SkipTests("perf", it, d.Reason)
-			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanSkip, Reason: d.Reason})
-			continue
-		}
-		done++
-		e.Emit("item", it.ID, fmt.Sprintf("depth %s x%d", depthLabel(it.Depth), d.Reps), done, len(runnable))
-		err := e.runPerfItem(ctx, it, d.Reps)
-		if err == nil {
-			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanRun})
-			continue
-		}
-		if errors.Is(err, ErrCap) {
-			return ErrCap
-		}
-		e.markPerfFailed(it, err)
-		e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanFailed,
-			Reason: schema.SkipError, Detail: err.Error()})
-		for _, rest := range runnable[i+1:] {
-			e.SkipTests("perf", rest, schema.SkipEngineLimit)
-			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: rest.Depth, Decision: schema.PlanSkip,
-				Reason: schema.SkipEngineLimit, Detail: fmt.Sprintf("after depth %s failed", depthLabel(it.Depth))})
-		}
-		e.Run.Complete = false
-		msg := fmt.Sprintf("depth %s: failed (%v); deeper depths skipped (engine_limit)", depthLabel(it.Depth), err)
-		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, msg)
-		e.Emit("item", it.ID, msg, done, len(runnable))
-		return nil
-	}
-	e.recheckDepthZero(ctx)
-	return nil
 }
 
 // markPerfFailed turns the item's already-recorded results (or new placeholders) into explicit
@@ -564,21 +442,27 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() {
-			return ErrCap
+		if err := e.Planner.overLimit(e.Planner.RepCost(it)); err != nil {
+			return err
 		}
 		text, est, err := e.BuildPrompt(ctx, it.PromptTokens, "prose")
 		if err != nil {
 			return err
 		}
 		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind}
+		send := e.Send
 		if it.Kind == "pair" {
-			opts.PPNewTokens = 512
-			opts.PPBaselineMs = float64(e.Planner.ReqCost(it.Depth, 0)-e.Planner.overhead) / float64(time.Millisecond)
+			send = e.sendDeep
 		}
-		res, _, err := e.Send(ctx, text, est, it.GenTokens)
+		res, _, err := send(ctx, text, est, it.GenTokens)
 		if err != nil {
 			return err
+		}
+		if it.Kind == "pair" {
+			if err := checkReached(it, est, res); err != nil {
+				return err
+			}
+			e.Prompts.Observe(e.Adapter, "prose", len(text), res.PromptTokens)
 		}
 		rep, s := MeasureSamples(res, opts)
 		out, smp = append(out, rep), append(smp, s)
@@ -601,6 +485,9 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 			if err := measure(); err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return ctxErr
+				}
+				if plannedStop(err) && len(out) > 0 {
+					return nil // the reps taken stand; a planned stop does not make the run partial
 				}
 				if errors.Is(err, ErrCap) {
 					if len(out) == 0 {
@@ -814,6 +701,9 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, unstable map
 	}
 	add := func(pr schema.PerfResult, wantPP, wantTG bool) {
 		annotateRequested(&pr, reps, it.GenTokens)
+		if it.Depth > 0 {
+			pr.DepthActual = pr.PromptTokens
+		}
 		pr.ContaminationCheck, pr.Contaminated = check, contaminated
 		metric := "pp"
 		if wantTG {
@@ -937,9 +827,10 @@ func (ConcPhase) Run(ctx context.Context, e *Env) error {
 			handled[i] = true
 			continue
 		}
-		// c=1 is never gated on an estimate: the model is already loaded and serving. c>=2 gets a
-		// conservative VRAM/RAM preflight.
-		if it.Conc >= 2 {
+		// c=1 is never gated on an estimate: the model is already loaded and serving. Neither is a level within
+		// the engine's own slots, or an engine whose KV pool is reserved up front: that memory is allocated.
+		// Only an engine that does not say how many streams it holds gets the conservative preflight.
+		if it.Conc >= 2 && e.Slots == 0 && !preallocatesKV(e.Run.Engine.Name) {
 			if fit := e.fitsConcurrency(it.Conc); fit.Known && !fit.OK {
 				e.SkipTests("conc", it, schema.SkipVRAM)
 				e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc, EstGB: fit.NeedGB,

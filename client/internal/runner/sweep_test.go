@@ -244,7 +244,7 @@ func TestDepthFailureKeepsRunUploadable(t *testing.T) {
 
 func TestDepthStaircaseKeepsAccuracy(t *testing.T) {
 	f, clk := newFake(3000, 80, 262144, 8)
-	f.failPromptOver = 32768
+	f.failPromptOver = 32000
 	run := sweepRun(t, f, clk, schema.ProfileFull, schema.Hardware{}, schema.ModelInfo{}, nil)
 	if run.Complete {
 		t.Fatal("a failed depth must make the run partial")
@@ -267,7 +267,7 @@ func TestDepthStaircaseKeepsAccuracy(t *testing.T) {
 			t.Fatalf("d%d should be engine_limit: %+v", d, p)
 		}
 	}
-	if f.callsAtPrompt(65536+512) != 0 || f.callsAtPrompt(131072+512) != 0 {
+	if f.maxPrompt() > 40000 {
 		t.Fatal("deeper depths must not be attempted after a failure")
 	}
 	if p, _ := planForDepth(run, 32768); p.Decision != schema.PlanFailed {
@@ -276,7 +276,7 @@ func TestDepthStaircaseKeepsAccuracy(t *testing.T) {
 }
 
 func TestDepthVRAMSkipsWithoutRequests(t *testing.T) {
-	f, clk := newFake(3000, 80, 131072, 0)
+	f, clk := newFake(3000, 80, 0, 0) // served context unknown: the estimate decides
 	hw := schema.Hardware{GPUs: []schema.GPU{{Index: 0, Vendor: "nvidia", VRAMGB: 16}}, RAM: schema.RAM{TotalGB: 64}}
 	model := schema.ModelInfo{Evidence: schema.ModelEvidence{GGUF: &schema.GGUFInfo{
 		WeightBytes: 8e9, KVBytesPerToken: 256 * 1024, ContextLength: 131072,
@@ -296,7 +296,7 @@ func TestDepthVRAMSkipsWithoutRequests(t *testing.T) {
 	if plan.EstGB < 15 || plan.Decision != schema.PlanSkip || plan.Reason != schema.SkipVRAM {
 		t.Fatalf("d32768 plan = %+v", plan)
 	}
-	if f.callsAtPrompt(32768+512) != 0 {
+	if f.maxPrompt() > 20000 {
 		t.Fatal("d32768 sent a request despite the estimate")
 	}
 	if !run.Complete {
@@ -343,7 +343,7 @@ func TestExplicitDepths(t *testing.T) {
 }
 
 func Test256kDepthSkippedByFit(t *testing.T) {
-	f, clk := newFake(3000, 80, 524288, 0)
+	f, clk := newFake(3000, 80, 0, 0) // served context unknown
 	hw := schema.Hardware{GPUs: []schema.GPU{{Index: 0, Vendor: "nvidia", VRAMGB: 16}}, RAM: schema.RAM{TotalGB: 64}}
 	model := schema.ModelInfo{Evidence: schema.ModelEvidence{GGUF: &schema.GGUFInfo{
 		WeightBytes: 8e9, KVBytesPerToken: 256 * 1024, ContextLength: 524288,
@@ -359,7 +359,7 @@ func Test256kDepthSkippedByFit(t *testing.T) {
 	if plan.EstGB < 60 {
 		t.Fatalf("256k estimate should be ~64 GB, got %+v", plan)
 	}
-	if f.callsAtPrompt(262144+512) != 0 || f.maxPrompt() > 100000 {
+	if f.maxPrompt() > 100000 {
 		t.Fatalf("256k sent a request (max prompt %d)", f.maxPrompt())
 	}
 	if !run.Complete {
@@ -370,7 +370,7 @@ func Test256kDepthSkippedByFit(t *testing.T) {
 func Test256kCrashContained(t *testing.T) {
 	// Fast prefill keeps the 256k request inside the phase budget, so it is actually sent and fails.
 	f, clk := newFake(100000, 400, 524288, 8)
-	f.failPromptOver = 262144
+	f.failPromptOver = 200000
 	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) {
 		c.Depths = []int{4096, 16384, 262144}
 	})

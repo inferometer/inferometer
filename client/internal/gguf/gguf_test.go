@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/inferometer/inferometer/schema"
 	"time"
 )
 
@@ -423,4 +425,44 @@ func TestKVMLAAndPerLayerHeads(t *testing.T) {
 		t.Fatalf("mla %d", got)
 	}
 	_ = binary.LittleEndian
+}
+
+// Hybrid models keep a KV cache only in their attention layers, and newer files give the sliding-window pattern per
+// layer (both were charged as full attention before suite 2.0).
+func TestKVHybridAndArrayPattern(t *testing.T) {
+	base := func(arch string, blocks int64) *Metadata {
+		p := arch + "."
+		return &Metadata{Arch: arch, KV: map[string]any{p + "block_count": blocks, p + "attention.head_count": int64(24),
+			p + "attention.head_count_kv": int64(4), p + "attention.key_length": int64(256), p + "attention.value_length": int64(256)}}
+	}
+	const layer = 4 * 512 * 2 // f16 bytes per token of one attention layer
+
+	m := base("qwen35", 65) // 64 trunk layers, every 4th attention, plus one MTP attention layer
+	m.KV["qwen35.full_attention_interval"], m.KV["qwen35.nextn_predict_layers"] = int64(4), int64(1)
+	if got := KVBytesPerToken(m, 0); got != 17*layer {
+		t.Errorf("interval: %d want %d", got, 17*layer)
+	}
+
+	m = base("qwen35moe", 8)
+	rec := []any{true, true, true, false, true, true, true, false}
+	m.KV["qwen35moe.attention.recurrent_layers"] = rec
+	if got := KVBytesPerToken(m, 0); got != 2*layer {
+		t.Errorf("recurrent_layers: %d want %d", got, 2*layer)
+	}
+	m.KV["qwen35moe.attention.indexer.key_length"] = int64(128)
+	if got := KVBytesPerToken(m, 0); got != 2*(layer+256) {
+		t.Errorf("indexer: %d want %d", got, 2*(layer+256))
+	}
+
+	m = base("muse-glimmer", 4)
+	m.KV["muse-glimmer.attention.sliding_window"] = int64(2048)
+	m.KV["muse-glimmer.attention.sliding_window_pattern"] = []any{true, true, true, false}
+	if got := KVBytesAtDepth(m, 0, 100_000); got != layer*(3*2048+100_000) {
+		t.Errorf("array pattern: %d", got)
+	}
+	var info schema.GGUFInfo
+	FillKV(&info, m)
+	if info.KVBytesPerToken != 4*layer || info.KVSlidingBytesPerToken != 3*layer || info.KVSlidingWindow != 2048 {
+		t.Errorf("FillKV: %+v", info)
+	}
 }

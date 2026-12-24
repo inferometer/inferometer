@@ -16,9 +16,10 @@ bool_style: ""
 flag_map:
   "--prompt-cache": "prompt_cache"
   "--conversation-cache-slots": "conversation_cache_slots"
+  "--max-context": "ctx_size"
 negations: {}
 fixed: {}
-value_types: {prompt_cache: "int", conversation_cache_slots: "int"}
+value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int"}
 repeatable: []
 ignore: []
 env_map: {}

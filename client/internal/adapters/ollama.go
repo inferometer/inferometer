@@ -135,7 +135,7 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	// same best-effort rule as a local GGUF header) for the memory preflight.
 	if arch != "" {
 		meta := &gguf.Metadata{KV: show.ModelInfo, Arch: arch}
-		g.KVBytesPerToken = gguf.KVBytesPerToken(meta, 0)
+		gguf.FillKV(g, meta)
 	}
 	if arch != "" || g.FileType != "" {
 		mi.Evidence.GGUF = g

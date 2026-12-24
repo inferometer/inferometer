@@ -77,7 +77,7 @@ func TestPerfRetriesStalledDepthRep(t *testing.T) {
 	f, _ := newFake(3000, 80, 65536, 8)
 	slowed := false
 	f.speed = func(_ int, nPrompt int, r adapters.GenRequest) float64 {
-		if !slowed && r.MaxTokens == 128 && nPrompt > 16384 {
+		if !slowed && r.MaxTokens == 128 && nPrompt > 16000 {
 			slowed = true
 			return 0.125
 		}

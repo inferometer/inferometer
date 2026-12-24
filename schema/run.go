@@ -76,6 +76,12 @@ const (
 	SkipEngineLimit = "engine_limit"
 	// SkipRestricted marks a level excluded by a user restriction (--max-concurrency).
 	SkipRestricted = "restricted"
+	// SkipSlowPrefill marks depths not run (or cancelled) because prefill was pacing below 100 tok/s. It is a
+	// planned skip, not a failure (suite 2.0, BENCHMARK_SPEC §6.3).
+	SkipSlowPrefill = "slow_prefill"
+	// SkipDepthNotReached marks a depth whose request finished but whose prompt the engine did not process in
+	// full (it reported fewer prompt tokens than were sent, or none), so there is no measurement at that depth.
+	SkipDepthNotReached = "depth_not_reached"
 )
 
 // Failure classes (BENCHMARK_SPEC §11).
@@ -125,9 +131,12 @@ type Run struct {
 	// level/depth, so a skipped or failed sweep is explainable (suite 1.6, BENCHMARK_SPEC §6.3, §6.4).
 	ConcurrencyPlan []ConcurrencyPlan `json:"concurrency_plan,omitempty"`
 	DepthPlan       []DepthPlan       `json:"depth_plan,omitempty"`
-	Scenarios       []ScenarioResult  `json:"scenarios"`
-	Fidelity        *Fidelity         `json:"fidelity,omitempty"`
-	Tasks           *Tasks            `json:"tasks,omitempty"`
+	// DepthStop says why the deep-context sweep ended before its deepest level (suite 2.0). Absent when every
+	// level was measured, or the profile has no sweep.
+	DepthStop *DepthStop       `json:"depth_stop,omitempty"`
+	Scenarios []ScenarioResult `json:"scenarios"`
+	Fidelity  *Fidelity        `json:"fidelity,omitempty"`
+	Tasks     *Tasks           `json:"tasks,omitempty"`
 	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
 	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
@@ -147,9 +156,20 @@ type Provenance struct {
 	Manifest      *ManifestProvenance `json:"manifest,omitempty"` // compare mode only
 	// LaunchArgv is the argv the client executed, with every path reduced to its base name (as launch_cmd_raw).
 	LaunchArgv []string `json:"launch_argv,omitempty"`
+	// LaunchContext records the context size compare mode launched the engine with and why (suite 2.0, §11).
+	LaunchContext *LaunchContext `json:"launch_context,omitempty"`
 	// Restrictions records user caps on the sweeps (--max-concurrency, --concurrency, --max-context,
 	// --depths). A restricted run is valid for the levels it ran; absent levels are not failures.
 	Restrictions *Restrictions `json:"restrictions,omitempty"`
+}
+
+// LaunchContext is the context size compare mode chose for an engine launch.
+type LaunchContext struct {
+	Tokens     int     `json:"tokens"`                // what the engine was launched with
+	BaseTokens int     `json:"base_tokens,omitempty"` // the profile's value before any raise
+	EstGB      float64 `json:"est_gb,omitempty"`      // estimated VRAM need at the largest context considered
+	BudgetGB   float64 `json:"budget_gb,omitempty"`   // VRAM the estimate was compared with
+	Reason     string  `json:"reason"`
 }
 
 // Restrictions are the user-imposed sweep limits recorded in provenance (suite 1.6).
@@ -471,9 +491,14 @@ type GGUFInfo struct {
 	// The client divides a llama.cpp-style -ngl value by it to report EngineInfo.GPULayersFrac.
 	BlockCount  int              `json:"block_count,omitempty"`
 	TensorTypes map[string]int64 `json:"tensor_types,omitempty"` // ggml type name -> total bytes
-	// KVBytesPerToken is the KV-cache bytes stored per context token, derived from the GGUF attention
-	// geometry (suite 1.6). It is the input to the memory preflight; absent means geometry was unknown.
+	// KVBytesPerToken is the KV-cache bytes stored per context token at f16, derived from the GGUF attention
+	// geometry (suite 1.6). It is the input to the memory preflight; absent means geometry was unknown. Layers
+	// without an attention cache (recurrent layers of hybrid models) are not counted (suite 2.0).
 	KVBytesPerToken int64 `json:"kv_bytes_per_token,omitempty"`
+	// KVSlidingBytesPerToken is the part of KVBytesPerToken held by sliding-window layers, whose cache stops
+	// growing at KVSlidingWindow tokens. Both are absent when no layer slides (suite 2.0).
+	KVSlidingBytesPerToken int64 `json:"kv_sliding_bytes_per_token,omitempty"`
+	KVSlidingWindow        int   `json:"kv_sliding_window,omitempty"`
 }
 
 type ModelIdentity struct {
@@ -486,8 +511,14 @@ type ModelIdentity struct {
 // ---------- Performance (BENCHMARK_SPEC §6) ----------
 
 type PerfResult struct {
-	Test         string   `json:"test"` // pp512, tg128, pp512@d4096, tg128@d16384...
+	// Test is the test id: pp512, pp2048, tg128, tg128@d16384, and pp@d16384 (whole-prompt prefill of a prompt
+	// that long, suite 2.0). Suite 1.x documents carry pp512@dN instead, which is not the same quantity.
+	Test string `json:"test"`
+	// Depth is the nominal level (4096, 16384, ...), the key results are compared on. DepthActual is the prompt
+	// length the engine reported processing, which is a little shorter when the prompt and the generation have
+	// to share a context exactly as large as the level (suite 2.0).
 	Depth        int      `json:"depth"`
+	DepthActual  int      `json:"depth_actual,omitempty"`
 	PromptTokens int      `json:"prompt_tokens"`
 	GenTokens    int      `json:"gen_tokens"`
 	Concurrency  int      `json:"concurrency"`
@@ -522,6 +553,18 @@ type PerfResult struct {
 	// (kept out of rankings). ContaminationCheck: ok | remeasured | contaminated | unavailable.
 	Contaminated       bool   `json:"contaminated,omitempty"`
 	ContaminationCheck string `json:"contamination_check,omitempty"`
+
+	// PrefillInterval (pp@dN only, suite 2.0) is the prefill rate between the previous measured prompt length
+	// and this one, derived from the difference of the two whole-prompt times.
+	PrefillInterval *PrefillInterval `json:"prefill_interval,omitempty"`
+}
+
+// PrefillInterval is a derived prefill rate over the tokens between two measured prompts (BENCHMARK_SPEC §6.3).
+type PrefillInterval struct {
+	FromTokens int     `json:"from_tokens"`
+	ToTokens   int     `json:"to_tokens"`
+	Seconds    float64 `json:"seconds"`
+	PP         float64 `json:"pp"`
 }
 
 // Pctl is a percentile value with its validity and 95% bootstrap interval (BENCHMARK_SPEC §6.6).
@@ -638,6 +681,32 @@ type DepthPlan struct {
 	Decision string  `json:"decision"` // run | skip | failed
 	Reason   string  `json:"reason,omitempty"`
 	Detail   string  `json:"detail,omitempty"`
+	// PromptTokens is the prompt length planned for this level and PredictedS its predicted time (suite 2.0).
+	PromptTokens int     `json:"prompt_tokens,omitempty"`
+	PredictedS   float64 `json:"predicted_s,omitempty"`
+}
+
+// Reasons the depth sweep ended early (DepthStop.Reason).
+const (
+	StopServerContext = "server_context"    // the server's per-request context is too small
+	StopModelContext  = "model_context"     // the model was not trained for more
+	StopRestricted    = "restricted"        // --max-context
+	StopSlowPrefill   = "slow_prefill"      // prefill is, or was predicted to be, below 100 tok/s
+	StopSafetyCeiling = "safety_ceiling"    // the sweep ran into the ceiling that exists for hangs
+	StopMemory        = "memory_estimate"   // context unknown and the level is not expected to fit
+	StopNotReached    = "depth_not_reached" // the engine did not process the whole prompt
+	StopError         = "error"             // the engine failed at this level
+)
+
+// DepthStop is why no deeper level was measured.
+type DepthStop struct {
+	Reason string `json:"reason"`
+	// Depth is the first nominal level that was not measured.
+	Depth  int    `json:"depth"`
+	Detail string `json:"detail,omitempty"`
+	// SetContext is the per-request context (tokens) the server needs for the deepest level this run would then
+	// measure. Only with reason server_context.
+	SetContext int `json:"set_context,omitempty"`
 }
 
 type ScenarioResult struct {
