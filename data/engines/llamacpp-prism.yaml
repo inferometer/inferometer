@@ -110,7 +110,7 @@ value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "in
 repeatable: ["override_tensor"]
 ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-key-file", "--ssl-cert-file", "--path", "--api-prefix", "-a", "--alias", "--log-file", "--slot-save-path", "--chat-template-file", "--lora", "--mmproj", "-mm"]
 env_map: {"LLAMA_ARG_N_GPU_LAYERS": "gpu_layers", "LLAMA_ARG_CTX_SIZE": "ctx_size", "LLAMA_ARG_FLASH_ATTN": "flash_attn", "LLAMA_ARG_THREADS": "threads", "LLAMA_ARG_BATCH": "batch", "LLAMA_ARG_UBATCH": "ubatch", "LLAMA_ARG_N_PARALLEL": "parallel", "LLAMA_ARG_MODEL": "model_file"}
-implies: {draft_model: "spec_decoding", lookup_cache: "spec_decoding"}
+implies: {draft_model: "spec_decoding", lookup_cache: "spec_decoding", spec_type: "spec_decoding"}
 
 # Declarative client profile (see README.md "api:"). Verified against client testdata fixtures.
 api:

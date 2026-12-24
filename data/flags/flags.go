@@ -393,7 +393,7 @@ func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra
 		}
 	}
 	for from, to := range spec.Implies {
-		if v, ok := st.flags[from]; ok && v != false {
+		if v, ok := st.flags[from]; ok && !isOff(v) && st.flags[to] != false {
 			st.flags[to] = true
 		}
 	}
@@ -402,4 +402,29 @@ func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra
 		st.flags["model_file"] = path.Base(strings.ReplaceAll(v, "\\", "/"))
 	}
 	return st.flags, st.extra
+}
+
+// isOff reports a value that turns a setting off: false, 0, "none" or "off".
+func isOff(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return !x
+	case int:
+		return x == 0
+	case int64:
+		return x == 0
+	case float64:
+		return x == 0
+	case string:
+		return x == "" || x == "0" || strings.EqualFold(x, "none") || strings.EqualFold(x, "off")
+	}
+	return v == nil
+}
+
+// Drafting reports whether a launch command turns speculative decoding on for this engine. The engine file decides
+// which of its flags do (implies); a draft length alone drafts nothing in llama.cpp, but does in the Strata family.
+func Drafting(cmdline string, spec EngineFlagSpec) bool {
+	f, _ := Normalize(cmdline, spec)
+	on, _ := f["spec_decoding"].(bool)
+	return on
 }

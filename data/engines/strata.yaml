@@ -49,7 +49,7 @@ value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "i
 repeatable: ["launcher_override"]
 ignore: ["--port"]
 env_map: {}
-implies: {}
+implies: {draft_max: "spec_decoding", mtp: "spec_decoding"}   # --spec N is the draft length, and it needs a draft head
 
 api:
   detected_by: "GET /health service"

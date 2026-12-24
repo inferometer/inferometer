@@ -42,7 +42,7 @@ value_types: {cache_ram: "int", ctx_size: "int", model_file: "path", use_gpu: "b
 repeatable: []
 ignore: ["--addr", "--no-webui", "--usage-log"]
 env_map: {}
-implies: {}
+implies: {draft_max: "spec_decoding", draft_model: "spec_decoding", spec_type: "spec_decoding"}   # --mtp N is the draft length
 
 # API profile verified against okada-shogo/RustingStrata @ prefill-ring (v1.8.4 fork): /health service "rustingstrata",
 # /props build_info, /api/stats draft_kind/drafts, /metrics strata_* gauges. Original notes kept below.

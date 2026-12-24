@@ -51,7 +51,7 @@ value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "i
 repeatable: []
 ignore: ["--port"]
 env_map: {}
-implies: {}
+implies: {mtp: "spec_decoding"}
 
 # UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
 # Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
