@@ -3,9 +3,17 @@ package runner
 import (
 	"fmt"
 	"strings"
+
+	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/client/internal/gguf"
+	"github.com/inferometer/inferometer/schema"
 )
 
 // Memory preflight (suite 1.6, BENCHMARK_SPEC §6.3, §6.4).
+//
+// The estimate is only for what the engine does not say. A served context is memory the engine already holds, so
+// a depth inside it is never skipped on an estimate, and neither is a level within the engine's own slots
+// (suite 2.0).
 //
 // A home GPU can be OOM-killed by a deep prefill or by several concurrent streams. Both sweeps run
 // last, but a crash still costs the remaining sweep data, so each level/depth is estimated first and
@@ -19,7 +27,59 @@ const (
 	concurrencyScratchGB = 0.5       // per stream
 	depthScratchGB       = 1.0
 	unknownCtxTokens     = 8192
+	slidingBatchTokens   = 512 // a sliding-window cache holds the window plus one micro-batch
 )
+
+// kvTypeFactor is the KV cache size relative to f16, from the launch flags. Keys and values are assumed to have
+// equal width. Unknown types count as f16.
+func kvTypeFactor(flags, extra map[string]any) float64 {
+	bytes := func(v any) float64 {
+		s := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+		switch s {
+		case "int8", "q8", "8", "fp8", "fp8_e4m3":
+			return 1
+		}
+		return gguf.KVTypeBytes(s)
+	}
+	for _, m := range []map[string]any{flags, extra} {
+		k, okK := m["kv_cache_type_k"]
+		v, okV := m["kv_cache_type_v"]
+		if okK || okV {
+			bk, bv := 2.0, 2.0
+			if okK {
+				bk = bytes(k)
+			}
+			if okV {
+				bv = bytes(v)
+			}
+			return (bk + bv) / 4
+		}
+		for _, key := range []string{"kv_cache_type", "kv_cache_dtype", "kv"} {
+			if v, ok := m[key]; ok {
+				return bytes(v) / 2
+			}
+		}
+		if v, ok := m["kv_cache_quant"]; ok { // koboldcpp --quantkv: 0 f16, 1 q8, 2 q4
+			switch fmt.Sprint(v) {
+			case "1":
+				return gguf.KVTypeBytes("q8_0") / 2
+			case "2":
+				return gguf.KVTypeBytes("q4_0") / 2
+			}
+		}
+	}
+	return 1
+}
+
+// preallocatesKV reports engines that reserve one KV pool for all streams at startup, so more streams never
+// allocate more memory: they queue.
+func preallocatesKV(engine string) bool {
+	switch strings.ToLower(engine) {
+	case "vllm", "merlin", "sglang":
+		return true
+	}
+	return false
+}
 
 // fitVerdict is one memory preflight result.
 type fitVerdict struct {
@@ -33,7 +93,9 @@ type fitVerdict struct {
 
 type memoryModel struct {
 	weightsGB       float64
-	kvBytesPerToken float64
+	kvBytesPerToken float64 // all layers with a KV cache, at the engine's KV type
+	kvSliding       float64 // the part of it in sliding-window layers
+	kvWindow        int     // where that part stops growing
 	gpuFrac         float64
 	usableVRAMGB    float64
 	usableRAMGB     float64
@@ -49,11 +111,13 @@ func memoryModelFor(e *Env) memoryModel {
 	g := e.Run.Model.Evidence.GGUF
 	if g != nil {
 		m.weightsGB = float64(g.WeightBytes) / 1e9
-		if g.KVBytesPerToken > 0 {
-			m.kvBytesPerToken = float64(g.KVBytesPerToken)
-		} else {
-			m.notes = append(m.notes, "KV geometry unknown; assumed 256 KiB/token")
-		}
+	}
+	if g != nil && g.KVBytesPerToken > 0 {
+		f := kvTypeFactor(e.Run.Engine.Flags, e.Run.Engine.FlagsExtra)
+		m.kvBytesPerToken = float64(g.KVBytesPerToken) * f
+		m.kvSliding, m.kvWindow = float64(g.KVSlidingBytesPerToken)*f, g.KVSlidingWindow
+	} else {
+		m.notes = append(m.notes, "KV geometry unknown; assumed 256 KiB/token")
 	}
 	if m.weightsGB <= 0 && g != nil && g.ParamsTotal > 0 {
 		// No tensor byte total (a truncated header, or a non-GGUF format): 2 bytes/param is the
@@ -70,8 +134,12 @@ func memoryModelFor(e *Env) memoryModel {
 	m.usableRAMGB = hw.RAM.TotalGB * memSafety
 	m.haveRAM = m.usableRAMGB > 0
 
-	if e.Run.Engine.GPULayersFrac != nil {
-		f := *e.Run.Engine.GPULayersFrac
+	frac := e.Run.Engine.GPULayersFrac
+	if frac == nil {
+		frac = adapters.GPULayersFrac(e.Run.Engine.Name, e.Run.Engine.Backend, e.Run.Engine.Flags, e.Run.Engine.FlagsExtra, g)
+	}
+	if frac != nil {
+		f := *frac
 		if f < 0 {
 			f = 0
 		}
@@ -95,6 +163,35 @@ func memoryModelFor(e *Env) memoryModel {
 		}
 	}
 	return m
+}
+
+// kvGB is the KV cache of one context of n tokens.
+func (m memoryModel) kvGB(n int) float64 {
+	b := (m.kvBytesPerToken - m.kvSliding) * float64(n)
+	if m.kvSliding > 0 {
+		b += m.kvSliding * float64(min(n, m.kvWindow+slidingBatchTokens))
+	}
+	return b / 1e9
+}
+
+// LaunchFit estimates whether a GGUF model with a context of ctx tokens sits entirely in the VRAM of gpus:
+// weights + f16 KV + compute buffers (which grow with the context) + the 1 GiB per card that llama.cpp's -fit
+// keeps free. ok is false when the KV geometry, the weights or the VRAM are unknown.
+func LaunchFit(g *schema.GGUFInfo, weightBytes int64, gpus []schema.GPU, ctx int) (needGB, budgetGB float64, ok bool) {
+	n := 0
+	for _, x := range gpus {
+		if x.VRAMGB > 0 {
+			budgetGB += x.VRAMGB * memSafety
+			n++
+		}
+	}
+	if g == nil || g.KVBytesPerToken <= 0 || weightBytes <= 0 || n == 0 {
+		return 0, budgetGB, false
+	}
+	m := memoryModel{kvBytesPerToken: float64(g.KVBytesPerToken), kvSliding: float64(g.KVSlidingBytesPerToken), kvWindow: g.KVSlidingWindow}
+	const fitMarginGB, maskBytesPerToken = 1.1, 512 * 4 // attention mask: one f32 per context token and micro-batch row
+	needGB = float64(weightBytes)/1e9 + m.kvGB(ctx) + depthScratchGB + float64(ctx)*maskBytesPerToken/1e9 + float64(n)*fitMarginGB
+	return needGB, budgetGB, needGB <= budgetGB
 }
 
 // estimate compares the GPU and RAM needs (split by the offload fraction) and returns the tightest
@@ -126,7 +223,7 @@ func (m memoryModel) estimate(kvGB, scratchGB float64) fitVerdict {
 			worst = c
 		}
 	}
-	detail := fmt.Sprintf("%s estimate %.1f GB vs %.1f GB free", worst.resource, worst.need, worst.budget)
+	detail := fmt.Sprintf("%s estimate %.1f GB vs %.1f GB usable", worst.resource, worst.need, worst.budget)
 	if len(m.notes) > 0 {
 		detail += "; " + strings.Join(m.notes, "; ")
 	}
@@ -135,8 +232,8 @@ func (m memoryModel) estimate(kvGB, scratchGB float64) fitVerdict {
 }
 
 // fitsConcurrency estimates one concurrency level: weights + c x kv_per_token x ctx + c x scratch.
-// ctx is the engine's configured context (each stream may fill it). c=1 is handled by the caller and
-// never gated on this estimate.
+// ctx is the engine's configured context (each stream may fill it). The caller uses it only when the engine does
+// not report its slots; c=1 is never gated on it.
 func (e *Env) fitsConcurrency(c int) fitVerdict {
 	if e.AllowOvercommit {
 		return fitVerdict{Known: true, OK: true, Detail: "overcommit allowed: engine may spill to system RAM"}
@@ -150,8 +247,7 @@ func (e *Env) fitsConcurrency(c int) fitVerdict {
 		ctx = unknownCtxTokens
 		m.notes = append(m.notes, "served context unknown; assumed 8k")
 	}
-	kvGB := float64(c) * m.kvBytesPerToken * float64(ctx) / 1e9
-	return m.estimate(kvGB, float64(c)*concurrencyScratchGB)
+	return m.estimate(float64(c)*m.kvGB(ctx), float64(c)*concurrencyScratchGB)
 }
 
 // fitsDepth estimates one deep-context level: weights + kv_per_token x (depth+gen) + scratch.
@@ -160,8 +256,7 @@ func (e *Env) fitsDepth(depth, gen int) fitVerdict {
 		return fitVerdict{Known: true, OK: true, Detail: "overcommit allowed: engine may spill to system RAM"}
 	}
 	m := memoryModelFor(e)
-	kvGB := m.kvBytesPerToken * float64(depth+gen) / 1e9
-	return m.estimate(kvGB, depthScratchGB)
+	return m.estimate(m.kvGB(depth+gen), depthScratchGB)
 }
 
 // depthLabel renders a depth as "4k"/"256k" (or the raw token count when not a whole KiB).

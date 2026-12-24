@@ -38,6 +38,47 @@ type KVSpec struct {
 	Window  int64 // sliding window size in tokens (0 = none)
 }
 
+// boolList reads a per-layer flag array (bools or 0/1 integers). ok is false when v is not an array.
+func boolList(v any, n int) (out []bool, ok bool) {
+	x, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out = make([]bool, n)
+	for i := 0; i < n && i < len(x); i++ {
+		switch e := x[i].(type) {
+		case bool:
+			out[i] = e
+		case int64:
+			out[i] = e != 0
+		case uint64:
+			out[i] = e != 0
+		case float64: // JSON (Ollama /api/show)
+			out[i] = e != 0
+		}
+	}
+	return out, true
+}
+
+// recurrentLayers marks the layers of a hybrid model that keep a fixed-size recurrent state instead of an
+// attention KV cache. The rule is llama.cpp's: the attention.recurrent_layers array when the file has one, else
+// every layer except each full_attention_interval-th; the trailing nextn (MTP) layers are attention layers.
+func recurrentLayers(m *Metadata, n int) []bool {
+	if rec, ok := boolList(m.KV[m.Arch+".attention.recurrent_layers"], n); ok {
+		return rec
+	}
+	rec := make([]bool, n)
+	every, ok := m.ArchInt("full_attention_interval")
+	if !ok || every <= 1 {
+		return rec
+	}
+	nextn, _ := m.ArchInt("nextn_predict_layers")
+	for i := 0; i < n-int(nextn); i++ {
+		rec[i] = int64(i)%every < every-1
+	}
+	return rec
+}
+
 func intList(v any, n int) []int64 {
 	switch x := v.(type) {
 	case int64:
@@ -79,10 +120,11 @@ func fill(v int64, n int) []int64 {
 //   - head dims = attention.key_length / value_length, else embedding_length/head_count.
 //   - MLA models (attention.kv_lora_rank present): lora_rank + rope.dimension_count
 //     elements per layer, independent of heads.
-//   - Sliding window: attention.sliding_window with attention.sliding_window_pattern
-//     (every Nth layer is global; gemma3-style) when present; if no pattern
-//     is exposed all layers are treated as full attention.
-//     Window-attention layers cap their KV at `Window` tokens.
+//   - Hybrid models (qwen35, qwen35moe, qwen4exp, ...): recurrent layers have no KV cache (recurrentLayers).
+//   - Sparse-attention models also cache one indexer key per token (attention.indexer.key_length).
+//   - Sliding window: attention.sliding_window with attention.sliding_window_pattern, either a number (every
+//     Nth layer is global; gemma3-style) or a per-layer array (true = sliding); if no pattern is exposed all
+//     layers are treated as full attention. Window-attention layers cap their KV at `Window` tokens.
 func KVGeometry(m *Metadata) (*KVSpec, error) {
 	nl, ok := m.ArchInt("block_count")
 	if !ok || nl <= 0 || nl > 1<<14 {
@@ -128,8 +170,18 @@ func KVGeometry(m *Metadata) (*KVSpec, error) {
 			spec.ElemsPerLayer[i] = kvh[i] * (k + v)
 		}
 	}
+	idx, _ := m.Int(p + "attention.indexer.key_length")
+	for i, rec := range recurrentLayers(m, n) {
+		if rec {
+			spec.ElemsPerLayer[i] = 0
+		} else if spec.ElemsPerLayer[i] > 0 && idx > 0 {
+			spec.ElemsPerLayer[i] += idx
+		}
+	}
 	if w, ok := m.Int(p + "attention.sliding_window"); ok && w > 0 {
-		if pat, ok := m.Int(p + "attention.sliding_window_pattern"); ok && pat > 0 {
+		if flags, ok := boolList(m.KV[p+"attention.sliding_window_pattern"], n); ok {
+			spec.Window, spec.Sliding = w, flags
+		} else if pat, ok := m.Int(p + "attention.sliding_window_pattern"); ok && pat > 0 {
 			spec.Window = w
 			for i := 0; i < n; i++ {
 				spec.Sliding[i] = (int64(i)+1)%pat != 0
@@ -166,6 +218,27 @@ func KVBytesPerToken(m *Metadata, kvTypeBytes float64) int64 {
 		return 0
 	}
 	return s.BytesAtDepth(kvTypeBytes, 1) // at depth 1 sliding == full
+}
+
+// FillKV records the f16 KV geometry of m on info: bytes per context token, and the share of it that stops
+// growing at the sliding window. It leaves the fields alone when the metadata is insufficient.
+func FillKV(info *schema.GGUFInfo, m *Metadata) {
+	s, err := KVGeometry(m)
+	if err != nil {
+		return
+	}
+	info.KVBytesPerToken = s.BytesAtDepth(0, 1)
+	full := *s
+	full.ElemsPerLayer = append([]int64(nil), s.ElemsPerLayer...)
+	for i, sliding := range s.Sliding {
+		if sliding {
+			full.ElemsPerLayer[i] = 0
+		}
+	}
+	info.KVSlidingBytesPerToken, info.KVSlidingWindow = 0, 0
+	if sl := info.KVBytesPerToken - full.BytesAtDepth(0, 1); sl > 0 {
+		info.KVSlidingBytesPerToken, info.KVSlidingWindow = sl, int(s.Window)
+	}
 }
 
 // KVBytesAtDepth returns KV bytes read for one decode step at the given depth,

@@ -125,6 +125,8 @@ type runOpts struct {
 	manifestBackend string
 	// compare mode: the argv the client executed (audit trail only; scrubbed into run.provenance)
 	launchArgv []string
+	// launchContext is the context compare mode launched the engine with, and why; nil for a running endpoint.
+	launchContext *schema.LaunchContext
 	// launchedPID is the engine process the client started (compare mode), known without process inspection.
 	launchedPID int32
 	// launchedEnv is the engine's launch environment (compare mode), used for env-configured limits.
@@ -550,6 +552,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 				fmt.Fprintf(w, "[%s %s] %s  (elapsed %s)\n", e.Phase, e.Name, s, fmtDur(e.Elapsed))
 			}
 		},
+	}
+	if o.launchContext == nil { // an engine the client launched itself is not the user's to restart
+		cfg.ContextHint = contextHintFor(engineName, intFlag(pre.Flags, "ctx_size"))
 	}
 	run, rerr := runner.New(cfg).Run(ctx)
 	if teleStop != nil {
@@ -1014,7 +1019,7 @@ func parseGPUIndices(s string, n int) ([]int, error) {
 }
 
 func buildProvenance(engineName string, o runOpts) *schema.Provenance {
-	p := &schema.Provenance{LaunchArgv: provenance.ScrubArgv(o.launchArgv)}
+	p := &schema.Provenance{LaunchArgv: provenance.ScrubArgv(o.launchArgv), LaunchContext: o.launchContext}
 	if cat, err := data.Load(); err == nil {
 		p.EngineProfile = provenance.Profile(cat, engineName)
 	}
@@ -1022,7 +1027,7 @@ func buildProvenance(engineName string, o runOpts) *schema.Provenance {
 		p.Restrictions = &schema.Restrictions{MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
 			MaxContext: o.maxContext, Depths: levels}
 	}
-	if p.EngineProfile == nil && p.LaunchArgv == nil && p.Restrictions == nil {
+	if p.EngineProfile == nil && p.LaunchArgv == nil && p.Restrictions == nil && p.LaunchContext == nil {
 		return nil
 	}
 	return p

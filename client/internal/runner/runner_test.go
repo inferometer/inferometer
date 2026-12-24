@@ -68,7 +68,7 @@ func checkSanity(t *testing.T, run *schema.Run, p schema.Profile) {
 }
 
 func TestFastEngine(t *testing.T) {
-	f, clk := newFake(3000, 80, 65536, 8)
+	f, clk := newFake(3000, 80, 262144, 8)
 	f.native = true
 	f.jsonOK = true
 	run := doRun(t, f, clk, schema.ProfileStandard)
@@ -105,7 +105,7 @@ func TestFastEngine(t *testing.T) {
 	if len(run.Scenarios) != 4+1 { // 4 run, agent_tools unsupported
 		t.Fatalf("scenarios %d", len(run.Scenarios))
 	}
-	if run.Engine.NCtx != 65536 {
+	if run.Engine.NCtx != 262144 {
 		t.Fatal("engine probe")
 	}
 }
@@ -116,7 +116,7 @@ func TestSlowCPUEngine(t *testing.T) {
 	run := doRun(t, f, clk, schema.ProfileStandard)
 	checkSanity(t, run, schema.ProfileStandard)
 	m := perfByTest(run)
-	for _, id := range []string{"pp512@d16384", "tg128@d16384", "pp512@d32768", "tg128@d32768"} {
+	for _, id := range []string{"pp@d16384", "tg128@d16384", "pp@d32768", "tg128@d32768"} {
 		if m[id].Skipped == nil || *m[id].Skipped != schema.SkipCtx {
 			t.Errorf("%s should be skipped ctx: %+v", id, m[id].Skipped)
 		}
@@ -213,10 +213,13 @@ func TestMetricMath(t *testing.T) {
 	near("native pp", pp, 2500)
 	near("native tg (derived from GenMs)", tg, 11/0.8)
 
-	// depth approximation: pp = 512 / (ttft - baseline)
-	rep = Measure(adapters.GenResult{PromptTokens: 4608, T0: t0, TFirst: at(2000), TLast: at(2000)},
-		MeasureOpts{PPNewTokens: 512, PPBaselineMs: 1744})
-	near("marginal pp", rep.PPClient, 2000)
+	// a deep prompt is reported over the whole prompt, and a good native rate is kept (suite 2.0)
+	rep = Measure(adapters.GenResult{PromptTokens: 16384, T0: t0, TFirst: at(18350), TLast: at(18350),
+		Native: &adapters.NativeTimings{PromptTokens: 16384, PPTokPerSec: 1000}}, MeasureOpts{Kind: "pair"})
+	near("whole-prompt pp", rep.PPClient, 16384/18.35)
+	if rep.PPNative == nil || *rep.PPNative != 1000 {
+		t.Errorf("good native prefill rate rejected: %v", rep.PPNative)
+	}
 
 	st := Stats([]float64{3, 1, 2, 10})
 	if st.Median != 2.5 || st.Min != 1 || st.Max != 10 || st.N != 4 || st.Stdev < 4.0 || st.Stdev > 4.1 {

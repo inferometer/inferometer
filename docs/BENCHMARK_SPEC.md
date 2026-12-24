@@ -16,8 +16,8 @@ Terms used throughout:
 | Profile | Target wall time | Contents |
 |---|---|---|
 | `quick` | ~5 min | detect, RAM microbench, base perf (`pp2048` headline, `pp512`, `tg128`) and depth sweep at 4k, 1 scenario, oracle greedy only |
-| `standard` (default) | **~15 min, hard cap 20** | everything below at standard sizes |
-| `full` | 30–60 min | larger depths (up to model max), concurrency to 16, all scenarios, long-context retrieval |
+| `standard` (default) | **~15 min, hard cap 20, plus the depth sweep** | everything below at standard sizes; depth as far as the server's context goes, up to 256k |
+| `full` | 30–60 min, plus the depth sweep | the same depths, concurrency to 32, all scenarios, long-context retrieval |
 
 Standard run outline (planned times on mid-range hardware; the budget planner in §10 adapts them):
 
@@ -30,7 +30,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P5 Scenarios | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
 | P7 Task suite | 3:30 | §8 |
-| P3b Deep-context sweep (`pp512@dN`, `tg128@dN`) | 2:00 | §6.3 |
+| P3b Deep-context sweep (`pp@dN`, `tg128@dN`) | own time, on top of the cap | §6.3 |
 | P4 Concurrency sweep | 1:30 | §6.4 |
 | Upload | 0:15 | |
 
@@ -42,8 +42,8 @@ wall-clock cap (§8.3, §10).
 OOM a home GPU. The required base perf tests run early; the accuracy phases (P5/P6/P7) run before
 the risky sweeps; then P3b runs ascending depths and P4 ascending concurrency levels. A crash in
 P3b/P4 therefore leaves the earlier perf and all accuracy data intact in an uploadable
-`complete:false` run. The planner reserves P3b+P4's nominal budgets up front so earlier phases
-cannot starve them (§10).
+`complete:false` run. The planner reserves P4's nominal budget up front so earlier phases
+cannot starve it; P3b runs on its own time (§10).
 
 ---
 
@@ -261,17 +261,35 @@ Test ids follow the `llama-bench` convention, so numbers are familiar:
 | Test id | Prompt tokens | Gen tokens | Reps (std) |
 |---|---|---|---|
 | `pp2048` | 2048 | 1 | 3 (headline prefill: every profile, including quick) |
-| `pp512` | 512 | 1 | 3 (secondary 512-token prefill; depth-sweep prompt) |
+| `pp512` | 512 | 1 | 3 (secondary 512-token prefill) |
 | `tg128` | 32 (nonce) | 128 | 3 |
 | quick | 2048 / 512 / 32 | 1 / 1 / 128 | 3 (base), 1 (depth) |
-| `pp512@d4096`, `tg128@d4096` | depth 4096 + 512 new / gen 128 | | 2 |
-| `pp512@d16384`, `tg128@d16384` | depth 16384 | | 2 |
-| `tg128@d32768` (+ pp) | depth 32768 | | 1 |
-| full adds `@d65536`, `@d131072` up to `min(n_ctx, model_max)` | | | 1 |
+| `pp@d4096`, `tg128@d4096` | 4096 | 128 | 2 |
+| `pp@d16384`, `tg128@d16384` | 16384 | 128 | 2 |
+| `pp@dN`, `tg128@dN` for N = 32768, 65536, 131072, 262144 | N | 128 | 1 |
 
-The `@dN` tests send one request of N + 512 tokens and generate 128. `pp512@dN` comes from **native** timings when available.
-Otherwise it is approximated from TTFT of the (N+512)-token prompt minus the predicted TTFT of N, reported as effective prefill throughput at depth.
-Depths over the server's `n_ctx` are skipped and marked `skipped: ctx`. Each test stores median, min, max, stdev and per-rep values.
+**Depth results (suite 2.0).** One request of N prompt tokens and 128 generated tokens gives both tests of a depth:
+- `pp@dN` is the **whole-prompt** prefill rate: all prompt tokens divided by the time to process them (native timing when
+  available, else TTFT). Its `ttft_ms` is the time to first token of a prompt that long.
+- `tg128@dN` is the decode rate that follows, with N tokens in context.
+- `prefill_interval` on `pp@dN` is **derived**: (tokens of this prompt − tokens of the previous measured prompt) ÷ (difference of
+  their prefill times). The first depth is compared with `pp2048`. It is absent when the two prompts are too close or the
+  difference is too small to mean anything. A derived value never replaces or rejects a measured one: the 3x agreement check of
+  §6.1 compares the native rate with the client's whole-prompt rate.
+
+Suite 1.x published `pp512@dN`, "prefill of 512 new tokens at depth N". Engines with native timings actually reported the whole
+prompt under that name, and for the others the subtraction of a predicted time gave numbers up to 60x too low. The id is retired.
+
+**Depth and context.** `depth` is the nominal level and the key for every comparison; `depth_actual` is the prompt length the engine
+reported. The prompt is N tokens when N + 128 + overhead fits the context, else as long as fits, as long as that is at least 93% of N:
+a server whose context equals a level is tested at that level. The context is what **one request** can use, not the total over
+slots (llama.cpp's `/props` `n_ctx` and RustingStrata's `meta.n_ctx` are per slot; vLLM and SGLang report the per-request
+maximum). An engine that knows its context only once the model is loaded (Ollama) is probed again after warmup. There are no extra
+levels between the nominal ones. Levels beyond the context are `skipped: ctx`.
+
+**Reached or not published.** The engine must report at least 95% of the prompt tokens that were sent. If it reports fewer (some
+engines cut a long prompt silently) or none, the depth is `skipped: depth_not_reached` and nothing is published for it.
+
 Tests with at least 2 reps also store a repeatability verdict (§6.6).
 
 **Base perf is separate from the depth sweep (suite 1.6).** `pp2048` (the headline prefill test, a
@@ -279,24 +297,42 @@ Tests with at least 2 reps also store a repeatability verdict (§6.6).
 priority-0 items in every profile, including `quick`. The `@dN` pairs run in P3b, after P5/P6/P7. This
 keeps the headline numbers and the accuracy data even when a deep prefill OOMs the engine.
 
-**Depth preflight.** Before sending a depth, the client estimates
-`weights + kv_bytes_per_token × (d + gen) + activation_scratch` and compares it with usable memory
-(90% of VRAM, and of RAM for CPU/offloaded layers, split by `engine.gpu_layers_frac`). Weights come
-from the GGUF tensor bytes or `params × 2` when only a parameter count is known; KV geometry comes
-from the GGUF attention metadata, with a conservative 256 KiB/token when it is unknown. An unknown
-weight size is assumed to be half of usable memory. If the estimate cannot fit, the depth is skipped
-with `skipped: vram` **without sending a request**; the estimate and decision are written to
-`depth_plan: [{depth, est_gb, decision, reason, detail}]`. Depths beyond `--max-context` or the served
-context are `skipped: ctx`. Base perf and d0 are never gated on an estimate. Example: a 30B-class
-model at 256k context has ~64 GiB of KV cache alone and is skipped on a 16 GB GPU (the 256k case is
-covered by the tests, including an explicit `--depths 256k`).
+**How deep a run goes (suite 2.0).** `standard` and `full` test every level the server's context can hold, up to 256k. The sweep runs
+on its own time: it does not count against the profile's cap, and no other phase loses time to it. The predicted extra time is
+printed before it starts. It ends early for one of these reasons, recorded in `depth_stop: {reason, depth, detail, set_context}`
+(`depth` is the first level not measured; the field is absent when every level ran):
+
+| `depth_stop.reason` | Meaning | Skip reason of the levels |
+|---|---|---|
+| `server_context` | the server's context is too small; `set_context` is the per-request context that would allow the deepest level | `ctx` |
+| `model_context`, `restricted` | the model's trained context; `--max-context` | `ctx` |
+| `slow_prefill` | prefill is, or is predicted to be, below 100 tok/s | `slow_prefill` |
+| `safety_ceiling` | the sweep took 2 hours, or a reply stalled; exists only for hangs | `budget` |
+| `memory_estimate` | context unknown and the estimate below says the level does not fit | `vram` |
+| `depth_not_reached` | see above | `depth_not_reached` |
+| `error` | the engine failed at this level | `error`, then `engine_limit` |
+
+- **Pace rule.** Before each depth, 4k included, the client takes the prefill rate of the last interval and predicts the whole-prompt
+  rate of the next level, continuing any slowdown seen between the last two depths. If either is below 100 tok/s, this level
+  and all deeper ones are skipped. A prompt already in progress is cancelled when it has taken as long as it would at 100 tok/s. These
+  are planned stops: the run stays `complete`. 4k is the only required depth; a server that cannot hold more still gives a full run.
+- When the server's context is what limits the run, the client says so once, before the measurements start, and names the setting that
+  raises it for that engine.
+
+**Memory estimate, only for what is unknown.** A context the server reports is memory it has already allocated, so a depth inside it is
+never skipped on an estimate. Only when the context is unknown does the client estimate `weights + kv(d + gen) + activation_scratch`
+and compare it with usable memory (90% of VRAM, and of RAM for CPU/offloaded layers, split by the offload fraction); a depth that
+cannot fit is `skipped: vram` without sending a request. KV size comes from the GGUF attention metadata, counting only layers that have a
+KV cache (recurrent layers of hybrid models have none), capping sliding-window layers at their window, and using the KV type of the launch
+flags. Without that metadata 256 KiB/token is assumed, and the recorded detail says so. Every decision is written to
+`depth_plan: [{depth, est_gb, decision, reason, detail, prompt_tokens, predicted_s}]`. Base perf is never gated on an estimate.
 
 **Ascending staircase.** Depths run in ascending order. The first failure (OOM, crash, HTTP error)
 marks that depth `skipped: error` and **all deeper depths** `skipped: engine_limit`; the failed depth
 is not retried and the 3-consecutive-failure rule does not apply. The phase ends successfully, so
 the run finishes with P0–P3/P5–P7 intact and is uploadable with `complete:false`; in compare mode the
 session still records `failure.class = oom|crash`. One line per skip is printed, e.g.
-`depth 32k: skipped (VRAM estimate 17.4 GB vs 12.0 GB)`.
+`depth 64k: skipped (context limit 32k (server))`.
 
 **Restrictions.** `--depths 0,4k,16k,256k` selects the deep-context levels (0 is the base marker;
 base items always run) and `--max-context N` caps the deepest depth and, in compare mode, the context
@@ -333,16 +369,17 @@ already parsed, and a verified `benchinfo` self-report (`runtime.slots`/`paralle
 `complete` for the levels it ran and prints `concurrency: engine limit 1; c=2,4,8 skipped`. An
 external engine's configuration is never changed; the limit is detected, respected and explained
 (`engine.slots` plus a detection warning "limited by engine configuration"). When the limit is
-unknown, the VRAM fit check and the ascending staircase decide. If a level runs but the engine's own
+unknown, the VRAM fit check and the ascending staircase decide. Levels within a reported limit, and all levels of engines that
+reserve one KV pool at startup (vLLM, SGLang, Merlin), are never skipped on an estimate: that memory is allocated (suite 2.0). If a level runs but the engine's own
 running gauge never reaches c, the result is `concurrency_not_reached` (kept out of rankings), never
 a published c-level number.
 
-**Concurrency preflight.** Before c≥2, estimate `weights + c × kv_bytes_per_token × ctx + c ×
+**Concurrency preflight.** Before c≥2 on an engine whose limit is unknown, estimate `weights + c × kv_bytes_per_token × ctx + c ×
 activation_scratch` against usable memory (90% of VRAM, plus RAM for offloaded layers). c=1 is never
 skipped on an estimate: the model is already running. An unfittable level is `skipped: vram` without
 sending a request, and the estimate/decision is written to
 `concurrency_plan: [{c, est_gb, decision, reason, detail}]`. A line is printed, e.g.
-`concurrency 8: skipped (VRAM estimate 15.2 GB vs 12.0 GB free)`.
+`concurrency 8: skipped (VRAM estimate 15.2 GB vs 12.0 GB usable)`.
 
 **Ascending staircase.** Levels run ascending. The first failure marks that level `skipped: error`
 and every higher level `skipped: engine_limit`; the level is not retried and the 3-consecutive rule
@@ -710,9 +747,10 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
    Reference-pack download and verification are setup, not measured work: their time is paused out of the cap, and
    P6 derives its hard-cap deadline only after the pack is loaded.
 6. Every skip is recorded so the server only compares tests that ran.
-7. The risky tail (P3b depth + P4 concurrency) is reserved up front: earlier phases plan against
-   `cap − (P3b budget + P4 budget)`, and the reserve is released when P3b starts. The tail still gets
-   its nominal budget plus rollover, but cannot be starved by P0–P7. Within P3b/P4 the staircase rules
+7. The risky tail runs last. P4's budget is reserved up front: earlier phases plan against `cap − P4 budget`. The depth sweep (P3b) runs
+   on its own time (suite 2.0): while it runs neither the cap nor a phase budget applies, only the pace rule and the 2-hour safety
+   ceiling of §6.3, and afterwards the cap is extended by the time it used. Paused time (the untimed task phase, pack downloads) is
+   charged to no phase. Within P3b/P4 the staircase rules
    of §6.3/§6.4 replace the 3-consecutive-failure abort: the first failed level/depth ends that sweep
    with `engine_limit` skips, and the run keeps the earlier data.
 
@@ -811,6 +849,12 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
   ```
 - Per engine: install (cached in `~/.inferometer/engines`), launch on a free port with the same context size, wait until ready,
   run the full selected profile, stop, then cool down 20 s. Engine stdout/stderr is captured (last 200 lines go into the failure record).
+- **Context size (suite 2.0).** Every engine is launched once; the depth sweep never gets a launch of its own. The base context is
+  8192 (`quick`, `reasoning`), 36864 (`standard`) or 135168 (`full`). It is raised to the deepest nominal level, up to 256k, for which weights,
+  KV cache, compute buffers and a 1 GiB margin per card are estimated to fit **entirely in VRAM**; otherwise the base stays, because
+  a context that pushes layers off the GPU would change the normal results. Unknown KV geometry (any format but GGUF) keeps the base,
+  as do `--flag-sweep` variants. `--engine-ctx-size` sets it by hand. The choice and its reason are in
+  `provenance.launch_context: {tokens, base_tokens, est_gb, budget_gb, reason}`.
 - **Failures are data**: classify as `install_failed | load_failed | oom | unsupported_arch | unsupported_model | crash |
   timeout` and upload them. A binary that cannot start at all (missing file, not executable, a C library newer than the OS
   provides, e.g. `GLIBC_2.38 not found`) is `install_failed`, not `load_failed`. The server annotates a host-library
@@ -851,6 +895,10 @@ Ollama `/api/show`), else the generic list; either way the list is recorded in `
 - `schema_version` is the submission JSON schema version. The server accepts the current and previous versions.
 - The optional `provenance` section (§11) is additive and audit-only: it changes no measurement, so neither `suite_version` nor
   `schema_version` is bumped.
+- **Suite 2.0, depth (§6.3, §6.4, §10, §11)**: `pp512@dN` is replaced by `pp@dN` (whole-prompt prefill, with TTFT) and a derived
+  `prefill_interval`; depth prompts are N tokens instead of N + 512; the sweep follows the server's context up to 256k on its own time and
+  records why it stopped (`depth_stop`); memory estimates apply only to unknown contexts and slots; compare mode raises its launch
+  context when the larger one fits in VRAM. MAJOR, because test ids and prompt lengths change.
 - **Suite 1.3** added the validity fields of §2.1, §5, §6.1, §6.3, §6.4, §6.6, §8.3 and §8.4. It is MINOR: no existing formula or prompt
   changed. Two items fix measurement bugs on specific engines (§5 `skip_special_tokens` on vLLM/SGLang, §6.6 re-measuring a
   point that another client disturbed); numbers they correct were wrong before, so they stay comparable within MAJOR 1.

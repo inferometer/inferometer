@@ -139,6 +139,18 @@ func (b *Builder) setFit(key string, f fit) {
 	b.mu.Unlock()
 }
 
+// Observe refines the chars/token fit from a prompt the engine has just processed, so each longer prompt is sized
+// from the previous one instead of from the short calibration probes. Engines with a tokenizer do not need it.
+func (b *Builder) Observe(a adapters.Adapter, kind string, chars, tokens int) {
+	key := a.Name() + "|" + kind
+	if a.Capabilities().Tokenize && !b.tokenizeBroken(key) {
+		return
+	}
+	if f, ok := b.getFit(key); ok && chars > 0 && float64(tokens) > f.a {
+		b.setFit(key, fit{a: f.a, b: (float64(tokens) - f.a) / float64(chars)})
+	}
+}
+
 func (b *Builder) buildTokenize(ctx context.Context, a adapters.Adapter, key string, target int, nonce, kind string, seed uint64) (string, int, error) {
 	f, ok := b.getFit(key)
 	if !ok {

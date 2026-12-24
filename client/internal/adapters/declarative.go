@@ -364,7 +364,7 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 				mi.Evidence.GGUF.BlockCount = g.BlockCount
 			}
 			if meta != nil && mi.Evidence.GGUF.KVBytesPerToken == 0 {
-				mi.Evidence.GGUF.KVBytesPerToken = gguf.KVBytesPerToken(meta, 0)
+				gguf.FillKV(mi.Evidence.GGUF, meta)
 			}
 		}
 	}
@@ -398,7 +398,7 @@ func (a *declarative) Tokenize(ctx context.Context, text string) (int, bool, err
 	vars := map[string]any{"text": text, "model": a.servedModelIf(ctx, t.Body)}
 	body, _ := renderTemplate(anyMap(t.Body), vars)
 	var out any
-	if err := a.postJSON(ctx, t.Path, body, &out); err != nil {
+	if err := a.postTokenize(ctx, t.Path, body, &out); err != nil {
 		return 0, true, err
 	}
 	for _, p := range t.CountPaths {

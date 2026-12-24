@@ -249,6 +249,12 @@
         },
         "detail": {
           "type": "string"
+        },
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "predicted_s": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -256,6 +262,28 @@
       "required": [
         "depth",
         "decision"
+      ]
+    },
+    "DepthStop": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "set_context": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "reason",
+        "depth"
       ]
     },
     "EngineInfo": {
@@ -438,6 +466,12 @@
         },
         "kv_bytes_per_token": {
           "type": "integer"
+        },
+        "kv_sliding_bytes_per_token": {
+          "type": "integer"
+        },
+        "kv_sliding_window": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -545,6 +579,31 @@
         "gpus",
         "os",
         "detection_warnings"
+      ]
+    },
+    "LaunchContext": {
+      "properties": {
+        "tokens": {
+          "type": "integer"
+        },
+        "base_tokens": {
+          "type": "integer"
+        },
+        "est_gb": {
+          "type": "number"
+        },
+        "budget_gb": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "tokens",
+        "reason"
       ]
     },
     "ManifestAssetProvenance": {
@@ -938,6 +997,9 @@
         "depth": {
           "type": "integer"
         },
+        "depth_actual": {
+          "type": "integer"
+        },
         "prompt_tokens": {
           "type": "integer"
         },
@@ -1006,6 +1068,9 @@
         },
         "contamination_check": {
           "type": "string"
+        },
+        "prefill_interval": {
+          "$ref": "#/$defs/PrefillInterval"
         }
       },
       "additionalProperties": false,
@@ -1093,6 +1158,30 @@
         "throttled"
       ]
     },
+    "PrefillInterval": {
+      "properties": {
+        "from_tokens": {
+          "type": "integer"
+        },
+        "to_tokens": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "pp": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "from_tokens",
+        "to_tokens",
+        "seconds",
+        "pp"
+      ]
+    },
     "ProfileProvenance": {
       "properties": {
         "id": {
@@ -1122,6 +1211,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "launch_context": {
+          "$ref": "#/$defs/LaunchContext"
         },
         "restrictions": {
           "$ref": "#/$defs/Restrictions"
@@ -1449,6 +1541,9 @@
             "$ref": "#/$defs/DepthPlan"
           },
           "type": "array"
+        },
+        "depth_stop": {
+          "$ref": "#/$defs/DepthStop"
         },
         "scenarios": {
           "items": {

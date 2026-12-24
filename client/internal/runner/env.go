@@ -62,6 +62,8 @@ type Env struct {
 	// AllowOvercommit skips the conservative VRAM fit gate for deep/concurrency tests. The engine may
 	// spill to system RAM or be OOM-killed; the caller records the failure if it dies.
 	AllowOvercommit bool
+	// ContextHint names the way to give this engine a context of `want` tokens (nil = no advice).
+	ContextHint func(nctx, slots, want int) string
 
 	busy *busyAdapter
 
@@ -154,6 +156,8 @@ func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.Gen
 	if p, ok := ctx.Value(peakKey{}).(*peakTracker); ok {
 		fl = &flight{p: p}
 		req.OnFirstToken = fl.start
+	} else if f, ok := ctx.Value(firstTokenKey{}).(func()); ok {
+		req.OnFirstToken = f
 	}
 	res, err := e.Adapter.Complete(ctx, req)
 	if fl != nil {

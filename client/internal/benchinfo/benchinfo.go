@@ -440,8 +440,11 @@ func ApplyEngine(d *Doc, e *schema.EngineInfo) {
 	if d.Engine.SpecDecoding != nil {
 		e.SpecDecoding = *d.Engine.SpecDecoding
 	}
-	if d.Runtime.ContextSize > 0 {
-		e.NCtx = d.Runtime.ContextSize
+	if n := d.Runtime.ContextSize; n > 0 {
+		// n_ctx is what one request can use. Keep the probe's per-slot value when benchinfo states the total.
+		if sl := max(d.Runtime.Slots, d.Runtime.Parallel); e.NCtx <= 0 || sl <= 1 || n != e.NCtx*sl {
+			e.NCtx = n
+		}
 	} else if d.Limits.MaxContext > 0 && e.NCtx == 0 {
 		e.NCtx = d.Limits.MaxContext
 	}

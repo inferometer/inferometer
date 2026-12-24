@@ -136,7 +136,7 @@ func (a *vllm) Tokenize(ctx context.Context, text string) (int, bool, error) {
 	if m := a.servedModel(ctx); m != "" {
 		body["model"] = m
 	}
-	if err := a.postJSON(ctx, "/tokenize", body, &out); err != nil {
+	if err := a.postTokenize(ctx, "/tokenize", body, &out); err != nil {
 		return 0, true, err
 	}
 	if out.Count == 0 {

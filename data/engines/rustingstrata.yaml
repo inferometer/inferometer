@@ -13,9 +13,10 @@ positional_model: false
 bool_style: ""
 flag_map:
   "--cache-ram": "cache_ram"
+  "--ctx": "ctx_size"
 negations: {}
 fixed: {}
-value_types: {cache_ram: "int"}
+value_types: {cache_ram: "int", ctx_size: "int"}
 repeatable: []
 ignore: []
 env_map: {}

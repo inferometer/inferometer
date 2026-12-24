@@ -46,6 +46,8 @@ type Config struct {
 	Depths         []int // explicit deep-context levels; 0 is the base marker and is ignored here
 	// AllowOvercommit runs deep/concurrency tests even when the VRAM estimate says they will spill.
 	AllowOvercommit bool
+	// ContextHint names the way to give the running engine a context of `want` tokens (optional).
+	ContextHint func(nctx, slots, want int) string
 }
 
 // Runner executes a profile.
@@ -118,6 +120,7 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 		GPUCheck: c.GPUCheck, busy: busy,
 		MaxConcurrency: c.MaxConcurrency, Concurrency: c.Concurrency,
 		MaxContext: c.MaxContext, Depths: c.Depths, AllowOvercommit: c.AllowOvercommit,
+		ContextHint: c.ContextHint,
 	}
 	// Hold the risky tail's nominal budget back so earlier phases cannot consume the whole cap.
 	var tail time.Duration

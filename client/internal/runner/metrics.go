@@ -94,9 +94,6 @@ func ms(d float64) float64 { return d * 1000 }
 // MeasureOpts adjusts the per-request math.
 type MeasureOpts struct {
 	PromptFallback int // used when the engine reports no usage.prompt_tokens
-	// For @depth tests without native timings: pp = PPNewTokens / (TTFT - PPBaselineMs).
-	PPNewTokens  int
-	PPBaselineMs float64
 	// Kind is the test kind ("pp", "tg", "pair", ...). A "pp" test asks for one token, so a native
 	// tg rate below MinNativeTGtokens is expected and is not cross-checked (BENCHMARK_SPEC §6.1).
 	Kind string
@@ -178,12 +175,7 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 	}
 	rep.E2Ems = ms(last.Sub(r.T0).Seconds())
 	if ttft > 0 {
-		rep.PPClient = float64(nPrompt) / ttft
-		if o.PPNewTokens > 0 {
-			if eff := ttft - o.PPBaselineMs/1000; eff > 0.1*ttft {
-				rep.PPClient = float64(o.PPNewTokens) / eff
-			}
-		}
+		rep.PPClient = float64(nPrompt) / ttft // always the whole prompt: native rates are checked against it
 	}
 	if dt := last.Sub(r.TFirst).Seconds(); nGen > 1 && dt > 0 {
 		rep.TGClient = float64(nGen-1) / dt

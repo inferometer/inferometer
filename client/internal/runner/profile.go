@@ -28,7 +28,7 @@ var phaseNames = map[string]string{
 type ProfileDef struct {
 	Name    schema.Profile
 	Target  time.Duration
-	Cap     time.Duration // hard wall-clock cap
+	Cap     time.Duration // hard wall-clock cap, not counting the depth sweep
 	Phases  []string      // enabled phases, in order
 	Budgets map[string]time.Duration
 
@@ -36,10 +36,16 @@ type ProfileDef struct {
 	RequiredDepths []int // depths that are "required" items
 	Reps           map[string]int
 	ConcLevels     []int
+	// LaunchCtx is the context compare mode launches engines with when a larger one is not known to fit
+	// entirely in VRAM (BENCHMARK_SPEC §11).
+	LaunchCtx int
 	// MaxGenTokens caps a single generation for the reasoning-on profile, where thinking consumes part
 	// of max_tokens. Zero means no profile-specific cap (the item's own budget applies).
 	MaxGenTokens int
 }
+
+// DeepLevels are the nominal depths of the standard and full profiles. A run measures those its server can hold.
+var DeepLevels = []int{4096, 16384, 32768, 65536, 131072, 262144}
 
 func secs(m map[string]int) map[string]time.Duration {
 	out := map[string]time.Duration{}
@@ -58,8 +64,8 @@ func Profiles(p schema.Profile) ProfileDef {
 			// Accuracy (P5/P6) runs before the risky depth sweep, so a depth OOM cannot lose it.
 			Phases: []string{P0, P1, P2, P3, P5, P6, P3b},
 			// P3 fits the extra pp2048 reps alongside pp512/tg128 (quick still has no P4/P7 and keeps its cap).
-			Budgets: secs(map[string]int{P0: 25, P1: 20, P2: 10, P3: 150, P5: 30, P6: 60, P3b: 30}),
-			Depths:  []int{4096}, RequiredDepths: []int{4096},
+			Budgets: secs(map[string]int{P0: 25, P1: 20, P2: 10, P3: 150, P5: 30, P6: 60}),
+			Depths:  []int{4096}, RequiredDepths: []int{4096}, LaunchCtx: 8192,
 			// Three base reps (suite 1.5): the headline tg128/pp2048 (and secondary pp512) need a real median.
 			Reps: map[string]int{"base": 3, "depth": 1},
 		}
@@ -70,7 +76,7 @@ func Profiles(p schema.Profile) ProfileDef {
 			Name: p, Target: 12 * time.Minute, Cap: 16 * time.Minute,
 			Phases:  []string{P0, P1, P2, P3, P5, P7},
 			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90, P7: 300}),
-			Depths:  []int{4096}, RequiredDepths: []int{4096},
+			Depths:  []int{4096}, RequiredDepths: []int{4096}, LaunchCtx: 8192,
 			Reps:         map[string]int{"base": 2, "depth": 1},
 			MaxGenTokens: 256,
 		}
@@ -78,8 +84,8 @@ func Profiles(p schema.Profile) ProfileDef {
 		return ProfileDef{
 			Name: p, Target: 45 * time.Minute, Cap: 60 * time.Minute,
 			Phases:  []string{P0, P1, P2, P3, P5, P6, P7, P3b, P4},
-			Budgets: secs(map[string]int{P0: 60, P1: 60, P2: 15, P3: 300, P5: 480, P6: 360, P7: 900, P3b: 600, P4: 360}),
-			Depths:  []int{4096, 16384, 32768, 65536, 131072}, RequiredDepths: []int{4096},
+			Budgets: secs(map[string]int{P0: 60, P1: 60, P2: 15, P3: 300, P5: 480, P6: 360, P7: 900, P4: 360}),
+			Depths:  DeepLevels, RequiredDepths: []int{4096}, LaunchCtx: 135168,
 			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
 			ConcLevels: []int{1, 2, 4, 8, 16, 32},
 		}
@@ -87,10 +93,11 @@ func Profiles(p schema.Profile) ProfileDef {
 		return ProfileDef{
 			Name: schema.ProfileStandard, Target: 15 * time.Minute, Cap: 20 * time.Minute,
 			// Risky sweeps last: base perf -> accuracy -> deep context -> concurrency. The planner
-			// reserves P3b+P4 up front so earlier phases cannot starve them.
+			// reserves P4 up front so earlier phases cannot starve it. P3b has no budget: it runs on its own time,
+			// on top of the cap, for as deep as the server's context goes.
 			Phases:  []string{P0, P1, P2, P3, P5, P6, P7, P3b, P4},
-			Budgets: secs(map[string]int{P0: 45, P1: 45, P2: 15, P3: 150, P5: 120, P6: 120, P7: 210, P3b: 120, P4: 90}),
-			Depths:  []int{4096, 16384, 32768}, RequiredDepths: []int{4096},
+			Budgets: secs(map[string]int{P0: 45, P1: 45, P2: 15, P3: 150, P5: 120, P6: 120, P7: 210, P4: 90}),
+			Depths:  DeepLevels, RequiredDepths: []int{4096}, LaunchCtx: 36864,
 			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
 			ConcLevels: []int{1, 2, 4, 8},
 		}

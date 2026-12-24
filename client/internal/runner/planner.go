@@ -19,6 +19,9 @@ var ErrCap = errors.New("runner: hard time cap reached")
 // errCapPartial means the item recorded partial reps before the cap hit (so it is not also skipped).
 var errCapPartial = fmt.Errorf("%w (after partial item)", ErrCap)
 
+// errCeiling means the safety ceiling of the depth sweep is reached.
+var errCeiling = errors.New("runner: safety ceiling reached")
+
 // ErrEngineDead is returned after repeated consecutive request failures.
 var ErrEngineDead = errors.New("runner: engine failing repeatedly")
 
@@ -50,8 +53,10 @@ type Planner struct {
 
 	carry     time.Duration
 	cur       string
-	curStart  time.Time
+	curStart  time.Duration // Elapsed() at the phase start, so paused time never counts against a phase
 	curBudget time.Duration
+	// extraStart/extraEnd bound work that runs on its own time (BeginExtra); extraEnd 0 = none.
+	extraStart, extraEnd time.Duration
 	// tailReserve is time held back for the risky tail phases (P3b, P4) so earlier phases cannot
 	// consume the whole hard cap and starve them. It is released when the tail starts.
 	tailReserve time.Duration
@@ -112,10 +117,47 @@ func (p *Planner) ReserveTail(d time.Duration) {
 
 // cap is the wall-clock deadline earlier phases may use (the hard cap minus the tail reserve).
 func (p *Planner) cap() time.Duration {
+	if p.extraEnd > 0 {
+		return p.extraEnd
+	}
 	if p.tailReserve > 0 && p.cur != P3b && p.cur != P4 {
 		return p.capD - p.tailReserve
 	}
 	return p.capD
+}
+
+// BeginExtra starts work that runs on its own time: until EndExtra neither the profile's cap nor the phase budget
+// applies, only ceiling, and EndExtra extends both by the time actually used, so no other phase pays for it. The
+// depth sweep uses it (BENCHMARK_SPEC §10).
+func (p *Planner) BeginExtra(ceiling time.Duration) {
+	p.extraStart = p.Elapsed()
+	p.extraEnd = p.extraStart + ceiling
+}
+
+// EndExtra ends BeginExtra; it does nothing when no extra work is open.
+func (p *Planner) EndExtra() {
+	if p.extraEnd == 0 {
+		return
+	}
+	used := p.Elapsed() - p.extraStart
+	p.capD += used
+	p.curStart += used
+	p.extraEnd = 0
+}
+
+// WorkRemaining is the time left before the current ceiling or cap.
+func (p *Planner) WorkRemaining() time.Duration { return p.cap() - p.Elapsed() }
+
+// overLimit says why work of the given cost may not start: errCeiling inside BeginExtra, ErrCap otherwise, nil
+// when there is room.
+func (p *Planner) overLimit(cost time.Duration) error {
+	switch {
+	case p.Elapsed()+cost <= p.cap():
+		return nil
+	case p.extraEnd > 0:
+		return errCeiling
+	}
+	return ErrCap
 }
 
 // BeginPhase opens a phase; its budget is the nominal budget plus rollover.
@@ -123,21 +165,21 @@ func (p *Planner) BeginPhase(id string) {
 	if id == P3b || id == P4 {
 		p.tailReserve = 0 // the tail is running; it may use the whole cap
 	}
-	p.cur, p.curStart = id, p.clk.Now()
+	p.cur, p.curStart = id, p.Elapsed()
 	p.curBudget = p.budgets[id] + p.carry
 	p.carry = 0
 }
 
 // EndPhase rolls unused budget into the next phase.
 func (p *Planner) EndPhase() {
-	if left := p.curBudget - p.clk.Now().Sub(p.curStart); left > 0 {
+	if left := p.Remaining(); left > 0 {
 		p.carry = left
 	}
 }
 
 func (p *Planner) PhaseBudget() time.Duration { return p.curBudget }
 func (p *Planner) Remaining() time.Duration {
-	return p.curBudget - p.clk.Now().Sub(p.curStart)
+	return p.curBudget - (p.Elapsed() - p.curStart)
 }
 
 // CapReached reports whether the hard cap (less any reserve held for the tail phases) leaves no room
