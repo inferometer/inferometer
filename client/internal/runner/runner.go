@@ -48,6 +48,10 @@ type Config struct {
 	AllowOvercommit bool
 	// ContextHint names the way to give the running engine a context of `want` tokens (optional).
 	ContextHint func(nctx, slots, want int) string
+	// UploadBy is when the challenge expires: the depth sweep stops in time to upload before it. Zero = no limit.
+	UploadBy time.Time
+	// DepthSwitch lets the caller end only the depth sweep (optional).
+	DepthSwitch *DepthSwitch
 }
 
 // Runner executes a profile.
@@ -120,7 +124,7 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 		GPUCheck: c.GPUCheck, busy: busy,
 		MaxConcurrency: c.MaxConcurrency, Concurrency: c.Concurrency,
 		MaxContext: c.MaxContext, Depths: c.Depths, AllowOvercommit: c.AllowOvercommit,
-		ContextHint: c.ContextHint,
+		ContextHint: c.ContextHint, UploadBy: c.UploadBy, DepthSwitch: c.DepthSwitch,
 	}
 	// Hold the risky tail's nominal budget back so earlier phases cannot consume the whole cap.
 	var tail time.Duration
@@ -133,10 +137,27 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 	env.Loader = adapters.LoaderFor(c.Adapter) // nil when the engine has no counters: no idle wait, no contamination diff
 	env.initCachePolicy()                      // record the fallback once, before any phase can fan out requests
 	var runErr error
+	capped := false
 loop:
-	for _, id := range def.Phases {
+	for i, id := range def.Phases {
+		if capped && id != P3b {
+			continue
+		}
 		ph := r.phaseFor(id)
-		env.phase = id
+		env.phase, env.left, env.later = id, nil, nil
+		if est, ok := ph.(Estimator); ok { // until the phase reports its own progress
+			env.left = func() time.Duration {
+				if pe, known := est.Estimate(env); known {
+					return pe.Time
+				}
+				return -1
+			}
+		}
+		for _, l := range def.Phases[i+1:] {
+			if !capped {
+				env.later = append(env.later, r.phaseFor(l))
+			}
+		}
 		busy.sequential.Store(id == P3 || id == P3b) // engine-global counters may be attributed to a request only here (§5)
 		env.Planner.BeginPhase(id)
 		if c.Tele != nil {
@@ -147,6 +168,7 @@ loop:
 		}
 		env.Emit("start", phaseNames[id], "", 0, 0)
 		err := ph.Run(ctx, env)
+		env.left = nil
 		env.Emit("end", phaseNames[id], errString(err), 0, 0)
 		env.Planner.EndPhase()
 		// The GPU link can take its active generation only while work is running; after every phase the link has
@@ -157,8 +179,9 @@ loop:
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrCap):
-			run.Complete, runErr = false, err
-			break loop
+			// The depth sweep runs on its own time, so a machine too slow for the cap still gets it.
+			run.Complete, runErr, capped = false, err, true
+			continue
 		case ctx.Err() != nil:
 			run.Complete, runErr = false, ctx.Err()
 			run.Failure = &schema.Failure{Class: schema.FailTimeout, LogTail: err.Error()}
@@ -170,6 +193,9 @@ loop:
 		default: // fail soft: later phases still run
 			run.Complete = false
 			run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, id+": "+err.Error())
+		}
+		if id == P3 {
+			env.announceTime()
 		}
 	}
 	// A soft phase failure leaves Complete=false but keeps the run uploadable. Return ErrPartial so callers

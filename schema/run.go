@@ -74,10 +74,10 @@ const (
 	// SkipEngineLimit marks levels/deeper depths after the engine failed at one: the engine's own limit,
 	// not a harness failure (BENCHMARK_SPEC §6.3, §6.4).
 	SkipEngineLimit = "engine_limit"
-	// SkipRestricted marks a level excluded by a user restriction (--max-concurrency).
+	// SkipRestricted marks a level excluded by the user (--max-concurrency, or ending the depth sweep with Ctrl-C).
 	SkipRestricted = "restricted"
-	// SkipSlowPrefill marks depths not run (or cancelled) because prefill was pacing below 100 tok/s. It is a
-	// planned skip, not a failure (suite 2.0, BENCHMARK_SPEC §6.3).
+	// SkipSlowPrefill marks depths early suite 2.0 clients did not run because prefill was below 100 tok/s. It stays
+	// readable; clients no longer write it.
 	SkipSlowPrefill = "slow_prefill"
 	// SkipDepthNotReached marks a depth whose request finished but whose prompt the engine did not process in
 	// full (it reported fewer prompt tokens than were sent, or none), so there is no measurement at that depth.
@@ -688,14 +688,16 @@ type DepthPlan struct {
 
 // Reasons the depth sweep ended early (DepthStop.Reason).
 const (
-	StopServerContext = "server_context"    // the server's per-request context is too small
-	StopModelContext  = "model_context"     // the model was not trained for more
-	StopRestricted    = "restricted"        // --max-context
-	StopSlowPrefill   = "slow_prefill"      // prefill is, or was predicted to be, below 100 tok/s
-	StopSafetyCeiling = "safety_ceiling"    // the sweep ran into the ceiling that exists for hangs
-	StopMemory        = "memory_estimate"   // context unknown and the level is not expected to fit
-	StopNotReached    = "depth_not_reached" // the engine did not process the whole prompt
-	StopError         = "error"             // the engine failed at this level
+	StopServerContext  = "server_context"    // the server's per-request context is too small
+	StopModelContext   = "model_context"     // the model was not trained for more
+	StopRestricted     = "restricted"        // --max-context
+	StopUser           = "user_stopped"      // the user ended the depth sweep (Ctrl-C)
+	StopUploadDeadline = "upload_deadline"   // deeper levels would end after the upload challenge expires
+	StopSlowPrefill    = "slow_prefill"      // early suite 2.0 clients stopped below 100 tok/s; no longer written
+	StopSafetyCeiling  = "safety_ceiling"    // a request took many times its predicted time: the engine hung
+	StopMemory         = "memory_estimate"   // context unknown and the level is not expected to fit
+	StopNotReached     = "depth_not_reached" // the engine did not process the whole prompt
+	StopError          = "error"             // the engine failed at this level
 )
 
 // DepthStop is why no deeper level was measured.

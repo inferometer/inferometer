@@ -16,7 +16,7 @@ Each part answers a different question. The data is most useful when the same ma
 
 | # | Command | Time | Needs | What it gives everyone |
 |---|---|---|---|---|
-| 1 | `inferometer run --endpoint http://127.0.0.1:8080` | ~15 min, longer on a server with a large context | Your engine, already running | Speed and quality of *your* setup, compared with everyone on similar hardware |
+| 1 | `inferometer run --endpoint http://127.0.0.1:8080` | ~15 min; long prompts can add minutes to hours (shown first) | Your engine, already running | Speed and quality of *your* setup, compared with everyone on similar hardware |
 | 2 | `inferometer compare --model ./model.gguf` | ~15 min per engine | The model file on disk | **The cleanest engine-vs-engine data there is**: same machine, same file, every engine. This drives the engine rankings. |
 | 3 | `inferometer refpack build --model ./model.gguf --compare` | minutes (quants) to hours (big full-precision models) | The model file and enough RAM, VRAM or disk (checked before it starts) | **Reference data for accuracy.** It lets everyone measure how much accuracy their engine and quant lose, and your own compare runs are scored right away. |
 
@@ -43,6 +43,10 @@ inferometer run --endpoint http://127.0.0.1:8080 --upload
 INFEROMETER_ENGINE_API_KEY=... inferometer run --endpoint http://127.0.0.1:8080
 # or pass --engine-api-key; INFEROMETER_API_KEY still works as an alias
 ```
+
+The client shows how long is left once it has measured your speed. The depth tests send prompts as long as your server's context
+allows, which can take hours on a slow machine: it warns you first, `--max-context 16k` limits them, and one Ctrl-C while they run ends
+only them and keeps what is finished.
 
 After each run you're asked for the engine's source repository. If you run a **fork**, paste its URL, so fork results are
 shown separately instead of being mixed into upstream.

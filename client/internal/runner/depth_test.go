@@ -132,27 +132,250 @@ func TestDepthEqualToContext(t *testing.T) {
 	wantDepths(t, run, 4096)
 }
 
-// Prefill that falls below 100 tok/s stops the sweep before the next level, as a planned stop.
-func TestDepthSlowPrefillStops(t *testing.T) {
-	f, clk := newFake(600, 40, 262144, 1)
-	f.ppDecay = 3 // whole-prompt rate halves about every 11k tokens
-	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, nil)
-	if !run.Complete {
-		t.Fatal("a slow prefill is not a failure")
+// A slow machine is warned about, never cut short: 30 tok/s completes every level its context allows.
+func TestDepthSlowMachineCompletesWithWarning(t *testing.T) {
+	f, clk := newFake(30, 5, 20480, 1)
+	f.ppDecay, f.tgDecay = 0, 0
+	var lines *[]string
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) { lines = eventLines(c) })
+	wantDepths(t, run, 4096, 16384)
+	for _, d := range []string{"pp@d4096", "pp@d16384"} {
+		if p := perfByTest(run)[d]; p.PP == nil || math.Abs(p.PP.Median-30) > 1 || len(p.Reps) != 2 {
+			t.Fatalf("%s = %+v", d, p)
+		}
 	}
-	wantDepths(t, run, 4096, 16384, 32768)
-	s := run.DepthStop
-	if s == nil || s.Reason != schema.StopSlowPrefill || s.Depth != 65536 {
+	if s := run.DepthStop; s == nil || s.Reason != schema.StopServerContext || s.Depth != 32768 {
 		t.Fatalf("depth_stop = %+v", s)
 	}
-	if f.maxPrompt() > 33000 {
-		t.Fatalf("a prompt of %d tokens was sent after the rate fell", f.maxPrompt())
+	for _, s := range run.Skips {
+		if s.Reason == schema.SkipSlowPrefill {
+			t.Fatalf("a slow prefill must not skip anything: %+v", s)
+		}
 	}
-	if p, _ := depthResult(run, 65536); p.Skipped == nil || *p.Skipped != schema.SkipSlowPrefill {
-		t.Fatalf("d65536 = %+v", p)
+	// 4k: 2 x (137 s + 26 s); 16k: 2 x (546 s + 26 s)
+	if !hasLine(*lines, "depth tests: 4k 5 min (2 runs), 16k 19 min (2 runs); total about 24 min") {
+		t.Fatalf("no time per depth in %q", *lines)
 	}
-	if r, ok := concResult(run, 1); !ok || r.Skipped != nil {
-		t.Fatal("concurrency must still run")
+	if !hasLine(*lines, "up to 16k", "about 24 min on this machine", "press Ctrl-C once", "--max-context 4096 (about 5 min)") {
+		t.Fatalf("no warning in %q", *lines)
+	}
+}
+
+// Prefill that gets much slower with length does not stop the sweep either.
+func TestDepthSlowdownDoesNotStop(t *testing.T) {
+	f, clk := newFake(600, 40, 262144, 1)
+	f.ppDecay = 3
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, nil)
+	wantDepths(t, run, DeepLevels...)
+	if !run.Complete || run.DepthStop != nil {
+		t.Fatalf("complete=%v depth_stop=%+v", run.Complete, run.DepthStop)
+	}
+	if p := perfByTest(run)["pp@d262144"]; p.PP.Median > 60 {
+		t.Fatalf("the test proves nothing at %v tok/s", p.PP.Median)
+	}
+}
+
+// A machine that uses up the cap in an earlier phase still gets its depth tests.
+func TestDepthRunsAfterTheCap(t *testing.T) {
+	f, clk := newFake(3000, 80, 8192, 1)
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) {
+		c.Phases[P5] = cappedPhase{}
+	})
+	wantDepths(t, run, 4096)
+	if run.Complete || run.Fidelity != nil || len(run.Concurrency) != 0 {
+		t.Fatalf("complete=%v fidelity=%v conc=%v: only the depth sweep may follow the cap", run.Complete, run.Fidelity, run.Concurrency)
+	}
+}
+
+type cappedPhase struct{}
+
+func (cappedPhase) ID() string                      { return P5 }
+func (cappedPhase) Run(context.Context, *Env) error { return ErrCap }
+
+func TestQuickStaysShort(t *testing.T) {
+	f, clk := newFake(3000, 80, 262144, 1)
+	run := sweepRun(t, f, clk, schema.ProfileQuick, schema.Hardware{}, schema.ModelInfo{}, nil)
+	wantDepths(t, run, 4096)
+	if run.DepthStop != nil {
+		t.Fatalf("depth_stop = %+v", run.DepthStop)
+	}
+}
+
+func TestDepthMaxContextIsAUserLimit(t *testing.T) {
+	f, clk := newFake(30, 5, 262144, 1)
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) { c.MaxContext = 4096 })
+	wantDepths(t, run, 4096)
+	if s := run.DepthStop; s == nil || s.Reason != schema.StopRestricted || s.Depth != 16384 {
+		t.Fatalf("depth_stop = %+v", s)
+	}
+}
+
+// interruptAdapter acts as a user pressing Ctrl-C during the n-th prompt longer than `over` tokens.
+type interruptAdapter struct {
+	*fakeAdapter
+	over, n int
+	press   func()
+}
+
+func (a *interruptAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
+	if len(r.Prompt) > a.over*fakeCharsPerTok10/10 {
+		if a.n--; a.n == 0 {
+			a.press()
+			<-ctx.Done()
+			return adapters.GenResult{}, ctx.Err()
+		}
+	}
+	return a.fakeAdapter.Complete(ctx, r)
+}
+
+const fakeCharsPerTok10 = 37
+
+func TestCtrlCEndsOnlyTheDepthTests(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		over, n      int
+		want         []int
+		stop         int
+		partialDepth int // a depth that keeps one of its two repetitions
+	}{
+		{"during 32k", 30000, 1, []int{4096, 16384}, 32768, 0},
+		{"second repetition of 16k", 15000, 2, []int{4096, 16384}, 32768, 16384},
+		{"during the first depth", 3500, 1, nil, 4096, 0},
+	} {
+		f, clk := newFake(3000, 80, 262144, 8)
+		sw := &DepthSwitch{}
+		if sw.Stop() {
+			t.Fatal("nothing to stop before the sweep")
+		}
+		again := true
+		a := &interruptAdapter{fakeAdapter: f, over: c.over, n: c.n, press: func() {
+			if !sw.Stop() {
+				t.Errorf("%s: the sweep did not accept the stop", c.name)
+			}
+			again = sw.Stop()
+		}}
+		run, err := New(Config{Adapter: a, Profile: schema.ProfileStandard, Clock: clk, RunID: "int", Phases: markerPhases(), DepthSwitch: sw}).Run(context.Background())
+		if err != nil || !run.Complete || run.Failure != nil {
+			t.Fatalf("%s: err=%v complete=%v failure=%+v", c.name, err, run.Complete, run.Failure)
+		}
+		if again {
+			t.Fatalf("%s: a second Ctrl-C must go to the run", c.name)
+		}
+		wantDepths(t, run, c.want...)
+		if s := run.DepthStop; s == nil || s.Reason != schema.StopUser || s.Depth != c.stop {
+			t.Fatalf("%s: depth_stop = %+v", c.name, s)
+		}
+		if c.partialDepth > 0 {
+			if p := perfByTest(run)["pp@d"+itoa(c.partialDepth)]; len(p.Reps) != 1 || p.PP == nil {
+				t.Fatalf("%s: %+v", c.name, p)
+			}
+		}
+		if r, ok := concResult(run, 8); !ok || r.Skipped != nil {
+			t.Fatalf("%s: the run must go on with concurrency", c.name)
+		}
+		if err := run.Validate(); err != nil && strings.Contains(err.Error(), "depth") {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// Stopping the whole run during the sweep works as before.
+func TestSecondCtrlCStopsTheRun(t *testing.T) {
+	f, clk := newFake(3000, 80, 262144, 8)
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &interruptAdapter{fakeAdapter: f, over: 30000, n: 1, press: cancel}
+	run, err := New(Config{Adapter: a, Profile: schema.ProfileStandard, Clock: clk, RunID: "int", Phases: markerPhases(), DepthSwitch: &DepthSwitch{}}).Run(ctx)
+	if !errors.Is(err, context.Canceled) || run.Complete || len(run.Concurrency) != 0 {
+		t.Fatalf("err=%v complete=%v", err, run.Complete)
+	}
+}
+
+// Depth tests that would outlast the upload challenge are announced early and not started.
+func TestDepthStopsForUploadDeadline(t *testing.T) {
+	f, clk := newFake(420, 40, 262144, 8)
+	f.ppDecay, f.tgDecay = 0, 0
+	by := clk.Now().Add(30 * time.Minute)
+	var lines *[]string
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) {
+		lines = eventLines(c)
+		c.UploadBy = by
+	})
+	wantDepths(t, run, 4096, 16384, 32768, 65536, 131072)
+	if s := run.DepthStop; s == nil || s.Reason != schema.StopUploadDeadline || s.Depth != 262144 {
+		t.Fatalf("depth_stop = %+v", s)
+	}
+	if clk.Now().After(by.Add(-uploadMargin)) || !run.Complete {
+		t.Fatalf("ended %v, deadline %v, complete=%v", clk.Now(), by, run.Complete)
+	}
+	first := -1
+	for i, l := range *lines {
+		if strings.Contains(l, "depth tests will stop after 128k") {
+			first = i
+			break
+		}
+	}
+	if first < 0 || !hasLine((*lines)[first:], "depth 4k, run 1") {
+		t.Fatalf("not announced before the sweep: %q", *lines)
+	}
+}
+
+// There is no estimate before P3 has measured prefill and decode, and it is close afterwards.
+func TestTimeLeft(t *testing.T) {
+	f, clk := newFake(420, 40, 262144, 8)
+	f.ppDecay, f.tgDecay = 0, 0
+	type seen struct {
+		ev Event
+		at time.Time
+	}
+	var evs []seen
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) {
+		c.Progress = func(e Event) { evs = append(evs, seen{e, clk.Now()}) }
+	})
+	end := clk.Now()
+	if !run.Complete {
+		t.Fatal("incomplete")
+	}
+	announced := false
+	for _, s := range evs {
+		switch s.ev.Phase {
+		case P0, P1, P2:
+			if s.ev.LeftKnown {
+				t.Fatalf("an estimate before any speed was measured: %+v", s.ev)
+			}
+			continue
+		case P3b:
+			if !s.ev.LeftKnown {
+				t.Fatalf("no estimate during the sweep: %+v", s.ev)
+			}
+			real := end.Sub(s.at)
+			if d := (s.ev.Left - real).Abs(); d > real/5+30*time.Second {
+				t.Errorf("%s: %v left, really %v", s.ev.Msg, s.ev.Left, real)
+			}
+		}
+		if s.ev.Kind == "note" && strings.HasPrefix(s.ev.Msg, "time left: about") {
+			announced = strings.Contains(s.ev.Msg, "depth sweep") && s.ev.Phase == P3
+		}
+	}
+	if !announced {
+		t.Fatal("the run's time was not announced after the speed tests")
+	}
+}
+
+func TestMeterFollowsThePace(t *testing.T) {
+	clk := newSimClock()
+	e := &Env{Clock: clk}
+	m := e.Meter(10, 100*time.Second, 1)
+	if m.Left() != 100*time.Second {
+		t.Fatalf("start: %v", m.Left())
+	}
+	clk.AdvanceTo(clk.Now().Add(100 * time.Second))
+	m.Step(5) // twice as slow as predicted
+	if m.Left() != 100*time.Second {
+		t.Fatalf("after half: %v", m.Left())
+	}
+	m.Step(10)
+	if m.Left() != 0 {
+		t.Fatalf("end: %v", m.Left())
 	}
 }
 
@@ -175,7 +398,7 @@ func TestDepth256kRunsPastTheCap(t *testing.T) {
 			t.Errorf("c=%d lost to the depth sweep: %+v", c, r)
 		}
 	}
-	if !hasLine(*lines, "testing up to 256k", "on top of the 20m0s limit") {
+	if !hasLine(*lines, "depth tests: 4k", "256k 10 min", "total about") {
 		t.Fatalf("predicted time not printed: %q", *lines)
 	}
 	p := perfByTest(run)["pp@d262144"]
@@ -202,13 +425,10 @@ func TestPlannerPausedAndExtraTime(t *testing.T) {
 		t.Fatalf("remaining after a paused task phase = %v, want 3m30s", got)
 	}
 	left := p.HardRemaining()
-	p.BeginExtra(DepthCeiling)
+	p.BeginExtra()
 	pass(50 * time.Minute)
-	if p.CapReached() || p.overLimit(time.Minute) != nil {
+	if p.CapReached() || p.HardRemaining() != left {
 		t.Fatal("the cap must not cut the sweep")
-	}
-	if err := p.overLimit(2 * time.Hour); !errors.Is(err, errCeiling) {
-		t.Fatalf("beyond the ceiling: %v", err)
 	}
 	p.EndExtra()
 	if p.HardRemaining() != left || p.Remaining() != 210*time.Second {
@@ -281,36 +501,42 @@ func (hangingAdapter) Complete(ctx context.Context, _ adapters.GenRequest) (adap
 	return adapters.GenResult{}, ctx.Err()
 }
 
-// decodingAdapter signals its first token at once and then generates forever.
-type decodingAdapter struct{ *fakeAdapter }
-
-func (decodingAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
-	if r.OnFirstToken != nil {
-		r.OnFirstToken()
+// Only a hang ends a request: the ceiling follows the prediction.
+func TestHangCeiling(t *testing.T) {
+	for _, c := range []struct{ predicted, want time.Duration }{
+		{2 * time.Second, 15 * time.Minute}, {146 * time.Minute, 876 * time.Minute}, {0, hangUnknown},
+	} {
+		if got := hangCeiling(c.predicted); got != c.want {
+			t.Errorf("ceiling(%v) = %v, want %v", c.predicted, got, c.want)
+		}
 	}
-	<-ctx.Done()
-	return adapters.GenResult{}, ctx.Err()
+	f, clk := newFake(3000, 80, 262144, 1)
+	e := &Env{Adapter: hangingAdapter{f}, Run: &schema.Run{}, Planner: NewPlanner(clk, Profiles(schema.ProfileStandard)), RunID: "x"}
+	if _, _, err := e.sendWithin(context.Background(), "p", 1, 1, 20*time.Millisecond); !errors.Is(err, errHung) {
+		t.Fatalf("hung engine: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := e.sendWithin(ctx, "p", 1, 1, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupt: %v", err)
+	}
 }
 
-func TestPrefillInProgressIsCancelled(t *testing.T) {
+func TestHungDepthEndsTheSweepOnly(t *testing.T) {
 	f, clk := newFake(3000, 80, 262144, 1)
-	env := func(a adapters.Adapter) *Env {
-		return &Env{Adapter: a, Run: &schema.Run{}, Planner: NewPlanner(clk, Profiles(schema.ProfileStandard)), RunID: "x"}
+	f.failReq = func(r adapters.GenRequest) error {
+		if len(r.Prompt) > 30000*fakeCharsPerTok10/10 {
+			return errHung
+		}
+		return nil
 	}
-	ctx := context.Background()
-	if _, _, err := env(hangingAdapter{f}).sendWithin(ctx, "p", 1, 1, 20*time.Millisecond, time.Minute, errSlowPrefill); !errors.Is(err, errSlowPrefill) {
-		t.Fatalf("slow prefill: %v", err)
+	run := sweepRun(t, f, clk, schema.ProfileStandard, schema.Hardware{}, schema.ModelInfo{}, nil)
+	wantDepths(t, run, 4096, 16384)
+	if s := run.DepthStop; s == nil || s.Reason != schema.StopSafetyCeiling || s.Depth != 32768 {
+		t.Fatalf("depth_stop = %+v", s)
 	}
-	// the prefill deadline must not cut a reply that has started; the decode allowance does
-	_, _, err := env(decodingAdapter{f}).sendWithin(ctx, "p", 1, 1, 20*time.Millisecond, 100*time.Millisecond, errSlowPrefill)
-	if !errors.Is(err, errDecodeStalled) || errors.Is(err, errSlowPrefill) {
-		t.Fatalf("stalled decode: %v", err)
-	}
-	// an interrupt is neither
-	ictx, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, _, err := env(hangingAdapter{f}).sendWithin(ictx, "p", 1, 1, time.Minute, time.Minute, errSlowPrefill); !errors.Is(err, context.Canceled) {
-		t.Fatalf("interrupt: %v", err)
+	if r, ok := concResult(run, 1); !ok || r.Skipped != nil {
+		t.Fatal("concurrency must still run")
 	}
 }
 

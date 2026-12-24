@@ -14,14 +14,15 @@ import (
 )
 
 // Deep-context sweep (P3b, BENCHMARK_SPEC §6.3). The sweep goes as deep as the server's context allows and runs on
-// its own time. Prefill speed ends it early; the ceiling only catches hangs.
+// its own time, however slow the machine is: the client predicts the time, warns about it and lets the user end it.
 const (
 	depthGenTokens = 128
-	// MinPrefillPace is the prefill rate (tok/s) below which the sweep stops.
-	MinPrefillPace = 100.0
-	// DepthCeiling ends a sweep that hangs. The slowest sweep the pace rule allows, all levels at 100 tok/s,
-	// prefills for about 90 minutes.
-	DepthCeiling = 2 * time.Hour
+	// A request counts as hung after hangFactor times its predicted time, but never before hangFloor. A slow machine
+	// that is still working is far inside it: a prefill that slows with the square of the length needs 4 times the
+	// prediction in the step from 4k to 16k. hangUnknown applies when no speed could be measured.
+	hangFactor  = 6
+	hangFloor   = 15 * time.Minute
+	hangUnknown = 6 * time.Hour
 	// depthOverheadTokens is room for what the engine adds around the prompt: BOS, chat template, nonce.
 	depthOverheadTokens = 96
 	// minDepthShare is the smallest prompt, relative to the nominal depth, that is still sent as that depth.
@@ -174,7 +175,10 @@ type promptTime struct {
 }
 
 // prefillPace predicts prefill times from the whole-prompt times measured so far, shortest first.
-type prefillPace struct{ pts []promptTime }
+type prefillPace struct {
+	pts []promptTime
+	dec []decodePoint
+}
 
 func promptTimeOf(pr schema.PerfResult) (promptTime, bool) {
 	if pr.Skipped != nil || pr.PP == nil || pr.PP.Median <= 0 || pr.TTFTms == nil || pr.TTFTms.Median <= 0 ||
@@ -232,8 +236,7 @@ func (p *prefillPace) rate() float64 {
 
 // predict is the expected time to process a prompt of n tokens; 0 = nothing measured. It continues at the last
 // interval's rate or, when the last two depths show time per token growing with length, along that growth,
-// whichever is slower: a wrong guess at 256k costs up to 44 minutes before the pace deadline cancels it. The short
-// base prompts are too noisy to read a trend from.
+// whichever is slower. The short base prompts are too noisy to read a trend from.
 func (p *prefillPace) predict(n int) time.Duration {
 	r := p.rate()
 	if r <= 0 {
@@ -256,16 +259,14 @@ func (p *prefillPace) predict(n int) time.Duration {
 
 // ---------- requests ----------
 
-// errSlowPrefill means a prefill was cancelled because it could no longer average MinPrefillPace.
-var errSlowPrefill = fmt.Errorf("prefill slower than %.0f tok/s", MinPrefillPace)
+// errHung means a request took so much longer than predicted that the engine is taken to have stopped working.
+var errHung = errors.New("no answer from the engine")
 
-// errDecodeStalled means the reply after a deep prompt took more than four times its predicted time plus a minute.
-var errDecodeStalled = fmt.Errorf("the reply did not finish in time: %w", errCeiling)
+// errUserStopped means the user ended the depth sweep.
+var errUserStopped = errors.New("stopped by the user")
 
-// plannedStop reports errors that end the sweep by rule rather than by an engine failure.
-func plannedStop(err error) bool {
-	return errors.Is(err, errCeiling) || errors.Is(err, errSlowPrefill)
-}
+// plannedStop reports errors that end the sweep but keep the run going and what was measured.
+func plannedStop(err error) bool { return errors.Is(err, errHung) || errors.Is(err, errUserStopped) }
 
 // notReachedError reports a finished request whose prompt the engine did not process in full.
 type notReachedError struct{ got, sent int }
@@ -285,31 +286,25 @@ func checkReached(it Item, sent int, res adapters.GenResult) error {
 	return nil
 }
 
-type firstTokenKey struct{}
-
-// sendDeep is Send with a prefill deadline: the time the prompt takes at MinPrefillPace. That rule decides when a
-// long prompt is abandoned, not a fixed request timeout.
-func (e *Env) sendDeep(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
-	prefill, cause := time.Duration(float64(est)/MinPrefillPace*float64(time.Second)), errSlowPrefill
-	if left := e.Planner.WorkRemaining(); left < prefill {
-		prefill, cause = left, errCeiling
+// hangCeiling is how long a request with the given predicted time may take before it counts as hung.
+func hangCeiling(predicted time.Duration) time.Duration {
+	if predicted <= 0 {
+		return hangUnknown
 	}
-	decode := time.Minute + 4*time.Duration(float64(gen)/e.Planner.TGRate(est)*float64(time.Second))
-	return e.sendWithin(ctx, text, est, gen, prefill, decode, cause)
+	return max(hangFloor, hangFactor*predicted)
 }
 
-// sendWithin cancels the request with cause when no token has arrived after prefill, and with errDecodeStalled when
-// the reply is still running `decode` later.
-func (e *Env) sendWithin(ctx context.Context, text string, est, gen int, prefill, decode time.Duration, cause error) (adapters.GenResult, int, error) {
-	rctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	watch := time.AfterFunc(prefill, func() { cancel(cause) })
-	defer watch.Stop()
-	// The overall deadline also covers an engine that sends an early chunk before it has a token.
-	rctx, stop := context.WithTimeoutCause(rctx, prefill+decode, errDecodeStalled)
-	defer stop()
-	res, n, err := e.Send(context.WithValue(rctx, firstTokenKey{}, func() { watch.Stop() }), text, est, gen)
-	if err != nil && ctx.Err() == nil && rctx.Err() != nil {
+// sendDeep is Send without a fixed request timeout: only the hang ceiling, the user or an interrupt end it.
+func (e *Env) sendDeep(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
+	predicted, _ := e.measuredPace().request(est, gen)
+	return e.sendWithin(ctx, text, est, gen, hangCeiling(predicted))
+}
+
+func (e *Env) sendWithin(ctx context.Context, text string, est, gen int, ceiling time.Duration) (adapters.GenResult, int, error) {
+	rctx, cancel := context.WithTimeoutCause(ctx, ceiling, fmt.Errorf("%w after %s", errHung, Approx(ceiling)))
+	defer cancel()
+	res, n, err := e.Send(rctx, text, est, gen)
+	if err != nil && rctx.Err() != nil {
 		return res, n, context.Cause(rctx)
 	}
 	return res, n, err
@@ -328,6 +323,42 @@ func (e *Env) settle(ctx context.Context) {
 
 // ---------- phase ----------
 
+// depthSkip is a level that will not be tested, decided before any request.
+type depthSkip struct {
+	it     Item
+	plan   schema.DepthPlan
+	reason string // schema.Stop*
+}
+
+// planDepth splits the levels into those the context allows (with the prompt length sized to fit) and the rest.
+func (e *Env) planDepth() (runnable []Item, skipped []depthSkip) {
+	for _, it := range e.depthItems() {
+		if e.MaxContext > 0 && it.Depth > e.MaxContext {
+			detail := "context limit " + depthLabel(e.MaxContext) + " (--max-context)"
+			skipped = append(skipped, depthSkip{it, schema.DepthPlan{Reason: schema.SkipCtx, Detail: detail}, schema.StopRestricted})
+			continue
+		}
+		n, ok := e.depthPrompt(it.Depth, e.contextLimit())
+		if !ok {
+			detail, why := fmt.Sprintf("context limit %s (server)", depthLabel(e.NCtx)), schema.StopServerContext
+			if _, fits := e.depthPrompt(it.Depth, e.ModelMax); !fits {
+				detail, why = fmt.Sprintf("context limit %s (model)", depthLabel(e.ModelMax)), schema.StopModelContext
+			}
+			skipped = append(skipped, depthSkip{it, schema.DepthPlan{Reason: schema.SkipCtx, Detail: detail}, why})
+			continue
+		}
+		it.PromptTokens = n
+		if e.NCtx <= 0 { // the served context is unknown, so whether it is allocated is too
+			if fit := e.fitsDepth(n, it.GenTokens); fit.Known && !fit.OK {
+				skipped = append(skipped, depthSkip{it, schema.DepthPlan{Reason: schema.SkipVRAM, EstGB: fit.NeedGB, Detail: fit.Detail, PromptTokens: n}, schema.StopMemory})
+				continue
+			}
+		}
+		runnable = append(runnable, it)
+	}
+	return runnable, skipped
+}
+
 // DepthPhase (P3b) runs the deep-context tests after the accuracy phases. It is an ascending
 // staircase: the first failing depth is marked failed and every deeper depth is engine_limit; the
 // phase itself succeeds so the run keeps P0-P3/P5-P7 (BENCHMARK_SPEC §6.3).
@@ -335,15 +366,13 @@ type DepthPhase struct{}
 
 func (DepthPhase) ID() string { return P3b }
 func (DepthPhase) Run(ctx context.Context, e *Env) error {
-	items := e.depthItems()
-	if len(items) == 0 {
-		return nil
-	}
+	runnable, excluded := e.planDepth()
+	total := len(runnable) + len(excluded)
 	skip := func(it Item, plan schema.DepthPlan) {
 		e.SkipTests("perf", it, plan.Reason)
 		plan.Depth, plan.Decision = it.Depth, schema.PlanSkip
 		e.Run.DepthPlan = append(e.Run.DepthPlan, plan)
-		e.Emit("item", it.ID, fmt.Sprintf("depth %s: skipped (%s)", depthLabel(it.Depth), plan.Detail), 0, len(items))
+		e.Emit("item", it.ID, fmt.Sprintf("depth %s: skipped (%s)", depthLabel(it.Depth), plan.Detail), 0, total)
 	}
 	// stopped records why the sweep ended: the reason of the shallowest level that was not measured.
 	stopped := func(at Item, reason, detail string) {
@@ -355,40 +384,61 @@ func (DepthPhase) Run(ctx context.Context, e *Env) error {
 			e.Run.DepthStop.SetContext, _ = e.contextToSet()
 		}
 	}
-
-	var runnable []Item
-	for _, it := range items {
-		if e.MaxContext > 0 && it.Depth > e.MaxContext {
-			detail := "context limit " + depthLabel(e.MaxContext) + " (--max-context)"
-			skip(it, schema.DepthPlan{Reason: schema.SkipCtx, Detail: detail})
-			stopped(it, schema.StopRestricted, detail)
-			continue
-		}
-		n, ok := e.depthPrompt(it.Depth, e.contextLimit())
-		if !ok {
-			detail, why := fmt.Sprintf("context limit %s (server)", depthLabel(e.NCtx)), schema.StopServerContext
-			if _, fits := e.depthPrompt(it.Depth, e.ModelMax); !fits {
-				detail, why = fmt.Sprintf("context limit %s (model)", depthLabel(e.ModelMax)), schema.StopModelContext
-			}
-			skip(it, schema.DepthPlan{Reason: schema.SkipCtx, Detail: detail})
-			stopped(it, why, detail)
-			continue
-		}
-		it.PromptTokens = n
-		if e.NCtx <= 0 { // the served context is unknown, so whether it is allocated is too
-			if fit := e.fitsDepth(n, it.GenTokens); fit.Known && !fit.OK {
-				skip(it, schema.DepthPlan{Reason: schema.SkipVRAM, EstGB: fit.NeedGB, Detail: fit.Detail, PromptTokens: n})
-				stopped(it, schema.StopMemory, fit.Detail)
-				continue
-			}
-		}
-		runnable = append(runnable, it)
+	for _, x := range excluded {
+		skip(x.it, x.plan)
+		stopped(x.it, x.reason, x.plan.Detail)
 	}
 	if len(runnable) == 0 {
 		return nil
 	}
+	// stop skips every remaining depth: they are longer, so what rules out the first rules them all out.
+	stop := func(rest []Item, reason, why, detail string) {
+		e.SetLeft(nil) // nothing of the sweep is left
+		pace := e.measuredPace()
+		for _, it := range rest {
+			t, _ := pace.request(it.PromptTokens, it.GenTokens)
+			skip(it, schema.DepthPlan{Reason: reason, Detail: detail, PromptTokens: it.PromptTokens, PredictedS: t.Seconds()})
+		}
+		if len(rest) > 0 {
+			stopped(rest[0], why, detail)
+		}
+	}
 
-	pace := &prefillPace{}
+	current, rep := 0, 0
+	e.SetLeft(func() time.Duration {
+		o := e.depthOutlook(0)
+		if !o.known {
+			return -1
+		}
+		var d time.Duration
+		for i := current; i < len(o.times); i++ {
+			d += o.times[i]
+		}
+		if reps := max(1, runnable[current].Reps); current < len(o.times) {
+			d -= o.times[current] * time.Duration(min(rep, reps)) / time.Duration(reps)
+		}
+		return d
+	})
+	o := e.depthOutlook(0)
+	switch {
+	case !o.known:
+		e.Emit("note", "depth", "depth tests: their time is not known, because no prefill and decode speed could be measured", 0, len(runnable))
+	case o.cut > 0:
+		e.Emit("note", "depth", "depth tests: "+o.text(), 0, len(runnable))
+	}
+	e.warnLongDepth(o)
+	if o.cut < len(o.items) {
+		e.Emit("warn", "depth", o.deadlineText(e), 0, 0)
+	}
+
+	e.Planner.BeginExtra()
+	defer e.Planner.EndExtra()
+	sweep, end := e.DepthSwitch.begin(ctx)
+	defer end()
+	e.sweepEnd = nil
+	defer func() { e.repStart, e.sweepEnd, e.step = nil, nil, 0 }()
+
+	pace := &prefillPace{} // the measured prompts, for the interval rates
 	for _, test := range []string{"pp512", "pp2048"} {
 		for _, pr := range e.Run.Perf {
 			if pr.Test == test {
@@ -396,58 +446,37 @@ func (DepthPhase) Run(ctx context.Context, e *Env) error {
 			}
 		}
 	}
-	predict := func(it Item) time.Duration {
-		if t := pace.predict(it.PromptTokens); t > 0 {
-			return t + time.Duration(float64(it.GenTokens)/e.Planner.TGRate(it.PromptTokens)*float64(time.Second))
-		}
-		return e.Planner.ReqCost(it.PromptTokens, it.GenTokens)
-	}
-	// tooSlow applies the 100 tok/s rule to the next level: the rate the last tokens ran at, and the rate the
-	// whole prompt would then average.
-	tooSlow := func(it Item) (string, bool) {
-		r := pace.rate()
-		if r <= 0 {
-			return "", false
-		}
-		if t := pace.predict(it.PromptTokens).Seconds(); t > 0 {
-			r = math.Min(r, float64(it.PromptTokens)/t)
-		}
-		return fmt.Sprintf("prefill predicted at %.0f tok/s, below %.0f", r, MinPrefillPace), r < MinPrefillPace
-	}
-	// stop skips every remaining depth: they are longer, so what rules out the first rules them all out.
-	stop := func(rest []Item, reason, why, detail string) {
-		for _, it := range rest {
-			skip(it, schema.DepthPlan{Reason: reason, Detail: detail, PromptTokens: it.PromptTokens, PredictedS: predict(it).Seconds()})
-		}
-		if len(rest) > 0 {
-			stopped(rest[0], why, detail)
-		}
-	}
-
-	if _, slow := tooSlow(runnable[0]); !slow {
-		var total time.Duration
-		for _, it := range runnable {
-			total += time.Duration(max(1, it.Reps)) * predict(it)
-		}
-		e.Emit("item", "depth", fmt.Sprintf("testing up to %s: about %s on top of the %s limit at the prefill speed measured so far (longer if it slows with depth)",
-			depthLabel(runnable[len(runnable)-1].Depth), total.Round(time.Second), e.Profile.Cap), 0, len(runnable))
-	}
-	e.Planner.BeginExtra(DepthCeiling)
-	defer e.Planner.EndExtra()
-
 	for i, it := range runnable {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if detail, slow := tooSlow(it); slow {
-			stop(runnable[i:], schema.SkipSlowPrefill, schema.StopSlowPrefill, detail)
+		if sweep.Err() != nil { // between two depths
+			stop(runnable[i:], schema.SkipRestricted, schema.StopUser, errUserStopped.Error())
 			break
 		}
-		it.Cost = predict(it)
+		current, rep = i, 0
 		reps := max(1, it.Reps)
-		e.Emit("item", it.ID, fmt.Sprintf("depth %s x%d", depthLabel(it.Depth), reps), i+1, len(runnable))
+		it.Cost, _ = e.measuredPace().request(it.PromptTokens, it.GenTokens)
+		if e.pastDeadline(e.now().Add(time.Duration(reps) * it.Cost)) {
+			stop(runnable[i:], schema.SkipBudget, schema.StopUploadDeadline,
+				"predicted to end too late for the upload deadline at "+e.UploadBy.UTC().Format("15:04 UTC"))
+			break
+		}
+		e.repStart = func(n int) {
+			rep = n
+			e.step, _ = e.measuredPace().request(it.PromptTokens, it.GenTokens)
+			msg := fmt.Sprintf("depth %s, run %d of %d", depthLabel(it.Depth), min(n+1, reps), reps)
+			if e.step > 0 {
+				msg += ": about " + Approx(e.step)
+			}
+			e.Emit("item", it.ID, msg, i+1, len(runnable))
+			e.step = 0
+		}
 		start := len(e.Run.Perf)
-		err := e.runPerfItem(ctx, it, reps)
+		err := e.runPerfItem(sweep, it, reps)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil {
 			e.Run.DepthPlan = append(e.Run.DepthPlan, schema.DepthPlan{Depth: it.Depth, Decision: schema.PlanRun,
 				PromptTokens: it.PromptTokens, PredictedS: it.Cost.Seconds()})
@@ -456,32 +485,43 @@ func (DepthPhase) Run(ctx context.Context, e *Env) error {
 					e.Run.Perf[k].PrefillInterval = pace.add(e.Run.Perf[k])
 				}
 			}
-			continue
+			if e.sweepEnd == nil {
+				continue
+			}
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		rest := runnable[i:]
+		if err == nil { // this depth kept the repetitions it had finished
+			rest = runnable[i+1:]
+		} else {
+			e.sweepEnd = err
 		}
 		var short notReachedError
-		switch {
-		case errors.Is(err, errSlowPrefill):
-			stop(runnable[i:], schema.SkipSlowPrefill, schema.StopSlowPrefill, fmt.Sprintf("cancelled at depth %s: %v", depthLabel(it.Depth), err))
+		switch why := e.sweepEnd; {
+		case errors.Is(why, errUserStopped):
+			end() // from here on an interrupt means the whole run
+			stop(rest, schema.SkipRestricted, schema.StopUser, errUserStopped.Error())
 			e.settle(ctx)
-		case errors.Is(err, errCeiling):
-			stop(runnable[i:], schema.SkipBudget, schema.StopSafetyCeiling, fmt.Sprintf("stopped at depth %s: %v (%s)", depthLabel(it.Depth), err, DepthCeiling))
+		case errors.Is(why, errHung):
+			detail := fmt.Sprintf("depth %s: %v", depthLabel(it.Depth), why)
+			stop(rest, schema.SkipBudget, schema.StopSafetyCeiling, detail)
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, detail)
 			e.settle(ctx)
-		case errors.As(err, &short):
+		case errors.As(why, &short):
 			skip(it, schema.DepthPlan{Reason: schema.SkipDepthNotReached, Detail: short.Error(), PromptTokens: it.PromptTokens})
 			stopped(it, schema.StopNotReached, short.Error())
 			stop(runnable[i+1:], schema.SkipDepthNotReached, schema.StopNotReached, fmt.Sprintf("depth %s was not reached", depthLabel(it.Depth)))
 			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
 				fmt.Sprintf("depth %s: not published: %v", depthLabel(it.Depth), short))
 		default:
-			e.failDepth(it, runnable[i+1:], err, i+1, len(runnable))
-			stopped(it, schema.StopError, err.Error())
+			e.failDepth(it, runnable[i+1:], why, i+1, len(runnable))
+			stopped(it, schema.StopError, why.Error())
 			return nil
 		}
 		break
 	}
+	end()
+	e.repStart, e.sweepEnd = nil, nil
+	e.SetLeft(nil)
 	e.recheckDepthZero(ctx)
 	return nil
 }

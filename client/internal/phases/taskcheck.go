@@ -214,7 +214,8 @@ func templateRequest(msgs []adapters.Message, tool bool) adapters.GenRequest {
 }
 
 // runTemplateChecks runs the §8.4 pairs and returns one row per structure. It never fails the run.
-func runTemplateChecks(ctx context.Context, env *runner.Env, slots int, ctrl []string) []schema.TemplateCheck {
+// after is the predicted time of the task items that follow, for the time left.
+func runTemplateChecks(ctx context.Context, env *runner.Env, slots int, ctrl []string, after time.Duration) []schema.TemplateCheck {
 	n := templatePairsFor(env.Run.Profile)
 	all := tasks.TemplatePairs(suiteMajor(), templateSeed(env), n)
 	caps := env.Adapter.Capabilities()
@@ -226,6 +227,12 @@ func runTemplateChecks(ctx context.Context, env *runner.Env, slots int, ctrl []s
 			fmt.Sprintf("chat-template check %q skipped: %s", structure, reason))
 		slog.Info("template check skipped", "structure", structure, "reason", reason)
 	}
+	var predicted time.Duration
+	if env.Planner != nil {
+		predicted = templateCost(env, slots)
+	}
+	meter := env.Meter(len(all), predicted, slots)
+	env.SetLeft(func() time.Duration { return meter.Left() + after })
 	done := 0
 	for _, st := range tasks.TemplateStructures() {
 		if ctx.Err() != nil || env.Planner.CapReached() {
@@ -265,6 +272,7 @@ func runTemplateChecks(ctx context.Context, env *runner.Env, slots int, ctrl []s
 				mu.Lock()
 				outs[i] = o
 				done++
+				meter.Step(done)
 				env.Emit("item", "template:"+st, "", done, len(all))
 				mu.Unlock()
 			}(i, p)

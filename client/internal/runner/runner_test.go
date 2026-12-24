@@ -148,7 +148,8 @@ func TestCapNeverExceeded(t *testing.T) {
 		for _, p := range []schema.Profile{schema.ProfileQuick, schema.ProfileStandard} {
 			f, clk := newFake(speeds[0], speeds[1], 131072, 4)
 			f.ppDecay, f.tgDecay = 1.5, 1.5 // far worse than the planner's linear prior
-			run := doRun(t, f, clk, p)
+			// The depth sweep has its own time; every other phase together must stay under the cap.
+			run := sweepRun(t, f, clk, p, schema.Hardware{}, schema.ModelInfo{}, func(c *Config) { c.Phases = nil; c.MaxContext = 1 })
 			// The hard cap stops new work, but a request already in flight is allowed to finish
 			// (BENCHMARK_SPEC §10 rule 5), so allow a small overshoot.
 			if limit := Profiles(p).Cap.Seconds() * 1.02; run.DurationS > limit {

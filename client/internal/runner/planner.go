@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"time"
@@ -18,9 +19,6 @@ var ErrCap = errors.New("runner: hard time cap reached")
 
 // errCapPartial means the item recorded partial reps before the cap hit (so it is not also skipped).
 var errCapPartial = fmt.Errorf("%w (after partial item)", ErrCap)
-
-// errCeiling means the safety ceiling of the depth sweep is reached.
-var errCeiling = errors.New("runner: safety ceiling reached")
 
 // ErrEngineDead is returned after repeated consecutive request failures.
 var ErrEngineDead = errors.New("runner: engine failing repeatedly")
@@ -55,8 +53,9 @@ type Planner struct {
 	cur       string
 	curStart  time.Duration // Elapsed() at the phase start, so paused time never counts against a phase
 	curBudget time.Duration
-	// extraStart/extraEnd bound work that runs on its own time (BeginExtra); extraEnd 0 = none.
-	extraStart, extraEnd time.Duration
+	// extra marks work that runs on its own time (BeginExtra), since extraStart.
+	extra      bool
+	extraStart time.Duration
 	// tailReserve is time held back for the risky tail phases (P3b, P4) so earlier phases cannot
 	// consume the whole hard cap and starve them. It is released when the tail starts.
 	tailReserve time.Duration
@@ -64,6 +63,8 @@ type Planner struct {
 	pp0, tg0 float64 // rate at depth 0, tokens/s
 	sPP, sTG float64 // linear decay per token of depth
 	overhead time.Duration
+	// ppSeen/tgSeen: the rates are measurements of this run, not the starting assumptions or the warmup's guess.
+	ppSeen, tgSeen bool
 
 	// paused accumulates time spent on setup that must not count against the measurement budget
 	// (reference-pack download/verification). pauseAt is non-zero while a pause is open.
@@ -117,8 +118,8 @@ func (p *Planner) ReserveTail(d time.Duration) {
 
 // cap is the wall-clock deadline earlier phases may use (the hard cap minus the tail reserve).
 func (p *Planner) cap() time.Duration {
-	if p.extraEnd > 0 {
-		return p.extraEnd
+	if p.extra {
+		return math.MaxInt64 // own time: no limit but the hang ceiling of each request
 	}
 	if p.tailReserve > 0 && p.cur != P3b && p.cur != P4 {
 		return p.capD - p.tailReserve
@@ -127,37 +128,19 @@ func (p *Planner) cap() time.Duration {
 }
 
 // BeginExtra starts work that runs on its own time: until EndExtra neither the profile's cap nor the phase budget
-// applies, only ceiling, and EndExtra extends both by the time actually used, so no other phase pays for it. The
+// applies, and EndExtra extends both by the time actually used, so no other phase pays for it. The
 // depth sweep uses it (BENCHMARK_SPEC §10).
-func (p *Planner) BeginExtra(ceiling time.Duration) {
-	p.extraStart = p.Elapsed()
-	p.extraEnd = p.extraStart + ceiling
-}
+func (p *Planner) BeginExtra() { p.extra, p.extraStart = true, p.Elapsed() }
 
 // EndExtra ends BeginExtra; it does nothing when no extra work is open.
 func (p *Planner) EndExtra() {
-	if p.extraEnd == 0 {
+	if !p.extra {
 		return
 	}
 	used := p.Elapsed() - p.extraStart
 	p.capD += used
 	p.curStart += used
-	p.extraEnd = 0
-}
-
-// WorkRemaining is the time left before the current ceiling or cap.
-func (p *Planner) WorkRemaining() time.Duration { return p.cap() - p.Elapsed() }
-
-// overLimit says why work of the given cost may not start: errCeiling inside BeginExtra, ErrCap otherwise, nil
-// when there is room.
-func (p *Planner) overLimit(cost time.Duration) error {
-	switch {
-	case p.Elapsed()+cost <= p.cap():
-		return nil
-	case p.extraEnd > 0:
-		return errCeiling
-	}
-	return ErrCap
+	p.extra = false
 }
 
 // BeginPhase opens a phase; its budget is the nominal budget plus rollover.
@@ -191,7 +174,13 @@ func (p *Planner) CapReached() bool { return p.Elapsed() >= p.cap() }
 func (p *Planner) HardCapReached() bool { return p.Elapsed() >= p.capD }
 
 // HardRemaining is the time left before the profile's hard wall-clock cap.
-func (p *Planner) HardRemaining() time.Duration { return p.capD - p.Elapsed() }
+// Work on its own time (BeginExtra) does not use it up.
+func (p *Planner) HardRemaining() time.Duration {
+	if p.extra {
+		return p.capD - p.extraStart
+	}
+	return p.capD - p.Elapsed()
+}
 
 // PhaseContext bounds a phase by what the planner has left: its phase budget (including rollover) and
 // the hard cap, whichever is sooner. grace lets the request already in flight finish; without this a
@@ -262,8 +251,15 @@ func refine(r0, s *float64, depth int, measured float64) {
 }
 
 // ObservePP / ObserveTG refine the linear depth-decay model after a measurement.
-func (p *Planner) ObservePP(depth int, rate float64) { refine(&p.pp0, &p.sPP, depth, rate) }
-func (p *Planner) ObserveTG(depth int, rate float64) { refine(&p.tg0, &p.sTG, depth, rate) }
+func (p *Planner) ObservePP(depth int, rate float64) {
+	p.ppSeen = p.ppSeen || rate > 0
+	refine(&p.pp0, &p.sPP, depth, rate)
+}
+
+func (p *Planner) ObserveTG(depth int, rate float64) {
+	p.tgSeen = p.tgSeen || rate > 0
+	refine(&p.tg0, &p.sTG, depth, rate)
+}
 
 // ReqCost predicts the duration of one request: prompt/pp(depth) + gen/tg(depth) + overhead.
 // Prefill runs over depths 0..prompt, so pp is evaluated at the midpoint.
