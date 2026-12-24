@@ -130,19 +130,27 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 	if slots < 1 {
 		slots = 1
 	}
-	sem := make(chan struct{}, slots)
+	needOf := func(it qbench.Item) int { return len(it.Prompt)/4 + templateTokens + it.MaxTokens }
+	pool := env.NCtx
+	if pool <= 0 {
+		for _, w := range work {
+			pool = max(pool, needOf(w.it))
+		}
+	}
+	gate := newContextGate(slots, pool)
 	var wg sync.WaitGroup
 	for _, w := range work {
-		if ctx.Err() != nil {
+		release, err := gate.acquire(ctx, needOf(w.it))
+		if err != nil {
 			break
 		}
-		sem <- struct{}{}
 		wg.Add(1)
 		go func(w struct {
 			bi, ii int
 			it     qbench.Item
 		}) {
-			defer func() { <-sem; wg.Done() }()
+			defer wg.Done()
+			defer release()
 			res := runQBenchItem(ctx, env, w.it, py, pyAvailable)
 			if !res.present {
 				return

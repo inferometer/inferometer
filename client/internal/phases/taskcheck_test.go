@@ -14,6 +14,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/tasks"
 )
@@ -47,7 +48,7 @@ func TestClassifyErr(t *testing.T) {
 }
 
 func TestGradeTaskAndSummarize(t *testing.T) {
-	it, _ := tasks.ItemAt(1, "arith_word", 0)
+	it, _ := tasks.ItemAt(2, "arith_word", 0)
 	good := "Final answer: " + it.Answer
 	ctrl := []string{"<|im_end|>"}
 	var items []schema.TaskItem
@@ -82,75 +83,58 @@ func TestGradeTaskAndSummarize(t *testing.T) {
 		}
 		items = append(items, got)
 	}
-	s := summarize(items)["arith_word"]
+	s := taskgrade.Summarize(items)["arith_word"]
 	// scorable: correct, leak, wrong, reasoning-only, reasoning+content, empty stop, clean end = 7; errors: 4.
 	if s.N != 7 || s.Correct != 4 || s.Errors != 4 || s.AnswerInReasoning != 1 || s.ReasoningChannel != 1 {
 		t.Errorf("summary %+v", s)
 	}
 }
 
-// TestGradeTaskGradesUploadedText pins grading to the capped text that is uploaded. The server only ever sees
-// schema.MaxOutputBytes of an output, so an answer past the cap must not be client-correct: a long trace whose
-// "Final answer:" is cut off is client-wrong and server-wrong, not client-correct and server-wrong.
+// The whole reply is uploaded and graded: suite 1.x cut it at 2,048 bytes, which made 1,337 of 2,858 wrong answers of
+// suite 1.9 unknowable. A reply over the suite 2 cap keeps its end, where the answer is.
 func TestGradeTaskGradesUploadedText(t *testing.T) {
-	it, _ := tasks.ItemAt(1, "arith_word", 0)
+	it, _ := tasks.ItemAt(2, "arith_word", 0)
 	good := "Final answer: " + it.Answer
-	ctrl := []string{"<|im_end|>"}
-	// The trace alone exceeds the cap, so "Final answer:" only exists past schema.MaxOutputBytes.
-	longTrace := strings.Repeat("Thinking about the numbers. ", 200)
+	for _, tc := range []struct {
+		name    string
+		work    int // repetitions before the answer
+		clipped bool
+	}{{"short", 0, false}, {"over the old cap", 200, false}, {"over the new cap", 2000, true}} {
+		text := strings.Repeat("Thinking about the numbers. ", tc.work) + good
+		for _, channel := range []string{"", schema.AnswerChannelReasoning} {
+			res := adapters.GenResult{Text: text, FinishReason: "stop"}
+			if channel != "" {
+				res = adapters.GenResult{Reasoning: text, FinishReason: "stop"}
+			}
+			got := gradeTask(it, res, nil)
+			server, _ := tasks.GradeReply(2, 0, it, got.Output, nil)
+			if !got.ClientCorrect || !server || got.Clipped != tc.clipped || got.AnswerChannel != channel || len(got.Output) > schema.MaxTaskOutputBytes {
+				t.Errorf("%s/%s: correct=%v server=%v clipped=%v channel=%q %d bytes", tc.name, channel, got.ClientCorrect, server, got.Clipped, got.AnswerChannel, len(got.Output))
+			}
+		}
+	}
+	cut := gradeTask(it, adapters.GenResult{Text: "still working", FinishReason: "length", CompletionTokens: 9}, nil)
+	if cut.ClientCorrect || cut.Errored || !cut.Truncated {
+		t.Errorf("a reply cut by the token limit: %+v", cut)
+	}
+}
 
-	t.Run("short answer is correct", func(t *testing.T) {
-		got := gradeTask(it, adapters.GenResult{Text: good, FinishReason: "stop"}, ctrl)
-		if !got.ClientCorrect {
-			t.Fatalf("short answer not correct: %+v", got)
-		}
-		if got.Output != good || len(got.Output) > schema.MaxOutputBytes {
-			t.Errorf("output %q (%d bytes)", got.Output, len(got.Output))
-		}
-	})
-
-	t.Run("answer past the cap is not client-correct", func(t *testing.T) {
-		long := longTrace + good
-		if len(long) <= schema.MaxOutputBytes {
-			t.Fatalf("test output is %d bytes, want over %d", len(long), schema.MaxOutputBytes)
-		}
-		got := gradeTask(it, adapters.GenResult{Text: long, FinishReason: "stop"}, ctrl)
-		if got.ClientCorrect {
-			t.Error("graded text the server cannot see: the answer is past the upload cap")
-		}
-		if len(got.Output) != schema.MaxOutputBytes {
-			t.Errorf("output is %d bytes, want the %d-byte cap", len(got.Output), schema.MaxOutputBytes)
-		}
-		if strings.Contains(got.Output, "Final answer:") {
-			t.Error("the cap should cut the answer off")
-		}
-	})
-
-	t.Run("reasoning answer past the cap is not client-correct", func(t *testing.T) {
-		long := longTrace + good
-		got := gradeTask(it, adapters.GenResult{Reasoning: long, FinishReason: "stop"}, ctrl)
-		if got.AnswerChannel != schema.AnswerChannelReasoning {
-			t.Errorf("channel %q, want reasoning", got.AnswerChannel)
-		}
-		if got.ClientCorrect {
-			t.Error("graded reasoning the server cannot see: the answer is past the upload cap")
-		}
-		if len(got.Output) != schema.MaxOutputBytes {
-			t.Errorf("output is %d bytes, want the %d-byte cap", len(got.Output), schema.MaxOutputBytes)
-		}
-	})
-
-	t.Run("short reasoning answer is correct", func(t *testing.T) {
-		got := gradeTask(it, adapters.GenResult{Reasoning: good, FinishReason: "stop"}, ctrl)
-		if !got.ClientCorrect || got.AnswerChannel != schema.AnswerChannelReasoning {
-			t.Errorf("short reasoning answer: %+v", got)
-		}
-	})
+func TestSummarizeLeavesOutExtras(t *testing.T) {
+	s := taskgrade.Summarize([]schema.TaskItem{
+		{Family: "trace", Index: 0, ClientCorrect: true},
+		{Family: "trace", Index: 1, Truncated: true},
+		{Family: "trace", Index: 2, Errored: true, ErrorKind: errKindUnavailable},
+		{Family: "trace", Index: 3, Errored: true, ErrorKind: errKindHTTP},
+		{Family: "trace", Index: tasks.SeededBase + 5, ClientCorrect: true},
+	})["trace"]
+	if s.N != 2 || s.Correct != 1 || s.Errors != 2 || s.Unavailable != 1 || s.Truncated != 1 {
+		t.Errorf("summary %+v", s)
+	}
 }
 
 func TestAccuracyNullWhenNothingScorable(t *testing.T) {
-	it, _ := tasks.ItemAt(1, "strings", 0)
-	sum := summarize([]schema.TaskItem{erroredTask(it, errors.New("x")), erroredTask(it, errors.New("y"))})
+	it, _ := tasks.ItemAt(2, "strings", 0)
+	sum := taskgrade.Summarize([]schema.TaskItem{erroredTask(it, errors.New("x")), erroredTask(it, errors.New("y"))})
 	b, _ := json.Marshal(sum["strings"])
 	if !strings.Contains(string(b), `"accuracy":null`) || !strings.Contains(string(b), `"errors":2`) || !strings.Contains(string(b), `"n":0`) {
 		t.Errorf("got %s", b)
@@ -227,7 +211,7 @@ func (f *fakeEngine) Complete(_ context.Context, req adapters.GenRequest) (adapt
 	}
 	// A task request: answer correctly by asking the generator (the prompt is unique per item).
 	for _, fam := range tasks.Names() {
-		for _, it := range tasks.Items(1, fam, 40) {
+		for _, it := range tasks.Items(2, fam, 40) {
 			if it.Prompt == req.Messages[0].Content {
 				if f.truncateFirst {
 					f.mu.Lock()
@@ -519,6 +503,72 @@ func TestTasksRunReasoningOnly(t *testing.T) {
 	for _, it := range env.Run.Tasks.Items {
 		if it.AnswerChannel != schema.AnswerChannelReasoning || !it.ClientCorrect || it.Output == "" {
 			t.Errorf("%s/%d: %+v", it.Family, it.Index, it)
+		}
+	}
+}
+
+// poolEngine fails like an engine whose slots share one context: requests that do not fit together break.
+type poolEngine struct {
+	fakeEngine
+	pool             int
+	pmu              sync.Mutex
+	used, over, peak int
+	inFlight         int
+}
+
+func (e *poolEngine) Complete(ctx context.Context, req adapters.GenRequest) (adapters.GenResult, error) {
+	n := len(req.Messages[0].Content)/4 + req.MaxTokens
+	e.pmu.Lock()
+	e.used += n
+	e.inFlight++
+	e.peak = max(e.peak, e.inFlight)
+	if e.used > e.pool {
+		e.over++
+	}
+	e.pmu.Unlock()
+	time.Sleep(time.Millisecond)
+	r, err := e.fakeEngine.Complete(ctx, req)
+	e.pmu.Lock()
+	e.used -= n
+	e.inFlight--
+	e.pmu.Unlock()
+	return r, err
+}
+
+// A public run with 4 slots at n_ctx 16384 lost 37 to 39 of 40 kv_retrieve items to shared context.
+func TestTasksRunSchedulesByContext(t *testing.T) {
+	for _, tc := range []struct{ nctx, unavailable int }{{16384, 0}, {8192, 20}, {0, 0}} {
+		eng := &poolEngine{pool: tc.nctx}
+		if tc.nctx == 0 {
+			eng.pool = 16384 // the client does not know it
+		}
+		env := newEnv(t, eng, schema.ProfileStandard)
+		env.NCtx, env.Slots = tc.nctx, 4
+		if err := (Tasks{}).Run(context.Background(), env); err != nil {
+			t.Fatal(err)
+		}
+		if eng.over != 0 || eng.peak < 4 {
+			t.Errorf("n_ctx %d: %d requests over the pool, peak %d in flight", tc.nctx, eng.over, eng.peak)
+		}
+		kv := env.Run.Tasks.Summary["kv_retrieve"]
+		if kv.Unavailable != tc.unavailable || kv.Errors != tc.unavailable || kv.N != 40-tc.unavailable || kv.Correct != kv.N {
+			t.Errorf("n_ctx %d: %+v", tc.nctx, kv)
+		}
+		if warned := strings.Contains(strings.Join(env.Run.Hardware.DetectionWarnings, "\n"), "do not fit the served context"); warned != (tc.unavailable > 0) {
+			t.Errorf("n_ctx %d: warnings %v", tc.nctx, env.Run.Hardware.DetectionWarnings)
+		}
+	}
+}
+
+func TestContextErrorIsUnavailable(t *testing.T) {
+	it, _ := tasks.ItemAt(2, "kv_retrieve", 3)
+	for body, want := range map[string]string{
+		`{"error":{"message":"the request exceeds the available context size, try increasing it","n_ctx":4096}}`: errKindUnavailable,
+		`{"message":"This model's maximum context length is 4096 tokens."}`:                                      errKindUnavailable,
+		`{"error":"model crashed"}`: errKindHTTP,
+	} {
+		if got := erroredTask(it, fmt.Errorf("x: %w", &adapters.HTTPError{Status: 400, Body: body})); got.ErrorKind != want {
+			t.Errorf("%s: kind %q", body, got.ErrorKind)
 		}
 	}
 }

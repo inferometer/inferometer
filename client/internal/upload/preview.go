@@ -8,7 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/tasks"
 )
 
 // Encode returns the exact JSON document that Upload sends (before gzip).
@@ -239,14 +241,31 @@ func TaskLines(run *schema.Run) []string {
 		return nil
 	}
 	var out []string
-	var n, errs, air int
+	var n, errs, air, unavailable, truncated int
 	for _, s := range run.Tasks.Summary {
 		n += s.N
 		errs += s.Errors
 		air += s.AnswerInReasoning
+		unavailable += s.Unavailable
+		truncated += s.Truncated
 	}
 	if n+errs > 0 {
-		out = append(out, fmt.Sprintf("%d items scored, %d harness errors excluded from accuracy, %d answers left in the reasoning field (scored wrong)", n, errs, air))
+		out = append(out, fmt.Sprintf("%d items scored, %d harness errors excluded from accuracy, %d answers graded from the reasoning field", n, errs-unavailable, air))
+	}
+	if unavailable > 0 {
+		out = append(out, fmt.Sprintf("%d items did not fit the served context", unavailable))
+	}
+	if truncated > 0 {
+		out = append(out, fmt.Sprintf("%d replies hit the token limit before an answer (scored as they are)", truncated))
+	}
+	if major, _ := taskgrade.Version(run.SuiteVersion); major >= 2 {
+		var rs []tasks.Result
+		for fam, s := range run.Tasks.Summary {
+			rs = append(rs, tasks.Result{Family: fam, Correct: s.Correct, Total: s.N})
+		}
+		if gap := tasks.CoverageGap(major, rs); gap != "" {
+			out = append(out, "incomplete task suite, no score will be published: "+gap)
+		}
 	}
 	if k := len(run.Tasks.ForbiddenTokens); k > 0 {
 		out = append(out, fmt.Sprintf("%d chat-template control tokens checked for leaks in every reply (list uploaded)", k))

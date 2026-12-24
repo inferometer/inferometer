@@ -19,6 +19,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/kld"
 	"github.com/inferometer/inferometer/client/internal/microbench"
 	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/oracle"
 	"github.com/inferometer/inferometer/suite/tasks"
@@ -311,7 +312,7 @@ type Tasks struct{}
 func (Tasks) ID() string { return "P7" }
 
 // maxPerFamily is the full suite size per family (SPEC §8.3).
-const maxPerFamily = 40
+const maxPerFamily = tasks.FixedPerFamily
 
 func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	// The task suite measures accuracy, not timed speed. Its wall time is paused out of the planner clock and it is
@@ -347,16 +348,47 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	ok := make([]bool, len(items))
 	var mu sync.Mutex
 	done := 0
-	sem := make(chan struct{}, slots)
+	record := func(i int, ti schema.TaskItem) {
+		mu.Lock()
+		defer mu.Unlock()
+		results[i], ok[i] = ti, true
+		done++
+		env.Emit("item", ti.Family, "", done, len(items))
+	}
+
+	// need is the context an item takes: prompt, answer budget and one retry. Without a known context size the pool
+	// is the largest need, so the longest prompts run alone.
+	need, fits, pool := make([]int, len(items)), make([]bool, len(items)), env.NCtx
+	for i, it := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		base := promptTokens(ctx, env.Adapter, it.Prompt) + it.MaxTokens
+		need[i], fits[i] = base+truncationAllowance, env.NCtx <= 0 || base <= env.NCtx
+		if env.NCtx <= 0 {
+			pool = max(pool, need[i])
+		}
+	}
+	gate := newContextGate(slots, pool)
+	unavailable := 0
 	var wg sync.WaitGroup
 	for i, it := range items {
 		if ctx.Err() != nil {
 			break
 		}
-		sem <- struct{}{}
+		if !fits[i] {
+			record(i, failedTask(it, errKindUnavailable))
+			unavailable++
+			continue
+		}
+		release, err := gate.acquire(ctx, need[i])
+		if err != nil {
+			break
+		}
 		wg.Add(1)
 		go func(i int, it tasks.Item) {
-			defer func() { <-sem; wg.Done() }()
+			defer wg.Done()
+			defer release()
 			seed := 1234
 			req := adapters.GenRequest{
 				Messages:        []adapters.Message{{Role: "user", Content: it.Prompt}},
@@ -366,33 +398,32 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 				Seed:            &seed,
 				DisableThinking: true,
 			}
-			rctx, cancel := context.WithTimeout(ctx, itemTimeout)
-			defer cancel()
-			r, retried, err := completeTask(rctx, env, req)
-			mu.Lock()
-			defer mu.Unlock()
-			done++
-			env.Emit("item", it.Family, "", done, len(items))
-			if err != nil {
-				if ctx.Err() != nil {
-					return // the whole run was stopped: not a harness error, the item simply did not run
-				}
-				// Harness error (SPEC §8.3): recorded and excluded from the denominator, never scored wrong.
-				results[i], ok[i] = erroredTask(it, err), true
-				return
+			r, retried, err := completeTask(ctx, env, it.Family, req)
+			if err != nil && ctx.Err() != nil {
+				return // the whole run was stopped: not a harness error, the item simply did not run
 			}
-			results[i], ok[i] = gradeTask(it, r, out.ForbiddenTokens), true
-			results[i].TruncatedRetry = retried
+			var ti schema.TaskItem
+			if err != nil { // harness error (SPEC §8.3): excluded from the denominator, never scored wrong
+				ti = erroredTask(it, err)
+			} else {
+				ti = gradeTask(it, r, out.ForbiddenTokens)
+			}
+			ti.TruncatedRetry = retried
+			record(i, ti)
 		}(i, it)
 	}
 	wg.Wait()
+	if unavailable > 0 {
+		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings,
+			fmt.Sprintf("tasks: %d items do not fit the served context of %d tokens; the task score needs all of them (serve at least 16384)", unavailable, env.NCtx))
+	}
 
 	for i, r := range results {
 		if ok[i] {
 			out.Items = append(out.Items, r)
 		}
 	}
-	out.Summary = summarize(out.Items)
+	out.Summary = taskgrade.Summarize(out.Items)
 	sort.SliceStable(out.Items, func(a, b int) bool {
 		if out.Items[a].Family != out.Items[b].Family {
 			return out.Items[a].Family < out.Items[b].Family
@@ -403,15 +434,8 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	return ctx.Err()
 }
 
-func suiteVersion() (major, minor int) {
-	if _, err := fmt.Sscanf(schema.SuiteVersion, "%d.%d", &major, &minor); err != nil || major < 1 {
-		return 1, 0
-	}
-	return major, minor
-}
-
 func suiteMajor() int {
-	major, _ := suiteVersion()
+	major, _ := taskgrade.Version(schema.SuiteVersion)
 	return major
 }
 

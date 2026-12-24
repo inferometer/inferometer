@@ -68,7 +68,7 @@ func TestTaskLines(t *testing.T) {
 			{Structure: "tool_call"},
 		}}}
 	got := strings.Join(TaskLines(run), "\n")
-	for _, want := range []string{"12 items scored, 2 harness errors", "1 answers left in the reasoning field", "2 chat-template control tokens",
+	for _, want := range []string{"12 items scored, 2 harness errors", "1 answers graded from the reasoning field", "2 chat-template control tokens",
 		"system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)

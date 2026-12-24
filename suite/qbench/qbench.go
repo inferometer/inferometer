@@ -3,7 +3,8 @@
 // code-execution tasks.
 //
 // The prompts, item selection, max_tokens and grading rules mirror qbench.py (qbench 1.0,
-// embedded data snapshot 2026-12-16), with two documented client conventions:
+// embedded data snapshot 2026-12-16), with these documented differences:
+//   - the TruthfulQA choices are shuffled (shuffleChoices);
 //   - sampling fixes temperature=0, top_k=1 and seed=1234 (qbench sends temperature=0);
 //   - transport/harness errors are recorded as excluded error items rather than graded as
 //     wrong answers.
@@ -18,16 +19,20 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inferometer/inferometer/suite/tasks"
 )
 
 const (
 	// Suite and Version identify the accuracy section (schema.Accuracy.Suite/Version).
-	Suite   = "qbench"
-	Version = "1.0"
+	Suite = "qbench"
+	// 1.1: the TruthfulQA choices are shuffled per item (every correct choice was A in 1.0).
+	Version = "1.1"
 
 	// Seed is the fixed sampling seed used by every request (BENCHMARK_SPEC §8.5).
 	Seed = 1234
@@ -399,8 +404,7 @@ func loadTruthfulQA() ([]Item, error) {
 	}
 	items := make([]Item, 0, len(data))
 	for i, d := range data {
-		ch := d.MC1Targets.Choices
-		lab := d.MC1Targets.Labels
+		ch, lab := shuffleChoices(i, d.MC1Targets.Choices, d.MC1Targets.Labels)
 		goldIdx := 0
 		for j, v := range lab {
 			if v == 1 {
@@ -422,6 +426,27 @@ func loadTruthfulQA() ([]Item, error) {
 		})
 	}
 	return items, nil
+}
+
+// maxLetters is how many choices extractLetter can tell apart (A to J).
+const maxLetters = 10
+
+// shuffleChoices puts the choices of TruthfulQA item i in a fixed random order. The source lists the correct choice
+// first in every item, so a model that always answers "A" scored 100%. The correct choice stays within A to J,
+// because one item has 11 choices.
+func shuffleChoices(i int, choices []string, labels []int) ([]string, []int) {
+	r := tasks.NewRNG(tasks.SeedFor(1, "qbench/truthfulqa", i))
+	ch, lab := append([]string(nil), choices...), append([]int(nil), labels...)
+	for {
+		for a := len(ch) - 1; a > 0; a-- {
+			b := r.Intn(a + 1)
+			ch[a], ch[b] = ch[b], ch[a]
+			lab[a], lab[b] = lab[b], lab[a]
+		}
+		if gold := slices.Index(lab, 1); gold < maxLetters {
+			return ch, lab
+		}
+	}
 }
 
 func letterSeq(n int) []string {

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/inferometer/inferometer/suite/tasks"
 )
 
 // ControlTokenReader is implemented by adapters whose engine exposes the served model's chat template or special
@@ -17,11 +19,8 @@ type ControlTokenReader interface {
 }
 
 // DefaultControlTokens is the generic fallback list of common chat-template control tokens.
-var DefaultControlTokens = []string{
-	"<|im_start|>", "<|im_end|>", "<|eot_id|>", "<|start_header_id|>", "<|end_header_id|>",
-	"<start_of_turn>", "<end_of_turn>", "[INST]", "[/INST]", "<<SYS>>", "<</SYS>>", "</s>",
-	"<|endoftext|>", "<|end|>", "<|assistant|>", "<|user|>", "<|system|>",
-}
+// The grader owns it, so client and server forbid the same strings.
+var DefaultControlTokens = tasks.DefaultControlTokens
 
 const (
 	maxControlTokens = 64

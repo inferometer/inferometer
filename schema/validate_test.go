@@ -406,3 +406,41 @@ func TestProvenanceDecode(t *testing.T) {
 		t.Fatal("unknown provenance fields must be rejected")
 	}
 }
+
+// Suite 2.0 uploads whole task replies; suite 1 documents keep the 2,048-byte cap.
+func TestTaskOutputLimitBySuite(t *testing.T) {
+	for _, tc := range []struct {
+		suite string
+		size  int
+		ok    bool
+	}{{"1.10", 2048, true}, {"1.10", 2049, false}, {"2.0", 16384, true}, {"2.0", 16385, false}} {
+		r := goldenRun()
+		r.SuiteVersion = tc.suite
+		r.Tasks = &Tasks{Items: []TaskItem{{Family: "trace", Output: strings.Repeat("x", tc.size)}}, Summary: map[string]TaskSummary{}}
+		if err := r.Validate(); (err == nil) != tc.ok {
+			t.Errorf("suite %s, %d bytes: %v", tc.suite, tc.size, err)
+		}
+		if err := r.CheckSizes(); (err == nil) != tc.ok {
+			t.Errorf("suite %s, %d bytes, size check: %v", tc.suite, tc.size, err)
+		}
+	}
+}
+
+func TestTaskSummarySuite2Counts(t *testing.T) {
+	in := TaskSummary{N: 37, Correct: 30, Errors: 3, Unavailable: 2, Truncated: 1}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out TaskSummary
+	if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(in, out) {
+		t.Fatalf("%s -> %+v, %v", b, out, err)
+	}
+	for _, bad := range []TaskSummary{{N: 4, Errors: 1, Unavailable: 2}, {N: 1, Truncated: 2}} {
+		r := goldenRun()
+		r.Tasks = &Tasks{Summary: map[string]TaskSummary{"trace": bad}}
+		if r.Validate() == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -158,10 +159,21 @@ func (v *validator) skip(field string, s *string) {
 
 // capText reports an output text over MaxOutputBytes with the exact byte count, so a rejected
 // run names both the field and how far over the cap it is.
-func (v *validator) capText(field, s string) {
-	if len(s) > MaxOutputBytes {
-		v.add(field, "is %d bytes, over the %d-byte limit", len(s), MaxOutputBytes)
+func (v *validator) capText(field, s string) { v.capTextAt(field, s, MaxOutputBytes) }
+
+func (v *validator) capTextAt(field, s string, limit int) {
+	if len(s) > limit {
+		v.add(field, "is %d bytes, over the %d-byte limit", len(s), limit)
 	}
+}
+
+// TaskOutputLimit is the byte cap of one task output for a run's suite version.
+func TaskOutputLimit(suiteVersion string) int {
+	major, _, _ := strings.Cut(suiteVersion, ".")
+	if n, err := strconv.Atoi(major); err == nil && n >= 2 {
+		return MaxTaskOutputBytes
+	}
+	return MaxOutputBytes
 }
 
 func inStrings(list []string, s string) bool {
@@ -515,7 +527,7 @@ func (r *Run) Validate() error {
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
 			f := fmt.Sprintf("tasks.items[%d]", i)
-			v.capText(f+".output", it.Output)
+			v.capTextAt(f+".output", it.Output, TaskOutputLimit(r.SuiteVersion))
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
 			switch it.AnswerChannel {
@@ -550,6 +562,14 @@ func (r *Run) Validate() error {
 			v.nonNeg(f+".truncated_retry", s.TruncatedRetry, 0)
 			if s.TruncatedRetry > s.N {
 				v.add(f+".truncated_retry", "must be <= n")
+			}
+			v.nonNeg(f+".unavailable", s.Unavailable, 0)
+			if s.Unavailable > s.Errors {
+				v.add(f+".unavailable", "must be <= errors")
+			}
+			v.nonNeg(f+".truncated", s.Truncated, 0)
+			if s.Truncated > s.N {
+				v.add(f+".truncated", "must be <= n")
 			}
 			v.unit(f+".accuracy", s.Accuracy)
 			if s.Accuracy != nil && s.N == 0 {
@@ -735,7 +755,7 @@ func (r *Run) CheckSizes() error {
 	}
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
-			v.capText(fmt.Sprintf("tasks.items[%d].output", i), it.Output)
+			v.capTextAt(fmt.Sprintf("tasks.items[%d].output", i), it.Output, TaskOutputLimit(r.SuiteVersion))
 		}
 	}
 	if a := r.Accuracy; a != nil {

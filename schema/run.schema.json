@@ -1746,6 +1746,12 @@
         "truncated_retry": {
           "type": "boolean"
         },
+        "truncated": {
+          "type": "boolean"
+        },
+        "clipped": {
+          "type": "boolean"
+        },
         "forbidden": {
           "items": {
             "type": "string"
@@ -1787,6 +1793,12 @@
           "type": "integer"
         },
         "truncated_retry": {
+          "type": "integer"
+        },
+        "unavailable": {
+          "type": "integer"
+        },
+        "truncated": {
           "type": "integer"
         },
         "accuracy": {

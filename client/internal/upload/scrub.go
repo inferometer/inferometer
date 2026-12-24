@@ -82,6 +82,10 @@ func (o ScrubOptions) scrubString(s string, lits []*regexp.Regexp, full bool) st
 		}
 		return sub[1] + base
 	})
+	return redactLiterals(s, lits)
+}
+
+func redactLiterals(s string, lits []*regexp.Regexp) string {
 	for _, re := range lits {
 		s = re.ReplaceAllStringFunc(s, func(m string) string {
 			pre, post := "", ""
@@ -165,6 +169,7 @@ func Scrub(run *schema.Run, o ScrubOptions) (*schema.Run, int, error) {
 	// exactly at the 2048-byte cap at creation can grow past it here. Cap it again, or the run
 	// would be rejected by the client's own pre-upload validation and lost.
 	capOutputs(&out)
+	o.scrubTasks(run, &out)
 	return &out, n, nil
 }
 
@@ -178,7 +183,7 @@ func capOutputs(r *schema.Run) {
 			f.Canaries[i].Text = schema.CapUTF8(f.Canaries[i].Text, schema.MaxOutputBytes)
 		}
 	}
-	if t := r.Tasks; t != nil {
+	if t := r.Tasks; t != nil && !gradesUploadedText(r) {
 		for i := range t.Items {
 			t.Items[i].Output = schema.CapUTF8(t.Items[i].Output, schema.MaxOutputBytes)
 		}
