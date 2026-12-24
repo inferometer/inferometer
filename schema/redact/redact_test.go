@@ -199,6 +199,7 @@ func TestOversizedTextIsRemovedNotPassedThrough(t *testing.T) {
 var outputFields = map[string]bool{
 	"fidelity.oracle.text": true, "fidelity.oracle.top_logprobs.t": true, "fidelity.canaries.text": true,
 	"tasks.items.output": true, "tasks.items.forbidden": true, "tasks.items.forbidden_hit": true, "tasks.forbidden_tokens": true,
+	"accuracy.benches.items.answer": true, "accuracy.benches.items.got": true, "accuracy.benches.items.gold": true,
 	"pelican.svg": true, "pelican.prompt": true,
 }
 
@@ -314,5 +315,60 @@ func fill(v reflect.Value, path []string, s string, paths map[string]bool) {
 			}
 			fill(v.Field(i), sub, s, paths)
 		}
+	}
+}
+
+// The server grades the text that Run returns. A suite 2 reply must come back whole and unchanged, also over the 2,048
+// bytes of suite 1 and with text that looks like a path, a name or an address.
+func TestSuite2TaskItemsSurviveRedaction(t *testing.T) {
+	o := Options{Username: "alice", Hostname: "rowing", HomeDir: "/home/alice"}
+	long := strings.Repeat("a = a // 2, then \\frac{x}{y} for alice at 10.0.0.1\n", 100)
+	outputs := []string{
+		long + "Final answer: \\(42\\)",
+		"Final answer: alice",
+		`Final answer: {"street":"4 Elm Street","path":"/etc/x/y"}`,
+		strings.Repeat("x", schema.MaxTaskOutputBytes-16) + "Final answer: 71",
+	}
+	run := &schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{ForbiddenTokens: []string{"<|im_end|>"}}}
+	for i, s := range outputs {
+		run.Tasks.Items = append(run.Tasks.Items, schema.TaskItem{Family: "strings", Index: i, Output: s, ClientCorrect: true, Forbidden: []string{"/x/y/z"}})
+	}
+	run.Tasks.Items = append(run.Tasks.Items, schema.TaskItem{Family: "strings", Index: 9, Errored: true, ErrorKind: schema.TaskErrUnavailable})
+	out, _, err := o.Run(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out.Tasks.Items, run.Tasks.Items) {
+		for i := range out.Tasks.Items {
+			if !reflect.DeepEqual(out.Tasks.Items[i], run.Tasks.Items[i]) {
+				t.Errorf("item %d changed (%d -> %d bytes)", i, len(run.Tasks.Items[i].Output), len(out.Tasks.Items[i].Output))
+			}
+		}
+	}
+
+	// A removed secret can lengthen the reply past the cap. The end, where the answer is, is kept.
+	run.Tasks.Items = []schema.TaskItem{{Family: "strings", Output: strings.Repeat("k3y! ", schema.MaxTaskOutputBytes/5-4) + "Final answer: 7"}}
+	out, _, err = Options{Secrets: []string{"k3y!"}}.Run(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := out.Tasks.Items[0]
+	if !it.Clipped || len(it.Output) > schema.MaxTaskOutputBytes || !strings.HasSuffix(it.Output, "Final answer: 7") || strings.Contains(it.Output, "k3y!") {
+		t.Errorf("clipped=%v, %d bytes, ends %q", it.Clipped, len(it.Output), it.Output[len(it.Output)-20:])
+	}
+}
+
+// P8 answers are evidence; the error text is not graded and may name the engine address or a local Python path.
+func TestAccuracyErrorIsRedacted(t *testing.T) {
+	run := &schema.Run{Accuracy: &schema.Accuracy{Suite: "qbench", Version: "1.1", Benches: []schema.AccuracyBench{{ID: "humaneval", Items: []schema.AccuracyItem{{
+		Name: "HumanEval/32", Answer: "return a // b", Error: `Post "http://192.168.1.5:8080/v1": File "/home/alice/py/x.py"`,
+	}}}}}}
+	out, _, err := Options{}.Run(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := out.Accuracy.Benches[0].Items[0]
+	if it.Answer != "return a // b" || it.Name != "HumanEval/32" || strings.Contains(it.Error, "192.168") || strings.Contains(it.Error, "alice") {
+		t.Errorf("%+v", it)
 	}
 }

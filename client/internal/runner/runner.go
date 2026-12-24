@@ -29,7 +29,7 @@ type Config struct {
 	Hardware  schema.Hardware
 	Engine    schema.EngineInfo // pre-filled launch cmd / flags (optional)
 	Model     schema.ModelInfo  // pre-filled UserConfirmed (optional)
-	Phases    map[string]Phase  // overrides/additions keyed by phase id (P1, P5, P6, P7, ...)
+	Phases    map[string]Phase  // overrides/additions keyed by phase id (P1, P5, P6, P7, P8, ...)
 	Progress  func(Event)
 	Tele      TelemetrySampler
 	Prompts   *prompt.Builder
@@ -134,7 +134,7 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 	env.initCachePolicy()                      // record the fallback once, before any phase can fan out requests
 	var runErr error
 loop:
-	for _, id := range def.Phases {
+	for i, id := range def.Phases {
 		ph := r.phaseFor(id)
 		env.phase = id
 		busy.sequential.Store(id == P3 || id == P3b) // engine-global counters may be attributed to a request only here (§5)
@@ -157,8 +157,21 @@ loop:
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrCap):
-			run.Complete, runErr = false, err
-			break loop
+			run.Complete = false
+			if runErr == nil {
+				runErr = err
+			}
+			// Untimed accuracy phases are exempt from the wall-clock cap (SPEC §10 step 5):
+			// when only such phases remain (P8 in full), still run them.
+			restUntimed := len(def.Phases[i+1:]) > 0
+			for _, later := range def.Phases[i+1:] {
+				if !untimed(later) {
+					restUntimed = false
+				}
+			}
+			if !restUntimed {
+				break loop
+			}
 		case ctx.Err() != nil:
 			run.Complete, runErr = false, ctx.Err()
 			run.Failure = &schema.Failure{Class: schema.FailTimeout, LogTail: err.Error()}

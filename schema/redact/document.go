@@ -46,6 +46,9 @@ var fieldClasses = map[string]class{
 	"tasks.items.forbidden":          classOutput,
 	"tasks.items.forbidden_hit":      classOutput,
 	"tasks.forbidden_tokens":         classOutput,
+	"accuracy.benches.items.answer":  classOutput,
+	"accuracy.benches.items.got":     classOutput,
+	"accuracy.benches.items.gold":    classOutput,
 	"pelican.svg":                    classOutput,
 	"pelican.prompt":                 classOutput, // validated against the fixed prompt
 
@@ -70,6 +73,9 @@ var fieldClasses = map[string]class{
 	"fidelity.oracle.prompt_id": classToken, "fidelity.oracle.mode": classToken, "fidelity.oracle.sha256": classToken,
 	"fidelity.canaries.sha256": classToken, "fidelity.reference.pack": classToken, "fidelity.reference.method": classToken,
 	"tasks.items.family": classToken, "tasks.items.error_kind": classToken, "tasks.items.answer_channel": classToken,
+	// accuracy.benches.items.error is not listed: it holds transport errors and Python tracebacks, and is not graded.
+	"accuracy.suite": classToken, "accuracy.version": classToken, "accuracy.benches.id": classToken,
+	"accuracy.benches.skipped": classToken, "accuracy.benches.items.error_kind": classToken,
 	"tasks.template_checks.structure": classToken, "pelican.finish_reason": classToken, "failure.class": classToken,
 	"provenance.engine_profile.id": classToken, "provenance.engine_profile.sha256": classToken,
 	"provenance.manifest.sha256": classToken, "provenance.manifest.key_id": classToken, "provenance.manifest.suite_version": classToken,
@@ -93,6 +99,8 @@ var fieldClasses = map[string]class{
 	"model.quant_detail.mtp.format": classFact, "model.quant_detail.mtp.precision": classFact,
 	"provenance.manifest.engine.pin": classFact, "provenance.manifest.engine.resolved_tag": classFact,
 	"provenance.manifest.engine.resolved_version": classFact, "provenance.manifest.engine.assets.name": classFact,
+
+	"accuracy.benches.items.name": classFact, // fixed item names such as HumanEval/32
 
 	// Names of public things, which may equal a login name.
 	"model.evidence.served_ids": classIdentity, "model.evidence.file_name": classIdentity, "model.evidence.hf_repo": classIdentity,
@@ -360,7 +368,20 @@ func repair(r *schema.Run) {
 	}
 	if t := r.Tasks; t != nil {
 		for i := range t.Items {
-			t.Items[i].Output = schema.CapUTF8(t.Items[i].Output, schema.MaxOutputBytes)
+			ti := &t.Items[i]
+			cut := false
+			ti.Output, cut = schema.CapTaskOutput(r.SuiteVersion, ti.Output)
+			ti.Clipped = ti.Clipped || cut && schema.TaskOutputLimit(r.SuiteVersion) == schema.MaxTaskOutputBytes
+		}
+	}
+	if a := r.Accuracy; a != nil {
+		for i := range a.Benches {
+			for j := range a.Benches[i].Items {
+				it := &a.Benches[i].Items[j]
+				it.Answer = schema.CapUTF8(it.Answer, schema.MaxOutputBytes)
+				it.Got, it.Gold = schema.CapUTF8(it.Got, 512), schema.CapUTF8(it.Gold, 512)
+				it.Error = schema.CapUTF8(it.Error, 1024)
+			}
 		}
 	}
 	if p := r.Pelican; p != nil && p.SVGBytes > 0 {

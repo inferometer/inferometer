@@ -12,8 +12,12 @@ import (
 
 const (
 	SchemaVersion = 1
-	// 1.9: trace task grading ignores whitespace from this version on; suite/tasks.GradeAt keeps the
-	// strict 1.8 comparison for regrading older runs (BENCHMARK_SPEC §8.3, §12). 1.8: benchinfo engine
+	// 2.0: task suite 2 (BENCHMARK_SPEC §8, §12): new task items, whole replies uploaded and graded, a complete fixed
+	// set required for a published score. Perf, oracle and canary prompts are unchanged.
+	// 1.10: P8 distributable qbench accuracy suite (accuracy section, BENCHMARK_SPEC §8.5) in
+	// the full profile. Additive and optional, so schema_version stays 1. 1.9: trace task grading
+	// ignores whitespace from this version on; suite/tasks.GradeAt keeps the strict 1.8 comparison
+	// for regrading older runs (BENCHMARK_SPEC §8.3, §12). 1.8: benchinfo engine
 	// self-report and task-suite coverage gating. 1.7: task grading records the answer channel and grades
 	// reasoning_content when the engine leaves content empty (§8.3, §12). 1.6: the risky deep-context and
 	// concurrency sweeps run last, with a VRAM preflight, ascending staircase and engine-configured slot
@@ -26,11 +30,14 @@ const (
 	// checks). All additive and optional, so SchemaVersion stays 1. 1.2: canary prompts redesigned around
 	// seeded high-entropy content with output validity gates (additive: only fidelity.canaries changes).
 	// 1.1: seeded challenge items + canary prompts.
-	SuiteVersion = "1.9"
+	SuiteVersion = "2.0"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
-	// MaxOutputBytes caps each oracle/task output text.
+	// MaxOutputBytes caps each oracle, canary and accuracy output text, and task outputs of suite major 1.
 	MaxOutputBytes = 2048
+	// MaxTaskOutputBytes caps a task output from suite 2.0. It holds a whole reply at the largest token budget; a
+	// longer one keeps its end (TaskItem.Clipped).
+	MaxTaskOutputBytes = 16384
 )
 
 type Mode string
@@ -137,6 +144,8 @@ type Run struct {
 	Scenarios []ScenarioResult `json:"scenarios"`
 	Fidelity  *Fidelity        `json:"fidelity,omitempty"`
 	Tasks     *Tasks           `json:"tasks,omitempty"`
+	// Accuracy is the P8 distributable qbench accuracy phase (BENCHMARK_SPEC §8.5), present in full runs.
+	Accuracy *Accuracy `json:"accuracy,omitempty"`
 	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
 	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
@@ -789,8 +798,9 @@ type TaskItem struct {
 
 	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3). All optional. ----
 
-	// Errored marks a harness error (HTTP error, timeout, truncated stream): the item is excluded from N and
-	// counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short class (http, timeout, truncated).
+	// Errored marks a harness error (HTTP error, timeout, truncated stream) or an item that the served context cannot
+	// hold: the item is excluded from N and counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short
+	// class (http, timeout, truncated, unavailable).
 	Errored   bool   `json:"errored,omitempty"`
 	ErrorKind string `json:"error_kind,omitempty"`
 	// AnswerInReasoning: the reasoning field was non-empty but the content was empty.
@@ -802,6 +812,11 @@ type TaskItem struct {
 	// TruncatedRetry is true when the answer hit the token budget before a Final answer line and the
 	// client retried the item once with +1024 tokens (suite 1.7). The retry is task-only.
 	TruncatedRetry bool `json:"truncated_retry,omitempty"`
+	// Truncated (suite 2.0): the reply, after its retry, still stopped on the token limit before the answer was
+	// finished. It is scored like any other reply, so it is normally wrong.
+	Truncated bool `json:"truncated,omitempty"`
+	// Clipped (suite 2.0): Output is only the last MaxTaskOutputBytes of the reply. The grade is for that text.
+	Clipped bool `json:"clipped,omitempty"`
 	// Forbidden are the item's own forbidden strings (two-sided grading); ForbiddenHit lists those that appeared
 	// in the output, including template control tokens from Tasks.ForbiddenTokens.
 	Forbidden    []string `json:"forbidden,omitempty"`
@@ -814,6 +829,11 @@ const (
 	AnswerChannelReasoning = "reasoning"
 )
 
+// TaskErrUnavailable is the TaskItem.ErrorKind of an item that does not fit the served context (suite 2.0).
+const TaskErrUnavailable = "unavailable"
+
+// TaskSummary is one family's tally. From suite 2.0 it covers the fixed items only; the challenge-seeded extras are in
+// Tasks.Items but not in any count here.
 type TaskSummary struct {
 	N       int `json:"n"`
 	Correct int `json:"correct"`
@@ -822,10 +842,14 @@ type TaskSummary struct {
 	// reasoning_content (a subset of AnswerInReasoning) and TruncatedRetry counts items retried once after
 	// hitting the token budget without a Final answer; all are included in N and Accuracy. Accuracy is
 	// Correct/N, or JSON null ("withheld") when no item was scorable (N == 0); see MarshalJSON.
+	// Suite 2.0: Unavailable is the part of Errors that did not fit the served context; Truncated counts scored
+	// items cut by the token limit even after their retry.
 	Errors            int      `json:"errors,omitempty"`
 	AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 	ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
 	TruncatedRetry    int      `json:"truncated_retry,omitempty"`
+	Unavailable       int      `json:"unavailable,omitempty"`
+	Truncated         int      `json:"truncated,omitempty"`
 	Accuracy          *float64 `json:"accuracy" jsonschema:"oneof_type=number;null"`
 }
 
@@ -838,6 +862,8 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 		AnswerInReasoning int      `json:"answer_in_reasoning"`
 		ReasoningChannel  int      `json:"reasoning_channel"`
 		TruncatedRetry    int      `json:"truncated_retry"`
+		Unavailable       int      `json:"unavailable"`
+		Truncated         int      `json:"truncated"`
 		Accuracy          *float64 `json:"accuracy"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -846,7 +872,8 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*t = TaskSummary{N: a.N, Correct: a.Correct, Errors: a.Errors, AnswerInReasoning: a.AnswerInReasoning,
-		ReasoningChannel: a.ReasoningChannel, TruncatedRetry: a.TruncatedRetry, Accuracy: a.Accuracy}
+		ReasoningChannel: a.ReasoningChannel, TruncatedRetry: a.TruncatedRetry,
+		Unavailable: a.Unavailable, Truncated: a.Truncated, Accuracy: a.Accuracy}
 	if a.Accuracy != nil && a.N > 0 && math.Abs(*a.Accuracy-float64(a.Correct)/float64(a.N)) < 1e-9 {
 		t.Accuracy = nil
 	}
@@ -870,8 +897,10 @@ func (t TaskSummary) MarshalJSON() ([]byte, error) {
 		AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 		ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
 		TruncatedRetry    int      `json:"truncated_retry,omitempty"`
+		Unavailable       int      `json:"unavailable,omitempty"`
+		Truncated         int      `json:"truncated,omitempty"`
 		Accuracy          *float64 `json:"accuracy"`
-	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, t.TruncatedRetry, acc})
+	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, t.TruncatedRetry, t.Unavailable, t.Truncated, acc})
 }
 
 // TemplateCheck is one row of the chat-template check matrix (BENCHMARK_SPEC §8.4): the same seeded code is

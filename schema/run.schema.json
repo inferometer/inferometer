@@ -3,6 +3,128 @@
   "$id": "https://inferometer.fyi/schema/run.v1.json",
   "$ref": "#/$defs/Run",
   "$defs": {
+    "Accuracy": {
+      "properties": {
+        "suite": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "benches": {
+          "items": {
+            "$ref": "#/$defs/AccuracyBench"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "suite",
+        "version",
+        "benches"
+      ]
+    },
+    "AccuracyBench": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/AccuracyItem"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/AccuracySummary"
+        },
+        "skipped": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "items",
+        "summary"
+      ]
+    },
+    "AccuracyItem": {
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "errored": {
+          "type": "boolean"
+        },
+        "error_kind": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "got": {
+          "type": "string"
+        },
+        "gold": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string"
+        },
+        "duration_s": {
+          "type": "number"
+        },
+        "completion_tokens": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "index",
+        "ok"
+      ]
+    },
+    "AccuracySummary": {
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "correct": {
+          "type": "integer"
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "accuracy": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "n",
+        "correct",
+        "accuracy"
+      ]
+    },
     "CPU": {
       "properties": {
         "vendor": {
@@ -1557,6 +1679,9 @@
         "tasks": {
           "$ref": "#/$defs/Tasks"
         },
+        "accuracy": {
+          "$ref": "#/$defs/Accuracy"
+        },
         "pelican": {
           "$ref": "#/$defs/PelicanResult"
         },
@@ -1716,6 +1841,12 @@
         "truncated_retry": {
           "type": "boolean"
         },
+        "truncated": {
+          "type": "boolean"
+        },
+        "clipped": {
+          "type": "boolean"
+        },
         "forbidden": {
           "items": {
             "type": "string"
@@ -1757,6 +1888,12 @@
           "type": "integer"
         },
         "truncated_retry": {
+          "type": "integer"
+        },
+        "unavailable": {
+          "type": "integer"
+        },
+        "truncated": {
           "type": "integer"
         },
         "accuracy": {

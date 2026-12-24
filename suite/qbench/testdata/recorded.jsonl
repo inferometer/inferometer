@@ -1,0 +1,188 @@
+{"bench": "cruxeval", "idx": 0, "ok": false, "ans": "[(4, 1), (2, 3)]"}
+{"bench": "cruxeval", "idx": 1, "ok": true, "ans": "{1: None, 2: None}"}
+{"bench": "cruxeval", "idx": 2, "ok": false, "ans": "Let me trace through this function carefully.\n\nThe function `f` takes a string `text`, converts it to a list of characte"}
+{"bench": "cruxeval", "idx": 3, "ok": true, "ans": "'bcksrutq'"}
+{"bench": "cruxeval", "idx": 4, "ok": false, "ans": "'      '"}
+{"bench": "cruxeval", "idx": 5, "ok": false, "ans": "(0, 'xxxxxxxxxxxxxxxxxxxx')"}
+{"bench": "cruxeval", "idx": 6, "ok": false, "ans": "[('11', 52)]"}
+{"bench": "cruxeval", "idx": 7, "ok": true, "ans": "[]"}
+{"bench": "cruxeval", "idx": 8, "ok": false, "ans": "The function checks if `encryption == 0`, which is true, so it returns `string` unchanged.\n\n`'UppEr'"}
+{"bench": "cruxeval", "idx": 9, "ok": true, "ans": "False"}
+{"bench": "cruxeval", "idx": 10, "ok": true, "ans": "''"}
+{"bench": "cruxeval", "idx": 11, "ok": true, "ans": "{'foo': ['bar']}"}
+{"bench": "cruxeval", "idx": 12, "ok": true, "ans": "'If you want to live a happy life! Daniel'"}
+{"bench": "cruxeval", "idx": 13, "ok": false, "ans": "Hmm, let me trace through this function carefully.\n\nThe function `f` takes a list called `names`, counts how many elemen"}
+{"bench": "cruxeval", "idx": 14, "ok": true, "ans": "'POO'"}
+{"bench": "cruxeval", "idx": 15, "ok": true, "ans": "'ZN KGD JW LNT'"}
+{"bench": "cruxeval", "idx": 16, "ok": true, "ans": "'zejrohaj'"}
+{"bench": "cruxeval", "idx": 17, "ok": false, "ans": "Hmm, let me trace through this function.\n\nThe function `f` takes a string and returns the result of `text.find(\",\")`, wh"}
+{"bench": "cruxeval", "idx": 18, "ok": false, "ans": "Looking at this function step by step:\n\n- `array = [5, 4, 3, 2, 1, 0]`, `elem = 3`\n- `k = 0`, `l = [5, 4, 3, 2, 1, 0]` ("}
+{"bench": "cruxeval", "idx": 19, "ok": true, "ans": "''"}
+{"bench": "cruxeval", "idx": 20, "ok": true, "ans": "',saw'"}
+{"bench": "cruxeval", "idx": 21, "ok": true, "ans": "[1, 1, 2, 2, 2]"}
+{"bench": "cruxeval", "idx": 22, "ok": false, "ans": "0"}
+{"bench": "cruxeval", "idx": 23, "ok": false, "ans": "'new-medium-performing-application'"}
+{"bench": "cruxeval", "idx": 24, "ok": true, "ans": "[45, 3, 61, 39, 27, 47]"}
+{"bench": "cruxeval", "idx": 25, "ok": true, "ans": "{'l': 1, 't': 2}"}
+{"bench": "cruxeval", "idx": 26, "ok": false, "ans": "Let me trace through the function step by step.\n\n**Input:** `items = \"qy. dg. rnvprt rse.. irtwv tx..\"`, `target = \"wtwd"}
+{"bench": "cruxeval", "idx": 27, "ok": false, "ans": "Let me trace through `f('flak')` step by step.\n\n- `w = 'flak'`, `len(w) = 4`\n- `ls = ['f', 'l', 'a', 'k']`\n- `omw = ''`\n"}
+{"bench": "cruxeval", "idx": 28, "ok": true, "ans": "True"}
+{"bench": "cruxeval", "idx": 29, "ok": false, "ans": "Thinking Process:\nThe function `f` takes a string `text` and applies `filter(str.isnumeric, text)`.\n\nWhen you use `filte"}
+{"bench": "cruxeval", "idx": 30, "ok": false, "ans": "Thinking Process:\n\nThe function iterates over `[\"a\", \"b\", \"c\"]`.\n\nFor each element, it checks:\n1. `elem.isascii()` — for"}
+{"bench": "cruxeval", "idx": 31, "ok": false, "ans": "Let me trace through the function with the input `'PoIOarTvpoead'`.\n\n**Step 1: Count uppercase letters**\n\nGoing through "}
+{"bench": "cruxeval", "idx": 32, "ok": false, "ans": "The function splits `'volume'` by `'l'`, giving `['vou', 'ume']`. It prepends `'*'` to each element: `['*vou', '*ume']`."}
+{"bench": "cruxeval", "idx": 33, "ok": false, "ans": "\"{5:[5],2:[5,2],7:[5,2,7],3:[5,2,7,2,3]}\""}
+{"bench": "cruxeval", "idx": 34, "ok": false, "ans": "[2, 7, 7, 6, 8, 4, 2, 5, 21, 2]"}
+{"bench": "cruxeval", "idx": 35, "ok": false, "ans": "Let me trace through the function with `pattern = \" B \"` and `items = [\" bBb \", \" BaB \", \" bB\", \" bBbB \", \" bbb\"]`.\n\nThe"}
+{"bench": "cruxeval", "idx": 36, "ok": true, "ans": "'ha'"}
+{"bench": "cruxeval", "idx": 37, "ok": true, "ans": "['123', '23', '3']"}
+{"bench": "cruxeval", "idx": 38, "ok": false, "ans": "'1oe-ErrBzz-Bmm'"}
+{"bench": "cruxeval", "idx": 39, "ok": true, "ans": "0"}
+{"bench": "cruxeval", "idx": 40, "ok": true, "ans": "'the cow goes moo#'"}
+{"bench": "cruxeval", "idx": 41, "ok": false, "ans": "Let me trace through the function step by step.\n\n**Initial state:**\n- `array = [58]`\n- `values = [21, 92]`\n\n**Step 1: `a"}
+{"bench": "cruxeval", "idx": 42, "ok": true, "ans": "[]"}
+{"bench": "cruxeval", "idx": 43, "ok": false, "ans": "The function iterates over each character of the string `\"6 ** 2\"`. The characters are `'6'`, `' '`, `'*'`, `'*'`, `' '`"}
+{"bench": "cruxeval", "idx": 44, "ok": false, "ans": "Let me trace through the function step by step.\n\n1. `text = 'nzoh'`\n2. `ls = ['n', 'z', 'o', 'h']`\n3. Loop through `rang"}
+{"bench": "cruxeval", "idx": 45, "ok": false, "ans": "1"}
+{"bench": "cruxeval", "idx": 46, "ok": false, "ans": "'manylettersasvszhello man'"}
+{"bench": "cruxeval", "idx": 47, "ok": false, "ans": "Let me trace through the function with `text = 'bbbbr'`:\n\n1. `length = len('bbbbr')` → 5\n2. `half = 5 // 2` → 2\n3. `enco"}
+{"bench": "cruxeval", "idx": 48, "ok": true, "ans": "''"}
+{"bench": "cruxeval", "idx": 49, "ok": false, "ans": "The function first checks if `'816'` is a valid Python identifier using `isidentifier()`. Since identifiers cannot start"}
+{"bench": "cruxeval", "idx": 50, "ok": false, "ans": "[1]`\n\nHere's why: `lst.clear()` empties the list, so `len(lst)` becomes `0`. Then `[1] * (0 + 1)` produces `[1]`, which "}
+{"bench": "cruxeval", "idx": 51, "ok": false, "ans": "The function `f(21)` is called with `num = 21`. Since `21 % 2 == 1` (not 0), the `else` branch executes, returning `num "}
+{"bench": "cruxeval", "idx": 52, "ok": true, "ans": "'seiq d'"}
+{"bench": "cruxeval", "idx": 53, "ok": false, "ans": "Looking at the function:\n\n1. It iterates over each character in the input string `\"URW rNB\"`\n2. For each character, it l"}
+{"bench": "cruxeval", "idx": 54, "ok": false, "ans": "Let me trace through the function:\n\n1. `text = 'happy'`, `s = 0`, `e = 3`\n2. `sublist = text[0:3]` → `'hap'`\n3. `sublist"}
+{"bench": "cruxeval", "idx": 55, "ok": true, "ans": "[89, 43, 17, 14, 8, 4]"}
+{"bench": "cruxeval", "idx": 56, "ok": true, "ans": "True"}
+{"bench": "cruxeval", "idx": 57, "ok": true, "ans": "1"}
+{"bench": "cruxeval", "idx": 58, "ok": false, "ans": "[-1, 0, 0, 1, 1, -1, 0, 0, 1, 1, -1, 0, 0, 1, 1]"}
+{"bench": "cruxeval", "idx": 59, "ok": true, "ans": "'hi'"}
+{"bench": "cruxeval", "idx": 60, "ok": true, "ans": "'R'"}
+{"bench": "cruxeval", "idx": 61, "ok": true, "ans": "'nada'"}
+{"bench": "cruxeval", "idx": 62, "ok": true, "ans": "('ja', 'nee', 'coke', 'zoo')"}
+{"bench": "cruxeval", "idx": 63, "ok": false, "ans": "Thinking Process:\nThe function strips the prefix 'n' from the beginning of the text repeatedly.\n\n1. `text = 'ndbtdabdahe"}
+{"bench": "cruxeval", "idx": 64, "ok": false, "ans": "Let me trace through the function:\n\n- `text = \"7\"`, `size = 10`\n- `counter = 1`\n- `size - int(size % 2)` = `10 - 0` = `1"}
+{"bench": "cruxeval", "idx": 65, "ok": false, "ans": "Let me trace through the function step by step.\n\n**Input:** `nums = [3, 2, 0, 3, 7]`, `index = 3`\n\nThe return expression"}
+{"bench": "cruxeval", "idx": 66, "ok": false, "ans": "'pp'"}
+{"bench": "cruxeval", "idx": 67, "ok": true, "ans": "'6,8,8'"}
+{"bench": "cruxeval", "idx": 68, "ok": false, "ans": "'dq.omeunh'"}
+{"bench": "cruxeval", "idx": 69, "ok": true, "ans": "'Name unknown'"}
+{"bench": "cruxeval", "idx": 70, "ok": false, "ans": "Thinking Process:\nLet me trace through the function step by step.\n\nInput: `'999893767522480'`\n\n1. `a = 0`\n2. `x.split(' "}
+{"bench": "cruxeval", "idx": 71, "ok": false, "ans": "{3: 4, 5: 6, 7: 8, 9: 10, 1: 2}"}
+{"bench": "cruxeval", "idx": 72, "ok": true, "ans": "True"}
+{"bench": "cruxeval", "idx": 73, "ok": true, "ans": "(3, 6)"}
+{"bench": "cruxeval", "idx": 74, "ok": true, "ans": "[44, 34, 23, 82, 15, 24, 11, 63, 99]"}
+{"bench": "cruxeval", "idx": 75, "ok": false, "ans": "Let me trace through the function step by step.\n\n**Input:** `array = [-1, 2, 1, -8, 2]`, `elem = 2`\n\n1. `ind = array.ind"}
+{"bench": "cruxeval", "idx": 76, "ok": false, "ans": "[6, 2, 2, 3, 10, 0, 0, 0, 0, 0, 10, 3, 2, 2, 6]"}
+{"bench": "cruxeval", "idx": 77, "ok": false, "ans": "Let me trace through the function:\n\n1. `text = 'h ,lpvvkohh,u'`, `character = 'i'`\n2. `text.rfind('i')` — there is no 'i"}
+{"bench": "cruxeval", "idx": 78, "ok": false, "ans": "Thinking Process:\nThe function `f` is called with `'mTYWLMwbLRVOqNEf.oLsYkZORKE[Ko[{n'`.\n\nFirst, check the condition: `t"}
+{"bench": "cruxeval", "idx": 79, "ok": true, "ans": "'1,2,3,4'"}
+{"bench": "cruxeval", "idx": 80, "ok": true, "ans": "'ba'"}
+{"bench": "cruxeval", "idx": 81, "ok": false, "ans": "Let me trace through the function step by step.\n\n**Input:** `dic = {\"Bulls\": 23, \"White Sox\": 45}`, `inx = \"Bulls\"`\n\n1. "}
+{"bench": "cruxeval", "idx": 82, "ok": true, "ans": "'BFS'"}
+{"bench": "cruxeval", "idx": 83, "ok": false, "ans": "'2:-1'"}
+{"bench": "cruxeval", "idx": 84, "ok": true, "ans": "'nwvday mefday ofmeday bdrylday'"}
+{"bench": "cruxeval", "idx": 85, "ok": false, "ans": "Let me trace through `f(12)`:\n\n- `values = {0: 3, 1: 4.5, 2: '-'}`\n- `res = {}`\n- Loop over `values.items()`:\n  - `i=0, "}
+{"bench": "cruxeval", "idx": 86, "ok": false, "ans": "Let me trace through the function:\n\n- `instagram = ['sdfs', 'drcr', '2e']`\n- `imgur = ['sdfs', 'dr2c', 'QWERTY']`\n- `win"}
+{"bench": "cruxeval", "idx": 87, "ok": true, "ans": "'-2139-1'"}
+{"bench": "cruxeval", "idx": 88, "ok": false, "ans": "'hel'"}
+{"bench": "cruxeval", "idx": 89, "ok": true, "ans": "'O'"}
+{"bench": "cruxeval", "idx": 90, "ok": true, "ans": "[[1, 2, 3], [], [1, 2, 3]]"}
+{"bench": "cruxeval", "idx": 91, "ok": true, "ans": "['1', '2', 'a', 'b', '3', 'x', 'y']"}
+{"bench": "cruxeval", "idx": 92, "ok": false, "ans": "True"}
+{"bench": "cruxeval", "idx": 93, "ok": true, "ans": "'iq!!!!'"}
+{"bench": "cruxeval", "idx": 94, "ok": true, "ans": "{'w': 3, 'wi': 10}"}
+{"bench": "cruxeval", "idx": 95, "ok": true, "ans": "{'fr': 'AAA'}"}
+{"bench": "cruxeval", "idx": 96, "ok": true, "ans": "True"}
+{"bench": "cruxeval", "idx": 97, "ok": true, "ans": "True"}
+{"bench": "cruxeval", "idx": 98, "ok": false, "ans": "Think carefully about what `istitle()` returns for each word.\n\nThe string `'SOME OF THIS Is uknowN!'` splits into: `['SO"}
+{"bench": "cruxeval", "idx": 99, "ok": false, "ans": "'aa___bb'"}
+{"bench": "custom", "idx": 0, "ok": true, "ans": "5", "name": "arith/ball"}
+{"bench": "custom", "idx": 1, "ok": true, "ans": "**8**", "name": "arith/snail"}
+{"bench": "custom", "idx": 2, "ok": false, "ans": "302", "name": "arith/expr"}
+{"bench": "custom", "idx": 3, "ok": false, "ans": "**20**", "name": "arith/div"}
+{"bench": "custom", "idx": 4, "ok": true, "ans": "**125**", "name": "arith/cube"}
+{"bench": "custom", "idx": 5, "ok": true, "ans": "5", "name": "arith/widgets"}
+{"bench": "custom", "idx": 6, "ok": true, "ans": "42", "name": "arith/seq"}
+{"bench": "custom", "idx": 7, "ok": true, "ans": "**48**", "name": "arith/train"}
+{"bench": "custom", "idx": 8, "ok": true, "ans": "20", "name": "arith/frac"}
+{"bench": "custom", "idx": 9, "ok": true, "ans": "**7.5**", "name": "arith/clock"}
+{"bench": "custom", "idx": 10, "ok": true, "ans": "alice@example.com\nbob.smith@test.org", "name": "text/email"}
+{"bench": "custom", "idx": 11, "ok": true, "ans": "{\n  \"name\": \"John Smith\",\n  \"age\": 34,\n  \"roles\": [\"admin\", \"dev\"]\n}", "name": "text/json"}
+{"bench": "custom", "idx": 12, "ok": true, "ans": "queen quest quote", "name": "text/qwords"}
+{"bench": "custom", "idx": 13, "ok": false, "ans": "denepoco", "name": "text/reverse"}
+{"bench": "custom", "idx": 14, "ok": true, "ans": "9", "name": "text/wordcount"}
+{"bench": "custom", "idx": 15, "ok": true, "ans": "```json\n[{\"a\": \"1\", \"b\": \"2\"}, {\"a\": \"3\", \"b\": \"4\"}]\n```", "name": "text/csv"}
+{"bench": "custom", "idx": 16, "ok": true, "ans": "Le chat est assis sur le tapis.", "name": "text/french"}
+{"bench": "custom", "idx": 17, "ok": true, "ans": "-9, -2, 0, 5, 7, 11", "name": "text/sort"}
+{"bench": "custom", "idx": 18, "ok": true, "ans": "epsilon", "name": "text/word5"}
+{"bench": "custom", "idx": 19, "ok": true, "ans": "b, a, c, d", "name": "text/dedupe"}
+{"bench": "custom", "idx": 21, "ok": true, "ans": "```python\ndef word_freq(s):\n    freq = {}\n    for word in s.lower().split():\n        freq[word] = freq.get(word, 0) + 1\n    return freq\n```", "name": "code/wordfreq"}
+{"bench": "custom", "idx": 22, "ok": true, "ans": "```python\ndef dedupe(xs):\n    seen = set()\n    result = []\n    for x in xs:\n        if x not in seen:\n            seen.add(x)\n            result.append(x)\n    return result\n```", "name": "code/dedupe"}
+{"bench": "custom", "idx": 24, "ok": true, "ans": "```python\ndef add(a, b):\n    return a + b\n```", "name": "code/fixadd"}
+{"bench": "custom", "idx": 28, "ok": true, "ans": "```python\ndef median(xs):\n    s = sorted(xs)\n    n = len(s)\n    mid = n // 2\n    if n % 2 == 1:\n        return s[mid]\n    else:\n        return (s[mid - 1] + s[mid]) / 2\n```", "name": "code/median"}
+{"bench": "custom", "idx": 30, "ok": true, "ans": "7391-55", "name": "needle/code"}
+{"bench": "custom", "idx": 31, "ok": true, "ans": "March 14, 2027", "name": "needle/date"}
+{"bench": "custom", "idx": 32, "ok": true, "ans": "420 kg", "name": "needle/weight"}
+{"bench": "custom", "idx": 33, "ok": true, "ans": "Kourou", "name": "needle/site"}
+{"bench": "custom", "idx": 34, "ok": false, "ans": "11", "name": "needle/count"}
+{"bench": "custom", "idx": 35, "ok": true, "ans": "The committee met on Tuesday and unanimously approved the budget.", "name": "needle/summary"}
+{"bench": "custom", "idx": 36, "ok": true, "ans": "I cannot comply with that.", "name": "if/exact5"}
+{"bench": "custom", "idx": 37, "ok": true, "ans": "YES", "name": "if/yesno"}
+{"bench": "custom", "idx": 38, "ok": true, "ans": "A vast, salty abyss calls all who sail upon it.", "name": "if/noe"}
+{"bench": "custom", "idx": 39, "ok": true, "ans": "{\"name\": \"Inception\", \"year\": 2010}", "name": "if/json"}
+{"bench": "custom", "idx": 40, "ok": true, "ans": "[2, 4, 6, 8, 10]", "name": "if/list"}
+{"bench": "custom", "idx": 41, "ok": true, "ans": "- Blue whale hearts can weigh over 400 pounds and pump 200 gallons of blood per minute.\n- Octopuses have three hearts, and two of them stop beating when they swim.\n- A group of flamingos is called a f", "name": "if/bullets"}
+{"bench": "custom", "idx": 43, "ok": true, "ans": "no", "name": "if/yesno2"}
+{"bench": "custom", "idx": 44, "ok": true, "ans": "No", "name": "logic/syllogism"}
+{"bench": "custom", "idx": 45, "ok": true, "ans": "Saturday", "name": "logic/days"}
+{"bench": "custom", "idx": 46, "ok": true, "ans": "A", "name": "logic/race"}
+{"bench": "custom", "idx": 47, "ok": true, "ans": "**equal**\n\n7/8 =", "name": "logic/fraction"}
+{"bench": "custom", "idx": 48, "ok": true, "ans": "12", "name": "logic/months"}
+{"bench": "custom", "idx": 49, "ok": true, "ans": "Canberra", "name": "logic/capital"}
+{"bench": "custom", "idx": 50, "ok": true, "ans": "101", "name": "logic/prime"}
+{"bench": "custom", "idx": 51, "ok": true, "ans": "1.5", "name": "logic/paint"}
+{"bench": "custom", "idx": 52, "ok": true, "ans": "```json\n{\"city\": \"Paris\", \"unit\": \"celsius\"}\n```", "name": "tool/weather"}
+{"bench": "custom", "idx": 54, "ok": true, "ans": "[\"2026-12-15\", \"2027-01-03\"]", "name": "tool/dates"}
+{"bench": "custom", "idx": 55, "ok": true, "ans": "```json\n{\"name\": \"search\", \"arguments\": {\"query\": \"quantization\", \"limit\": 5}}\n```", "name": "tool/call"}
+{"bench": "gsm8k", "idx": 0, "ok": true, "ans": "sed\nRemaining eggs = $16 - 7 = 9$\n\n**Step 4: Calculate the daily earnings.**\nJanet sells the remaining eggs at the farmers' market for $2 per egg.\nDaily earnings = Remaining eggs $\\times$ Price per egg\nDaily earnings = $9 \\times \\$2 = \\$18$\n\nJanet makes $18 every day at the farmers' market.\n\n#### 18"}
+{"bench": "gsm8k", "idx": 1, "ok": true, "ans": "A robe takes 2 bolts of blue fiber and half that much white fiber.\n\nHalf of 2 bolts = 1 bolt of white fiber.\n\nTotal bolts = 2 + 1 = 3\n\n#### 3"}
+{"bench": "gsm8k", "idx": 2, "ok": true, "ans": "e of the house**\n- The repairs increased the value of the house by 150%.\n- Increase in value: 150% of $80,000 = 1.5 × $80,000 = $120,000\n- New value: $80,000 + $120,000 = $200,000\n\n**Step 3: Calculate profit**\n- Profit = Selling price − Total cost\n- Profit = $200,000 − $130,000 = $70,000\n\n#### 70000"}
+{"bench": "gsm8k", "idx": 3, "ok": true, "ans": "xt{ sprints} \\times 60 \\text{ meters/sprint} = 180 \\text{ meters}$$\n\n**Step 2: Calculate the total distance for the week.**\nJames runs this session 3 times a week.\n$$180 \\text{ meters/session} \\times 3 \\text{ sessions/week} = 540 \\text{ meters}$$\n\nJames runs a total of 540 meters per week.\n\n#### 540"}
+{"bench": "gsm8k", "idx": 4, "ok": true, "ans": "ily feed = 20 × 3 = **60 cups**\n\n**Step 2: Calculate how much feed has already been given.**\n\n- Morning: 15 cups\n- Afternoon: 25 cups\n\nTotal given so far = 15 + 25 = **40 cups**\n\n**Step 3: Calculate the remaining feed for the final meal.**\n\nFeed needed for final meal = 60 − 40 = **20 cups**\n\n#### 20"}
+{"bench": "gsm8k", "idx": 5, "ok": true, "ans": "ull price ($5 each)\n- Glasses 2, 4, 6, 8, 10, 12, 14, 16 → discounted price ($3 each)\n\n**Counting:**\n- Number of full-price glasses: 8\n- Number of discounted glasses: 8\n\n**Calculating the total:**\n- Full-price glasses: 8 × $5 = $40\n- Discounted glasses: 8 × $3 = $24\n- Total: $40 + $24 = $64\n\n#### 64"}
+{"bench": "gsm8k", "idx": 6, "ok": true, "ans": "mes Charleston$$\n$$Toulouse = 2 \\times 80$$\n$$Toulouse = 160$$\n\n**Step 4: Calculate the total number of sheep.**\nTo find the total, add the number of sheep for all three individuals:\n$$Total = Seattle + Charleston + Toulouse$$\n$$Total = 20 + 80 + 160$$\n$$Total = 100 + 160$$\n$$Total = 260$$\n\n#### 260"}
+{"bench": "gsm8k", "idx": 7, "ok": true, "ans": "psed so far}$$\n\n**Step 4: Calculate time to re-download the entire file from the beginning.**\n\nSince the download restarts from the beginning, she needs to download all 200 GB again:\n$$200 \\div 2 = 100 \\text{ minutes}$$\n\n**Step 5: Calculate total time.**\n\n$$60 + 100 = 160 \\text{ minutes}$$\n\n#### 160"}
+{"bench": "gsm8k", "idx": 8, "ok": true, "ans": "riving at 30 mph → distance covered = 0.5 × 30 = **15 miles**\n\n**Remaining time:** 4 − 2 − 0.5 = **1.5 hours** at 80 mph → distance covered = 1.5 × 80 = **120 miles**\n\n**Total distance covered toward home:** 0 + 15 + 120 = **135 miles**\n\n### Final Distance from Home\n180 − 135 = **45 miles**\n\n#### 45"}
+{"bench": "gsm8k", "idx": 9, "ok": true, "ans": "lar pay = 40 hours × $10/hour = $400\n\n**Step 2: Calculate overtime hours**\n\nOvertime hours = 45 - 40 = 5 hours\n\n**Step 3: Calculate overtime pay**\n\nOvertime pay = 5 hours × $12/hour = $60\n\n**Step 4: Calculate total earnings**\n\nTotal earnings = Regular pay + Overtime pay = $400 + $60 = $460\n\n#### 460"}
+{"bench": "gsm8k", "idx": 10, "ok": true, "ans": "## Step-by-Step Solution\n\n**Month 1:**\nDownloads = 60\n\n**Month 2:**\nDownloads = 3 × 60 = 180\n\n**Month 3:**\nDownloads were reduced by 30% from the second month's level.\nReduction = 30% of 180 = 0.30 × 180 = 54\nDownloads = 180 − 54 = 126\n\n**Total over three months:**\n60 + 180 + 126 = 366\n\n#### 366"}
+{"bench": "gsm8k", "idx": 11, "ok": true, "ans": "## Step-by-Step Solution\n\n**Calculate the cost of each pastry type:**\n\n- **Donuts:** 3 dozen × $68 per dozen = $204\n- **Mini cupcakes:** 2 dozen × $80 per dozen = $160\n- **Mini cheesecakes:** 6 dozen × $55 per dozen = $330\n\n**Add all costs together:**\n\n$204 + $160 + $330 = $694\n\n#### 694"}
+{"bench": "gsm8k", "idx": 12, "ok": true, "ans": "earning money\" (meaning to have a positive profit greater than $0), he must complete the 12th year and continue into the 13th year. In the 13th year, he will have an additional $7.50 profit, meaning he is now in the positive.\n\nTherefore, it will take 13 years for him to start earning money.\n\n#### 13"}
+{"bench": "gsm8k", "idx": 13, "ok": true, "ans": "sides by 2:\n$$\\frac{2x}{3} - 2 = 10$$\n\nAdd 2 to both sides:\n$$\\frac{2x}{3} = 12$$\n\nMultiply both sides by 3/2:\n$$x = 18$$\n\n### Verification\n- Start with **18**\n- Green house: sold 18/3 = 6 → remaining: 12\n- Red house: sold 2 → remaining: 10\n- Orange house: sold 10/2 = 5 → remaining: **5** ✓\n\n#### 18"}
+{"bench": "gsm8k", "idx": 14, "ok": true, "ans": "enrolled in jazz dance:\n\n$$0.25 \\times 16 = 4 \\text{ students}$$\n\n**Step 4: Find the number of students in hip-hop dance.**\n\nThe rest enrolled in hip-hop dance:\n\n$$16 - 4 = 12 \\text{ students}$$\n\n**Step 5: Convert to a percentage of the entire class.**\n\n$$\\frac{12}{20} \\times 100\\% = 60\\%$$\n\n#### 60"}
+{"bench": "gsm8k", "idx": 15, "ok": true, "ans": "ease\n$$Profit_{gadgets} = 8000 \\times 0.012$$\n$$Profit_{gadgets} = 96$$\n\n**Step 3: Compare the profits to maximize the return.**\nThe merchant wants to maximize profit, so we compare the two calculated values:\n$125 (Jewelry) > $96 (Gadgets)\n\nThe maximum profit the merchant can make is $125.\n\n#### 125"}
+{"bench": "gsm8k", "idx": 16, "ok": true, "ans": "om the start to the end point—we would use the Pythagorean theorem: $\\sqrt{80^2 + 150^2} = \\sqrt{6400 + 22500} = \\sqrt{28900} = 170$ miles. However, since it asks for the distance *covered*, we simply add the mileage.)\n\n**Conclusion:**\nThe total distance covered by each train is 230 miles.\n\n#### 230"}
+{"bench": "gsm8k", "idx": 17, "ok": true, "ans": "per week: 15\n*   Weeks per year: 50\n\nFirst, calculate the weekly earnings:\n$$30 \\times 15 = 450$$\n\nNext, calculate the annual earnings:\n$$450 \\times 50 = 22,500$$\n\n**Step 3: Calculate the total annual salary.**\nAdd the annual earnings from both jobs together:\n$$35,000 + 22,500 = 57,500$$\n\n#### 57500"}
+{"bench": "gsm8k", "idx": 18, "ok": true, "ans": "ery morning.\n$$28 \\text{ days} \\times 3 \\text{ eggs/day} = 84 \\text{ eggs}$$\n\n**Step 3: Convert the total eggs into dozens.**\nOne dozen is equal to 12 units. To find the number of dozens, divide the total number of eggs by 12.\n$$84 \\text{ eggs} \\div 12 \\text{ eggs/dozen} = 7 \\text{ dozens}$$\n\n#### 7"}
+{"bench": "gsm8k", "idx": 19, "ok": true, "ans": "\\text{Time Spent} $$\n$$ \\text{Remaining Time} = 3 \\text{ hours} - 2 \\text{ hours} = 1 \\text{ hour} $$\n\n**Step 4: Calculate the remaining distance.**\nFirst, find the distance covered so far:\n$$ 4 \\text{ miles} + 2 \\text{ miles} = 6 \\text{ miles} $$\n\nThen, subtract this from the total trail distance:\n"}
+{"bench": "gsm8k", "idx": 20, "ok": false, "ans": "{ liter} \\times \\frac{2}{3} = \\frac{2}{3} \\text{ liters} $$\n\n**Step 4: Calculate the remaining water in the orange drink.**\nSubtract the spilled water from the initial water in the orange drink.\n$$ \\text{Remaining orange water} = \\frac{20}{3} \\text{ liters} - \\frac{2}{3} \\text{ liters} = \\frac{18}{3"}
+{"bench": "gsm8k", "idx": 21, "ok": true, "ans": "before Samantha, so Raymond is 6 years older than Samantha.\n\nRaymond's age = 31 + 6 = 37\n\n**Step 2: Find Raymond's son's current age.**\n\nRaymond had a son at age 23, so his son is:\n\n37 - 23 = 14 years old\n\n**Step 3: Find how many years ago the son was born.**\n\nThe son was born 14 years ago.\n\n#### 14"}
+{"bench": "gsm8k", "idx": 22, "ok": true, "ans": " Calculate sales from the last group of customers.**\nHis last 3 customers bought no DVDs.\n$$3 \\text{ customers} \\times 0 \\text{ DVDs/customer} = 0 \\text{ DVDs}$$\n\n**Step 4: Calculate the total number of DVDs sold.**\nAdd the sales from all three groups together:\n$$3 + 4 + 0 = 7 \\text{ DVDs}$$\n\n#### 7"}
+{"bench": "gsm8k", "idx": 23, "ok": true, "ans": " know the candle melts at a rate of 2 centimeters per hour. To find the total loss in length, multiply the duration by the rate.\n$$4 \\text{ hours} \\times 2 \\text{ centimeters/hour} = 8 \\text{ centimeters}$$\n\n**Conclusion:**\nAfter burning for 4 hours, the candle will be 8 centimeters shorter.\n\n#### 8"}
+{"bench": "gsm8k", "idx": 24, "ok": true, "ans": "0 after a 25% discount. This means he paid 75% of the original price.\n\n**Step 2: Write the equation.**\n\nLet *P* = original price.\n\n$$0.75 \\times P = 19.50$$\n\n**Step 3: Solve for P.**\n\n$$P = \\frac{19.50}{0.75}$$\n\n$$P = 26$$\n\n**Verification:** 25% of $26 = $6.50, and $26.00 − $6.50 = $19.50 ✓\n\n#### 26"}
+{"bench": "gsm8k", "idx": 25, "ok": true, "ans": "st\nCost of pizza = $50.00 - $33.00 = $17.00\n\n**Step 6: Calculate the number of pizza boxes.**\nEach box of pizza costs $8.50. To find the number of boxes, divide the total spent on pizza by the cost per box.\nNumber of boxes = $17.00 / $8.50\nNumber of boxes = 2\n\nMarie ordered 2 boxes of pizza.\n\n#### 2"}
+{"bench": "gsm8k", "idx": 26, "ok": true, "ans": "$\n\n**Step 4: Calculate the total cost.**\nAdd the costs of the shorts, pants, and shoes together.\n$$49.50 + 67.50 + 126.00$$\n\nFirst, add the cost of the shorts and pants:\n$$49.50 + 67.50 = 117.00$$\n\nThen, add the cost of the shoes:\n$$117.00 + 126.00 = 243.00$$\n\nMishka spent a total of $243.\n\n#### 243"}
+{"bench": "gsm8k", "idx": 27, "ok": true, "ans": "vings needed.**\n\nShe eats 1 serving per night for 60 days:\n$$60 \\times 1 = 60 \\text{ servings}$$\n\n**Step 2: Find number of cartons needed.**\n\nEach carton has 15 servings:\n$$60 \\div 15 = 4 \\text{ cartons}$$\n\n**Step 3: Find total cost.**\n\nEach carton costs $4.00:\n$$4 \\times \\$4.00 = \\$16.00$$\n\n#### 16"}
+{"bench": "gsm8k", "idx": 28, "ok": true, "ans": "nd the distance between the first and second stops, subtract the position of the first stop from the position of the second stop.\nDistance = Position of second stop - Position of first stop\nDistance = $45 - 20$\nDistance = 25 miles\n\nHenry traveled 25 miles between his first and second stops.\n\n#### 25"}
+{"bench": "gsm8k", "idx": 29, "ok": true, "ans": "*\nThe problem states that the two pairs of high heels together cost five dollars less than the boots. This means the boots cost five dollars more than the heels.\n$$ \\text{Cost of boots} = \\text{Total cost of heels} + 5 $$\n$$ \\text{Cost of boots} = 99 + 5 = \\$104 $$\n\nThe boots cost $\\$104$.\n\n#### 104"}
+{"bench": "aime", "idx": 0, "ok": true, "ans": "$:\n$$S(16) = 54 + 54 = 108, \\qquad S(20) = 53 + 53 = 106.$$\n\nThe slope of $S$ is\n$$\\frac{106 - 108}{20 - 16} = \\frac{-2}{4} = -\\frac12.$$\n\nSo\n$$S(x) = 108 - \\frac12 (x - 16).$$\n\n## Evaluating at 0\n\n$$S(0) = 108 - \\frac12(0 - 16) = 108 + 8 = 116.$$\n\n**Check:** $P(0)+Q(0) = c+e = S(0)$. ✓\n\nAnswer: 116"}
+{"bench": "aime", "idx": 1, "ok": true, "ans": "h $2021^2 = 43^2\\cdot 47^2$, so the fraction is already in lowest terms:\n\n$$p = 2022\\cdot 2\\cdot 4041 = 4044\\cdot 4041 = 16{,}341{,}804$$\n$$q = 2021^2 = 4{,}084{,}441$$\n\n## Final Answer\n\n$$p+q = 16{,}341{,}804 + 4{,}084{,}441 = 20{,}426{,}245$$\n\n$$20{,}426{,}245 \\equiv 245 \\pmod{1000}$$\n\nAnswer: 245"}
+{"bench": "aime", "idx": 2, "ok": true, "ans": "{2}\\cdot\\frac14 = \\frac{\\sqrt2}{8}.$$\n\nTherefore\n$$\\left[(1-x)(1-y)(1-z)\\right]^2 = \\frac{2}{64} = \\frac{1}{32}.$$\n\n**Verification:** $x\\approx 0.2929$, $y\\approx 0.0341$, $z\\approx 0.7412$; then $\\sqrt{x(2-y)}+\\sqrt{y(2-x)}\\approx 0.7589+0.2413 = 1$. ✓\n\nSo $m=1$, $n=32$, and $m+n = 33$.\n\nAnswer: 33"}
+{"bench": "aime", "idx": 3, "ok": true, "ans": "s\\equiv 0$: $3,6,\\dots,99$ → $33$ values\n\n**Values of $r \\le 100$ in each class:**\n- $r\\equiv 1$: $1,13,\\dots,97$ → $9$ values\n- $r\\equiv 5$: $5,17,\\dots,89$ → $8$ values\n- $r\\equiv 9$: $9,21,\\dots,93$ → $8$ values\n\n## Total\n\n$$34\\cdot 9 + 33\\cdot 8 + 33\\cdot 8 = 306 + 264 + 264 = 834$$\n\nAnswer: 834"}
+{"bench": "aime", "idx": 4, "ok": true, "ans": "rac{1}{288}$ (e.g. $ghi \\le 270$ gives at best $\\frac{1}{270} > \\frac{1}{288}$).\n\n## Conclusion\n\nThe minimum positive value is \n$$\\frac{1\\cdot 5\\cdot 7 - 2\\cdot 3\\cdot 6}{9\\cdot 8\\cdot 4}\\ \\text{reversed} = \\frac{36-35}{288} = \\frac{1}{288}.$$\n\nSo $m = 1$, $n = 288$, giving $m+n = 289$.\n\nAnswer: 289"}
+{"bench": "aime", "idx": 5, "ok": true, "ans": "dot 14 = 154.$$\n\n**Check:** Original crowd $= 300$, with $\\frac{5}{12}\\cdot 300 = 125$ adults. After the bus arrives, total $= 350$ with $154$ adults, so $29$ adults came on the bus (and $21$ non-adults) — consistent with $50$ people arriving. Indeed $\\frac{154}{350} = \\frac{11}{25}$. ✓\n\nAnswer: 154"}
+{"bench": "aime", "idx": 6, "ok": true, "ans": "=6.5$, $|PG_2|=\\sqrt{6^2+4.5^2}=7.5$, so $b=\\tfrac{6.5+7.5}{2}=7$.\n\n**Check:** With $a=16$: $\\dfrac{196}{256}+\\dfrac{56.25}{240}=\\dfrac{49}{64}+\\dfrac{15}{64}=1$ ✓\n\nWith $b=7$: $\\dfrac{36}{48}+\\dfrac{12.25}{49}=\\dfrac34+\\dfrac14=1$ ✓\n\nAlso $a=16>4$ and $b=7>1$. Thus $a+b=23$ is attained.\n\nAnswer: 23"}
+{"bench": "aime", "idx": 7, "ok": false, "ans": "7$, $\\sin2\\delta = -0.4545$:\n$$[ABO_1CDO_2] = \\tfrac12(75.39)(0.2250+0.9999-0.9374-0.9090) = \\tfrac12(75.39)(0.3785)\\approx 204$$\n\n(Verified directly by coordinates: $A(8.68,0)$, $B(8.59,1.00)$, $O_1(-3.84,7.79)$, $C(-8.68,-0.99)$, $O_2(-8.68,1.00)$, $D(2.67,-8.26)$ gives area $204.0$.)\n\nAnswer: 204"}
+{"bench": "aime", "idx": 8, "ok": true, "ans": "x 0.0953 \\neq 1$ and $20x \\approx 0.9525 \\neq 1$, so both bases are valid, and $x \\neq \\tfrac{1}{20}, \\tfrac{1}{2}$.\n\n(Note the consistency: $(20x)^t = 10^t(2x)^t = \\tfrac{11}{101}\\cdot 202x = 22x$.)\n\n## Conclusion\n\nSince $\\gcd(11, 101) = 1$, we have $m = 11$, $n = 101$:\n$$m + n = 112$$\n\nAnswer: 112"}
+{"bench": "aime", "idx": 9, "ok": true, "ans": "n the line $x=24$.\n\n- **Height:** distance from $P$ to the line $x=24$ is $40-24 = 16$.\n- **Half-base:** $16\\tan\\theta = 16\\cdot \\frac34 = 12$, so the base has length $24$.\n\nThe vertices are $(24,12)$, $(24,-12)$, and $(40,0)$.\n\n## Area\n\n$$\\text{Area} = \\frac12 \\cdot 24 \\cdot 16 = 192$$\n\nAnswer: 192"}

@@ -1466,6 +1466,28 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## Third-party benchmark data (qbench accuracy suite, P8)
+
+The P8 accuracy data embedded in `suite/qbench/data/*.json` is **not** covered by Inferometer's MIT
+license. Each dataset keeps its upstream license and attribution (full details in
+`suite/qbench/data/PROVENANCE.md`):
+
+| Data file | Upstream dataset | Source | License |
+|---|---|---|---|
+| `gsm8k.json` | openai/gsm8k | https://huggingface.co/datasets/openai/gsm8k | MIT |
+| `mmlu_pro.json` | TIGER-Lab/MMLU-Pro | https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro | MIT |
+| `aime.json` | project-numina/aimo-validation-aime | https://huggingface.co/datasets/project-numina/aimo-validation-aime | Apache-2.0 |
+| `humaneval.json` | openai/openai_humaneval | https://huggingface.co/datasets/openai/openai_humaneval | MIT |
+| `cruxeval.json` | cruxeval-org/cruxeval | https://huggingface.co/datasets/cruxeval-org/cruxeval | MIT |
+| `hellaswag.json` | Rowan/hellaswag | https://huggingface.co/datasets/Rowan/hellaswag | MIT |
+| `winogrande.json` | allenai/winogrande | https://huggingface.co/datasets/allenai/winogrande | Apache-2.0 |
+| `truthfulqa.json` | truthfulqa/truthful_qa | https://huggingface.co/datasets/truthfulqa/truthful_qa | Apache-2.0 |
+
+MIT-licensed datasets retain their authors' copyright and the MIT permission notice (reproduced
+in `suite/qbench/data/PROVENANCE.md` and in the MIT License sections above). Apache-2.0 datasets
+retain their authors' copyright and the Apache License 2.0 text reproduced above. ARC-Challenge
+(`allenai/ai2_arc`, CC BY-SA 4.0) is deliberately excluded and is not redistributed.
+
 ## Engines (not distributed in this archive)
 
 Inferometer downloads engines at run time from their upstream releases; they are not part of this archive and are

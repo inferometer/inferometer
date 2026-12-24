@@ -4,6 +4,8 @@
 // here must be bit-for-bit reproducible across OS/arch: a local PRNG, no map
 // iteration order dependence, no floating point in answers, no math/rand.
 //
+// Suite major 1 items come from each family's Generate, major 2 items from GenerateV2 (v2.go).
+//
 // Any change to a generator, template, vocabulary or seed salt changes
 // items and therefore requires a suite MAJOR bump (SPEC §12). A grader change that
 // applies only to new suite versions (GradeAt) can be MINOR; changing how an old
@@ -72,18 +74,28 @@ func DifficultyFor(index int) int { return 1 + index%4 }
 // Items generates n items (indexes 0..n-1) of a family for a suite major version.
 // It returns nil for an unknown family.
 func Items(suiteMajor int, family string, n int) []Item {
-	f, ok := registry[family]
-	if !ok {
+	if _, ok := registry[family]; !ok {
 		return nil
 	}
 	out := make([]Item, 0, n)
 	for i := 0; i < n; i++ {
-		d := DifficultyFor(i)
-		it := f.Generate(SeedFor(suiteMajor, family, i), d)
-		it.Family, it.Index, it.Difficulty = family, i, d
+		it, _ := ItemAt(suiteMajor, family, i)
 		out = append(out, it)
 	}
 	return out
+}
+
+// generatorV2 is implemented by a family whose items changed in suite major 2. Generate stays the major 1
+// generator byte for byte, because the server regenerates major 1 answer keys to regrade stored runs.
+type generatorV2 interface {
+	GenerateV2(seed uint64, difficulty int) Item
+}
+
+func generate(f Family, suiteMajor int, seed uint64, difficulty int) Item {
+	if v, ok := f.(generatorV2); ok && suiteMajor >= 2 {
+		return v.GenerateV2(seed, difficulty)
+	}
+	return f.Generate(seed, difficulty)
 }
 
 // versionedFamily is implemented by a family whose grader changed in a suite MINOR. Callers that replay
@@ -104,11 +116,15 @@ func Grade(item Item, output string) bool {
 
 // GradeAt grades for a specific suite version. Whitespace-insensitive trace grading starts at suite 1.9;
 // earlier versions keep their original strict comparison so regrading an old submission cannot rewrite
-// its history. Families without a version-dependent grader ignore the version.
+// its history. Suite major 2 has its own answer matching (gradeV2). Families without a version-dependent
+// grader ignore the minor.
 func GradeAt(suiteMajor, suiteMinor int, item Item, output string) bool {
 	f, ok := registry[item.Family]
 	if !ok {
 		return false
+	}
+	if suiteMajor >= 2 {
+		return gradeV2(item, output)
 	}
 	if v, ok := f.(versionedFamily); ok {
 		return v.GradeAt(suiteMajor, suiteMinor, item, output)
@@ -328,9 +344,9 @@ func Wilson(k, n int) (lo, hi float64) {
 
 // Result is a per-family tally.
 type Result struct {
-	Family  string
-	Correct int
-	Total   int
+	Family  string `json:"family"`
+	Correct int    `json:"correct"`
+	Total   int    `json:"total"`
 }
 
 // Accuracy is Correct/Total (0 if empty).
@@ -339,27 +355,6 @@ func (r Result) Accuracy() float64 {
 		return 0
 	}
 	return float64(r.Correct) / float64(r.Total)
-}
-
-// MacroAverage is the unweighted mean of per-family accuracies (families with no items are skipped).
-// The CI is the mean of the per-family Wilson bounds (a simple, conservative-enough display band).
-func MacroAverage(rs []Result) (mean, lo, hi float64) {
-	n := 0
-	for _, r := range rs {
-		if r.Total == 0 {
-			continue
-		}
-		l, h := Wilson(r.Correct, r.Total)
-		mean += r.Accuracy()
-		lo += l
-		hi += h
-		n++
-	}
-	if n == 0 {
-		return 0, 0, 1
-	}
-	f := float64(n)
-	return mean / f, lo / f, hi / f
 }
 
 // ---------- Challenge-seeded items ----------
@@ -403,7 +398,7 @@ func ItemAt(suiteMajor int, family string, index int) (Item, bool) {
 		return Item{}, false
 	}
 	d := DifficultyFor(index)
-	it := f.Generate(SeedFor(suiteMajor, family, index), d)
+	it := generate(f, suiteMajor, SeedFor(suiteMajor, family, index), d)
 	it.Family, it.Index, it.Difficulty = family, index, d
 	return it, true
 }

@@ -3,6 +3,7 @@ package oracle
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -65,13 +66,39 @@ func (r *canaryRNG) place() string {
 	return capw(r.word()) + places[r.intn(len(places))] // invented place, one token-ish word
 }
 
+// promptGenerations maps a suite major to the major whose oracle and canary prompts it uses. Suite 2 changed only the
+// task items, so its outputs stay comparable with suite 1 outputs and with the reference packs built for suite 1.
+var promptGenerations = map[int]int{1: 1, 2: 1}
+
+func promptGeneration(suiteMajor int) int {
+	if g, ok := promptGenerations[suiteMajor]; ok {
+		return g
+	}
+	return suiteMajor
+}
+
+// SamePromptMajors lists the suite majors that share suiteMajor's oracle and canary prompts, in ascending order.
+func SamePromptMajors(suiteMajor int) []int {
+	out := []int{}
+	for m := range promptGenerations {
+		if promptGeneration(m) == promptGeneration(suiteMajor) {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, suiteMajor)
+	}
+	sort.Ints(out)
+	return out
+}
+
 // CanaryFor returns pool prompt i (0 <= i < CanaryPoolSize) for a suite major. The ID is "c%03d".
 func CanaryFor(suiteMajor, i int) Canary {
 	if i < 0 {
 		i = 0
 	}
 	i %= CanaryPoolSize
-	r := &canaryRNG{s: 0xca9a41e5eed00000 + uint64(suiteMajor)*0xa5a5a5a5 + uint64(i)*0x100000001b3}
+	r := &canaryRNG{s: 0xca9a41e5eed00000 + uint64(promptGeneration(suiteMajor))*0xa5a5a5a5 + uint64(i)*0x100000001b3}
 	var user string
 	var ents []string
 	switch i % 5 {

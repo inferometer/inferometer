@@ -68,7 +68,7 @@ func TestTaskLines(t *testing.T) {
 			{Structure: "tool_call"},
 		}}}
 	got := strings.Join(TaskLines(run), "\n")
-	for _, want := range []string{"12 items scored, 2 harness errors", "1 answers left in the reasoning field", "2 chat-template control tokens",
+	for _, want := range []string{"12 items scored, 2 harness errors", "1 answers graded from the reasoning field", "2 chat-template control tokens",
 		"system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -118,5 +118,75 @@ func TestPreviewProvenanceBlock(t *testing.T) {
 		if has := strings.Contains(string(enc), `"provenance"`); has != (c.prov != nil) {
 			t.Errorf("%s: encoded provenance present=%v", c.name, has)
 		}
+	}
+}
+
+func TestAccuracyLines(t *testing.T) {
+	if len(AccuracyLines(&schema.Run{})) != 0 {
+		t.Fatal("no accuracy, no lines")
+	}
+	skip := schema.SkipUnsupported
+	run := &schema.Run{Accuracy: &schema.Accuracy{
+		Suite: "qbench", Version: "1.0",
+		Benches: []schema.AccuracyBench{
+			{ID: "gsm8k", Summary: schema.AccuracySummary{N: 4, Correct: 3, Errors: 1}},
+			{ID: "humaneval", Items: []schema.AccuracyItem{}, Summary: schema.AccuracySummary{}, Skipped: &skip},
+			{ID: "aime", Items: []schema.AccuracyItem{{Index: 0, Errored: true, ErrorKind: schema.AccuracyErrTimeout}}, Summary: schema.AccuracySummary{Errors: 1}},
+		},
+	}}
+	got := strings.Join(AccuracyLines(run), "\n")
+	for _, want := range []string{
+		"qbench 1.0: 4 items scored, 3 correct, 2 harness errors",
+		"gsm8k 75.0% (3/4), 1 errors",
+		"humaneval skipped (unsupported)",
+		"aime withheld, 1 errors",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	pv := Preview(run, -1)
+	if !strings.Contains(pv, "Accuracy:  qbench 1.0: 4 items scored") {
+		t.Errorf("preview must show the accuracy lines:\n%s", pv)
+	}
+}
+
+func TestCapOutputsAccuracy(t *testing.T) {
+	run := &schema.Run{Accuracy: &schema.Accuracy{Benches: []schema.AccuracyBench{{
+		ID: "gsm8k", Items: []schema.AccuracyItem{{Index: 0}},
+	}}}}
+	run.Accuracy.Benches[0].Items[0].Answer = strings.Repeat("x", schema.MaxOutputBytes+10)
+	run, _, err := Scrub(run, ScrubOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(run.Accuracy.Benches[0].Items[0].Answer); got != schema.MaxOutputBytes {
+		t.Fatalf("accuracy answer cap = %d, want %d", got, schema.MaxOutputBytes)
+	}
+}
+
+// The error text of a P8 item can name this machine, so it gets every rule. The answer is model output: only exact
+// known secrets and the home directory are removed from it, as in the task outputs.
+func TestScrubAccuracyFreeText(t *testing.T) {
+	run := &schema.Run{Accuracy: &schema.Accuracy{Benches: []schema.AccuracyBench{{
+		ID: "gsm8k",
+		Items: []schema.AccuracyItem{{
+			Index: 0, Errored: true, ErrorKind: schema.AccuracyErrHTTP,
+			Error:  "POST http://192.168.1.5:8080/v1/chat/completions: HTTP 500 /home/alice/secret.gguf key sk-test-123",
+			Answer: "x // 2 in /home/alice/a with sk-test-123",
+		}},
+	}}}}
+	out, _, err := Scrub(run, ScrubOptions{HomeDir: "/home/alice", Secrets: []string{"sk-test-123"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := out.Accuracy.Benches[0].Items[0]
+	for _, bad := range []string{"192.168.1.5", "/home/alice", "sk-test-123"} {
+		if strings.Contains(it.Error, bad) || strings.Contains(it.Answer, bad) {
+			t.Errorf("accuracy text leaked %q: error=%q answer=%q", bad, it.Error, it.Answer)
+		}
+	}
+	if !strings.HasPrefix(it.Answer, "x // 2 in ") {
+		t.Errorf("answer was rewritten: %q", it.Answer)
 	}
 }

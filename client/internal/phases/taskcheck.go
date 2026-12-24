@@ -7,12 +7,14 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"net"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/tasks"
 )
@@ -22,9 +24,11 @@ const (
 	errKindHTTP      = "http"
 	errKindTimeout   = "timeout"
 	errKindTruncated = "truncated"
+	// errKindUnavailable: the served context cannot hold the item.
+	errKindUnavailable = schema.TaskErrUnavailable
 )
 
-// itemTimeout bounds one task request so a hung engine becomes a timeout error instead of stalling the phase.
+// itemTimeout is the base time limit of one task attempt (attemptTimeout) and the limit of one template check.
 const itemTimeout = 5 * time.Minute
 
 // classifyErr maps a request failure to a harness-error kind.
@@ -46,62 +50,48 @@ func isHTTPStatus(err error) bool {
 	return errors.As(err, &he)
 }
 
-// gradeTask turns one finished request into a TaskItem with two-sided grading, the reasoning-only flag and
-// the answer channel. Suite 1.7: when content is empty but the engine returned reasoning text, the reasoning
-// is graded and the item is labelled answer_channel "reasoning" instead of being silently scored wrong.
-// Grading uses ti.Output, the capped text that is uploaded: ClientCorrect and ForbiddenHit must describe the
-// evidence the server re-grades, not the full in-memory reply.
+// contextErrorRE matches how engines say that a request does not fit the context.
+var contextErrorRE = regexp.MustCompile(`(?i)context (?:size|length|window|limit)|n_ctx|exceeds? the (?:available )?context|maximum context|prompt is too long`)
+
+func isContextError(err error) bool {
+	var he *adapters.HTTPError
+	return errors.Is(err, errContextFull) || errors.As(err, &he) && he.Status >= 400 && contextErrorRE.MatchString(he.Body)
+}
+
+// gradeTask turns one finished request into a TaskItem. Output is the text that will be uploaded, and the grade is
+// for exactly that text. When content is empty but the engine returned reasoning text, that text is graded and the
+// item is labelled answer_channel "reasoning" (suite 1.7).
 func gradeTask(it tasks.Item, r adapters.GenResult, ctrl []string) schema.TaskItem {
 	ti := schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty,
-		Output: capUTF8(r.Text, schema.MaxOutputBytes), ReasoningTokens: r.ReasoningTokens, Forbidden: it.Forbidden}
+		ReasoningTokens: r.ReasoningTokens, Forbidden: it.Forbidden}
 	if !r.Finished() { // no finish reason / [DONE] / done: the stream was cut off (§8.3), whatever text arrived
-		ti.Output, ti.Errored, ti.ErrorKind = "", true, errKindTruncated
+		ti.Errored, ti.ErrorKind = true, errKindTruncated
 		return ti
 	}
-	answer := ti.Output
-	if strings.TrimSpace(answer) == "" && strings.TrimSpace(r.Reasoning) != "" {
-		answer = capUTF8(r.Reasoning, schema.MaxOutputBytes)
-		ti.Output = answer
+	text := r.Text
+	if strings.TrimSpace(text) == "" && strings.TrimSpace(r.Reasoning) != "" {
+		text = r.Reasoning
 		ti.AnswerChannel = schema.AnswerChannelReasoning
 	}
-	major, minor := suiteVersion()
-	ti.ClientCorrect, ti.ForbiddenHit = tasks.GradeTwoSidedAt(major, minor, it, answer, ctrl)
 	ti.AnswerInReasoning = r.Text == "" && r.Reasoning != ""
+	ti.Truncated = unfinished(it.Family, r)
+	ti.Output, ti.Clipped = schema.CapTaskOutput(schema.SuiteVersion, text)
+	taskgrade.Grade(schema.SuiteVersion, it, &ti, ctrl)
 	return ti
 }
 
 // erroredTask records a harness error (excluded from the denominator).
 func erroredTask(it tasks.Item, err error) schema.TaskItem {
-	return schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty,
-		Errored: true, ErrorKind: classifyErr(err), Forbidden: it.Forbidden}
+	kind := classifyErr(err)
+	if isContextError(err) {
+		kind = errKindUnavailable
+	}
+	return failedTask(it, kind)
 }
 
-// summarize builds the per-family summaries: errored items count only in Errors, never in N.
-func summarize(items []schema.TaskItem) map[string]schema.TaskSummary {
-	out := map[string]schema.TaskSummary{}
-	for _, r := range items {
-		s := out[r.Family]
-		switch {
-		case r.Errored:
-			s.Errors++
-		default:
-			s.N++
-			if r.ClientCorrect {
-				s.Correct++
-			}
-			if r.AnswerInReasoning {
-				s.AnswerInReasoning++
-			}
-			if r.AnswerChannel == schema.AnswerChannelReasoning {
-				s.ReasoningChannel++
-			}
-			if r.TruncatedRetry {
-				s.TruncatedRetry++
-			}
-		}
-		out[r.Family] = s
-	}
-	return out // Accuracy stays nil: MarshalJSON writes Correct/N, or null when N == 0
+func failedTask(it tasks.Item, kind string) schema.TaskItem {
+	return schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty,
+		Errored: true, ErrorKind: kind, Forbidden: it.Forbidden}
 }
 
 // controlTokens returns the model's chat-template control tokens: from the engine when it exposes them,

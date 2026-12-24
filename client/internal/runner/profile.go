@@ -17,11 +17,12 @@ const (
 	P5  = "P5"  // scenarios
 	P6  = "P6"  // fidelity
 	P7  = "P7"  // tasks
+	P8  = "P8"  // qbench distributable accuracy suite (full profile)
 )
 
 var phaseNames = map[string]string{
 	P0: "detect", P1: "microbench", P2: "warmup", P3: "base perf",
-	P3b: "depth sweep", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks",
+	P3b: "depth sweep", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks", P8: "qbench",
 }
 
 // ProfileDef is the static definition of a profile (BENCHMARK_SPEC §1).
@@ -83,8 +84,10 @@ func Profiles(p schema.Profile) ProfileDef {
 	case schema.ProfileFull:
 		return ProfileDef{
 			Name: p, Target: 45 * time.Minute, Cap: 60 * time.Minute,
-			Phases:  []string{P0, P1, P2, P3, P5, P6, P7, P3b, P4},
-			Budgets: secs(map[string]int{P0: 60, P1: 60, P2: 15, P3: 300, P5: 480, P6: 360, P7: 900, P4: 360}),
+			// P8 (qbench accuracy) is untimed and pauses the planner clock; the 60m cap applies to
+			// the timed phases, and P8 runs after them.
+			Phases:  []string{P0, P1, P2, P3, P5, P6, P7, P3b, P4, P8},
+			Budgets: secs(map[string]int{P0: 60, P1: 60, P2: 15, P3: 300, P5: 480, P6: 360, P7: 900, P4: 360, P8: 1800}),
 			Depths:  DeepLevels, RequiredDepths: []int{4096}, LaunchCtx: 135168,
 			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
 			ConcLevels: []int{1, 2, 4, 8, 16, 32},
@@ -110,6 +113,10 @@ func (p ProfileDef) repsForDepth(d int) int {
 	}
 	return p.Reps["depth"]
 }
+
+// untimed reports phases that are untimed accuracy work (BENCHMARK_SPEC §8.3, §8.5): their wall
+// time is paused out of the planner clock and the hard cap does not truncate them.
+func untimed(id string) bool { return id == P7 || id == P8 }
 
 func (p ProfileDef) enabled(id string) bool {
 	for _, x := range p.Phases {

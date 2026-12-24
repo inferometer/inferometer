@@ -3,6 +3,7 @@ package oracle
 import (
 	"flag"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -98,8 +99,12 @@ func TestCanaries(t *testing.T) {
 	if len(seen) != CanaryPoolSize {
 		t.Fatalf("only %d distinct canaries", len(seen))
 	}
-	if CanaryFor(1, 7).Chat[0].Content == CanaryFor(2, 7).Chat[0].Content {
-		t.Fatal("suite major must change canaries")
+	// Suite 2 changed only the task items, so its canaries must stay comparable with suite 1.
+	if CanaryFor(1, 7).Chat[0].Content != CanaryFor(2, 7).Chat[0].Content || !reflect.DeepEqual(SamePromptMajors(1), []int{1, 2}) {
+		t.Fatal("suites 1 and 2 must share canaries")
+	}
+	if CanaryFor(2, 7).Chat[0].Content == CanaryFor(3, 7).Chat[0].Content || !reflect.DeepEqual(SamePromptMajors(3), []int{3}) {
+		t.Fatal("a new prompt generation must change canaries")
 	}
 	a, b := CanaryIndexes(99, CanaryCount), CanaryIndexes(99, CanaryCount)
 	if len(a) != CanaryCount || a[0] != b[0] || a[3] != b[3] {

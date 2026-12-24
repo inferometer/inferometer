@@ -21,11 +21,20 @@ type thinkingAdapter struct {
 }
 
 func (a thinkingAdapter) Complete(ctx context.Context, req adapters.GenRequest) (adapters.GenResult, error) {
-	req.DisableThinking = !a.reasoning
-	if !a.reasoning && a.effort != "" {
-		req.ThinkingEffort = a.effort
+	if req.ForceThinking != nil {
+		req.DisableThinking = !*req.ForceThinking
+		if *req.ForceThinking {
+			req.ThinkingEffort = ""
+		} else {
+			req.ThinkingEffort = a.effort
+		}
+	} else {
+		req.DisableThinking = !a.reasoning
+		if !a.reasoning && a.effort != "" {
+			req.ThinkingEffort = a.effort
+		}
 	}
-	if a.reasoning && a.maxTokens > 0 {
+	if req.ForceThinking == nil && a.reasoning && a.maxTokens > 0 {
 		if req.MaxTokens > a.maxTokens {
 			req.MaxTokens = a.maxTokens
 		}

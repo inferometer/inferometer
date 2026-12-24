@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -164,10 +165,21 @@ func (v *validator) skip(field string, s *string) {
 
 // capText reports an output text over MaxOutputBytes with the exact byte count, so a rejected
 // run names both the field and how far over the cap it is.
-func (v *validator) capText(field, s string) {
-	if len(s) > MaxOutputBytes {
-		v.add(field, "is %d bytes, over the %d-byte limit", len(s), MaxOutputBytes)
+func (v *validator) capText(field, s string) { v.capTextAt(field, s, MaxOutputBytes) }
+
+func (v *validator) capTextAt(field, s string, limit int) {
+	if len(s) > limit {
+		v.add(field, "is %d bytes, over the %d-byte limit", len(s), limit)
 	}
+}
+
+// TaskOutputLimit is the byte cap of one task output for a run's suite version.
+func TaskOutputLimit(suiteVersion string) int {
+	major, _, _ := strings.Cut(suiteVersion, ".")
+	if n, err := strconv.Atoi(major); err == nil && n >= 2 {
+		return MaxTaskOutputBytes
+	}
+	return MaxOutputBytes
 }
 
 func inStrings(list []string, s string) bool {
@@ -546,7 +558,7 @@ func (r *Run) Validate() error {
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
 			f := fmt.Sprintf("tasks.items[%d]", i)
-			v.capText(f+".output", it.Output)
+			v.capTextAt(f+".output", it.Output, TaskOutputLimit(r.SuiteVersion))
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
 			switch it.AnswerChannel {
@@ -585,6 +597,14 @@ func (r *Run) Validate() error {
 			if s.TruncatedRetry > s.N {
 				v.add(f+".truncated_retry", "must be <= n")
 			}
+			v.nonNeg(f+".unavailable", s.Unavailable, 0)
+			if s.Unavailable > s.Errors {
+				v.add(f+".unavailable", "must be <= errors")
+			}
+			v.nonNeg(f+".truncated", s.Truncated, 0)
+			if s.Truncated > s.N {
+				v.add(f+".truncated", "must be <= n")
+			}
 			v.unit(f+".accuracy", s.Accuracy)
 			if s.Accuracy != nil && s.N == 0 {
 				v.add(f+".accuracy", "must be null when n is 0")
@@ -611,6 +631,90 @@ func (r *Run) Validate() error {
 			v.nonNeg(f+".structured_leaks", tc.StructuredLeaks, 0)
 			v.nonNeg(f+".plain_leaks", tc.PlainLeaks, 0)
 			v.nonNeg(f+".errors", tc.Errors, 0)
+		}
+	}
+
+	// Accuracy (P8 qbench distributable suite, BENCHMARK_SPEC §8.5).
+	if a := r.Accuracy; a != nil {
+		if a.Suite != "qbench" {
+			v.add("accuracy.suite", "must be qbench")
+		}
+		if a.Version == "" {
+			v.add("accuracy.version", "required")
+		}
+		if len(a.Benches) == 0 {
+			v.add("accuracy.benches", "must not be empty")
+		}
+		seenBench := map[string]bool{}
+		for i, b := range a.Benches {
+			f := fmt.Sprintf("accuracy.benches[%d]", i)
+			if !inStrings(ValidAccuracyBenches, b.ID) {
+				v.add(f+".id", "unknown bench id %q", b.ID)
+			}
+			if seenBench[b.ID] {
+				v.add(f+".id", "duplicate bench id %q", b.ID)
+			}
+			seenBench[b.ID] = true
+			v.skip(f+".skipped", b.Skipped)
+			v.nonNeg(f+".summary.errors", b.Summary.Errors, 0)
+			if b.Summary.N < 0 || b.Summary.Correct < 0 || b.Summary.Correct > b.Summary.N {
+				v.add(f+".summary", "need 0 <= correct <= n")
+			}
+			v.unit(f+".summary.accuracy", b.Summary.Accuracy)
+			if b.Summary.Accuracy != nil && b.Summary.N == 0 {
+				v.add(f+".summary.accuracy", "must be null when n is 0")
+			}
+			if b.Summary.Accuracy != nil && b.Summary.N > 0 &&
+				math.Abs(*b.Summary.Accuracy-float64(b.Summary.Correct)/float64(b.Summary.N)) > 1e-9 {
+				v.add(f+".summary.accuracy", "must equal correct/n")
+			}
+			seenIdx := map[int]bool{}
+			n, correct, errors := 0, 0, 0
+			for j, it := range b.Items {
+				g := fmt.Sprintf("%s.items[%d]", f, j)
+				v.nonNeg(g+".index", it.Index, 0)
+				if seenIdx[it.Index] {
+					v.add(g+".index", "duplicate item index %d", it.Index)
+				}
+				seenIdx[it.Index] = true
+				v.capText(g+".answer", it.Answer)
+				v.num(g+".duration_s", it.DurationS, 0)
+				v.nonNeg(g+".completion_tokens", it.CompletionTokens, 0)
+				if len(it.Name) > 128 {
+					v.add(g+".name", "must be <= 128 bytes")
+				}
+				if len(it.Got) > 512 {
+					v.add(g+".got", "must be <= 512 bytes")
+				}
+				if len(it.Gold) > 512 {
+					v.add(g+".gold", "must be <= 512 bytes")
+				}
+				if len(it.Error) > 1024 {
+					v.add(g+".error", "must be <= 1024 bytes")
+				}
+				if it.Errored {
+					if it.OK {
+						v.add(g+".ok", "must be false when errored")
+					}
+					if it.ErrorKind == "" {
+						v.add(g+".error_kind", "required when errored")
+					} else if !inStrings(ValidAccuracyErrorKinds, it.ErrorKind) {
+						v.add(g+".error_kind", "unknown error kind %q", it.ErrorKind)
+					}
+					errors++
+				} else {
+					if it.ErrorKind != "" {
+						v.add(g+".error_kind", "only allowed when errored")
+					}
+					n++
+					if it.OK {
+						correct++
+					}
+				}
+			}
+			if b.Summary.N != n || b.Summary.Correct != correct || b.Summary.Errors != errors {
+				v.add(f+".summary", "counts must match items (n=%d correct=%d errors=%d)", n, correct, errors)
+			}
 		}
 	}
 
@@ -670,6 +774,23 @@ func CapUTF8(s string, n int) string {
 	return s
 }
 
+// CapTaskOutput shortens one task output to the cap of the run's suite version. Suite 2 keeps the end of the reply,
+// where the answer is; suite 1 kept the start. cut reports whether text was dropped.
+func CapTaskOutput(suiteVersion, s string) (out string, cut bool) {
+	limit := TaskOutputLimit(suiteVersion)
+	if len(s) <= limit {
+		return s, false
+	}
+	if limit != MaxTaskOutputBytes {
+		return CapUTF8(s, limit), true
+	}
+	s = s[len(s)-limit:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s, true
+}
+
 // CheckSizes reports every output text over MaxOutputBytes, with the exact field path and byte
 // count. It is the pre-upload check the client runs when it builds a run: an oversized output is
 // caught at creation instead of being discovered when the run is uploaded.
@@ -685,7 +806,14 @@ func (r *Run) CheckSizes() error {
 	}
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
-			v.capText(fmt.Sprintf("tasks.items[%d].output", i), it.Output)
+			v.capTextAt(fmt.Sprintf("tasks.items[%d].output", i), it.Output, TaskOutputLimit(r.SuiteVersion))
+		}
+	}
+	if a := r.Accuracy; a != nil {
+		for i, b := range a.Benches {
+			for j, it := range b.Items {
+				v.capText(fmt.Sprintf("accuracy.benches[%d].items[%d].answer", i, j), it.Answer)
+			}
 		}
 	}
 	if len(v.errs) == 0 {

@@ -5,6 +5,7 @@ import (
 	"os/user"
 	"strings"
 
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/schema/redact"
 )
@@ -34,5 +35,12 @@ func DefaultScrubOptions() ScrubOptions {
 }
 
 // Scrub returns a copy of run without private data, and the number of strings that changed. The input is not
-// changed. Model output is not rewritten: the server grades it again.
-func Scrub(run *schema.Run, o ScrubOptions) (*schema.Run, int, error) { return o.Run(run) }
+// changed. Model output is not rewritten by pattern rules: the server grades it again. From suite 2.0 the task items
+// are graded again here, because a removed secret or a clipped reply may change the uploaded text.
+func Scrub(run *schema.Run, o ScrubOptions) (*schema.Run, int, error) {
+	out, n, err := o.Run(run)
+	if err == nil {
+		taskgrade.Regrade(out)
+	}
+	return out, n, err
+}
