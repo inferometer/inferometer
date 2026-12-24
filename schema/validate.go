@@ -22,7 +22,7 @@ var (
 	ValidModes          = []Mode{ModeRun, ModeCompare, ModePelican}
 	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning, ProfilePelican}
 	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached}
-	ValidDepthStops     = []string{StopServerContext, StopModelContext, StopRestricted, StopSlowPrefill, StopSafetyCeiling, StopMemory, StopNotReached, StopError}
+	ValidDepthStops     = []string{StopServerContext, StopModelContext, StopRestricted, StopUser, StopUploadDeadline, StopSlowPrefill, StopSafetyCeiling, StopMemory, StopNotReached, StopError}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
 

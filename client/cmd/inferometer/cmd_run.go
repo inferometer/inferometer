@@ -189,7 +189,7 @@ func init() {
 	f.StringVar(&apiKey, "engine-api-key", "", "bearer API key for the engine endpoint (or env INFEROMETER_ENGINE_API_KEY / INFEROMETER_API_KEY); never uploaded")
 	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N, trimming an explicit --concurrency list too (0 = profile default)")
 	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile); --max-concurrency still trims the list")
-	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens; trims an explicit --depths list too (0 = profile/model limit)")
+	f.Var((*tokenCount)(&o.maxContext), "max-context", "deepest context to test, e.g. 32768 or 32k; use it to shorten the depth tests on a slow machine; trims an explicit --depths list too (0 = as deep as the server allows)")
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	f.BoolVar(&o.allowOvercommit, "allow-overcommit", false, "run deep/concurrency tests even when the VRAM estimate says they will spill to system RAM (slower; the engine may OOM)")
 	f.StringVar(&o.quantDetail, "quant-detail", "", "pack composition as JSON or k=v pairs (e.g. tier=Compact,geometry=qwen4exp_q4_lite,ple_bpw=2.5); Strata fills it from /metrics")
@@ -197,6 +197,26 @@ func init() {
 	f.StringVar(&o.ngramQuant, "ngram-quant", "", "engram/ngram table dtype the engine loaded (e.g. q8_0, bf16, f16); recorded as engine.flags.ngram_quant")
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
+}
+
+// onInterrupt calls f for every Ctrl-C until the returned function is called.
+func onInterrupt(f func()) (stop func()) {
+	sig, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(sig, os.Interrupt)
+	go func() {
+		for {
+			select {
+			case <-sig:
+				f()
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(sig)
+		close(done)
+	}
 }
 
 // sanitizeCmd removes secrets and private data from a launch command and reduces path-like tokens to their base
@@ -319,8 +339,19 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	// The first Ctrl-C during the depth tests ends only them; any other one stops the run.
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	depthSwitch := &runner.DepthSwitch{}
+	prog := newProgress(w)
+	defer onInterrupt(func() {
+		if depthSwitch.Stop() {
+			prog.line("Ending the depth tests: finished depths are kept and the run goes on. Press Ctrl-C again to stop the whole run.")
+			return
+		}
+		prog.line("Stopping the run ...")
+		stop()
+	})()
 
 	switch schema.Profile(o.profile) {
 	case schema.ProfileQuick, schema.ProfileStandard, schema.ProfileFull, schema.ProfileReasoning:
@@ -527,7 +558,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	} else {
 		fmt.Fprintln(w, "note: no server configured; this run is unchallenged")
 	}
+	var uploadBy time.Time
+	if challenge != nil {
+		uploadBy = challenge.ExpiresAt
+	}
 	cfg := runner.Config{
+		UploadBy: uploadBy, DepthSwitch: depthSwitch, Progress: prog.event,
 		Challenge: runChallenge,
 		Adapter:   a, Profile: schema.Profile(o.profile), RunID: uuid.NewString(),
 		Client:   client,
@@ -538,25 +574,13 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,
 		GPUCheck:    gpuCheckFor(local, hw),
 		PCIeRefresh: pcieRefreshFor(local, hw),
-		Progress: func(e runner.Event) {
-			switch e.Kind {
-			case "start":
-				fmt.Fprintf(w, "[%s %s] start  (elapsed %s, phase budget %s)\n", e.Phase, e.Name, fmtDur(e.Elapsed), fmtDur(e.Budget))
-			case "item":
-				fmt.Fprintf(w, "[%s %s] %d/%d %s  (elapsed %s)\n", e.Phase, e.Name, e.Done, e.Total, e.Msg, fmtDur(e.Elapsed))
-			case "end":
-				s := "done"
-				if e.Msg != "" {
-					s = "failed: " + e.Msg
-				}
-				fmt.Fprintf(w, "[%s %s] %s  (elapsed %s)\n", e.Phase, e.Name, s, fmtDur(e.Elapsed))
-			}
-		},
 	}
 	if o.launchContext == nil { // an engine the client launched itself is not the user's to restart
 		cfg.ContextHint = contextHintFor(engineName, intFlag(pre.Flags, "ctx_size"))
 	}
+	prog.start()
 	run, rerr := runner.New(cfg).Run(ctx)
+	prog.close()
 	if teleStop != nil {
 		attachTelemetry(run, teleStop())
 	}

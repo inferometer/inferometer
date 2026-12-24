@@ -301,24 +301,35 @@ priority-0 items in every profile, including `quick`. The `@dN` pairs run in P3b
 keeps the headline numbers and the accuracy data even when a deep prefill OOMs the engine.
 
 **How deep a run goes (suite 2.0).** `standard` and `full` test every level the server's context can hold, up to 256k. The sweep runs
-on its own time: it does not count against the profile's cap, and no other phase loses time to it. The predicted extra time is
-printed before it starts. It ends early for one of these reasons, recorded in `depth_stop: {reason, depth, detail, set_context}`
+on its own time: it does not count against the profile's cap, and no other phase loses time to it. **A slow machine is never cut
+short**: the client predicts the time, warns, and lets the user decide. The sweep also runs when an earlier phase used up the cap. It ends early for one of these reasons, recorded in `depth_stop: {reason, depth, detail, set_context}`
 (`depth` is the first level not measured; the field is absent when every level ran):
 
 | `depth_stop.reason` | Meaning | Skip reason of the levels |
 |---|---|---|
 | `server_context` | the server's context is too small; `set_context` is the per-request context that would allow the deepest level | `ctx` |
-| `model_context`, `restricted` | the model's trained context; `--max-context` | `ctx` |
-| `slow_prefill` | prefill is, or is predicted to be, below 100 tok/s | `slow_prefill` |
-| `safety_ceiling` | the sweep took 2 hours, or a reply stalled; exists only for hangs | `budget` |
+| `model_context` | the model's trained context | `ctx` |
+| `restricted` | user limit: `--max-context` | `ctx` |
+| `user_stopped` | the user ended the sweep with Ctrl-C | `restricted` |
+| `upload_deadline` | the next level is predicted to end too late to upload before the server's challenge expires | `budget` |
+| `safety_ceiling` | one request took more than 6 times its predicted time, and at least 15 minutes: the engine hung | `budget` |
 | `memory_estimate` | context unknown and the estimate below says the level does not fit | `vram` |
 | `depth_not_reached` | see above | `depth_not_reached` |
 | `error` | the engine failed at this level | `error`, then `engine_limit` |
 
-- **Pace rule.** Before each depth, 4k included, the client takes the prefill rate of the last interval and predicts the whole-prompt
-  rate of the next level, continuing any slowdown seen between the last two depths. If either is below 100 tok/s, this level
-  and all deeper ones are skipped. A prompt already in progress is cancelled when it has taken as long as it would at 100 tok/s. These
-  are planned stops: the run stays `complete`. 4k is the only required depth; a server that cannot hold more still gives a full run.
+- **Prediction.** The time of a depth is predicted from the prompt times measured so far: the last interval's rate, or the slowdown seen
+  between the last two depths when that is slower. Decode is predicted the same way. It is refined after every depth.
+- **Warning.** Before the sweep the client prints the time of each depth and the total. When the total is 10 minutes or more it warns in plain
+  words, already after the speed tests and again before the sweep, and names the `--max-context` value that keeps it near 10 minutes. It
+  never waits for an answer, so unattended runs carry on.
+- **Ctrl-C** during the sweep ends only the sweep: the request in progress is cancelled, finished depths (and finished repetitions of the
+  current one) are kept, and the run goes on `complete`. A second Ctrl-C stops the run, as Ctrl-C does in every other phase.
+- **Upload deadline.** With a server challenge (6 hours), a depth starts only if it, the later phases and a 10-minute margin are predicted to
+  fit. The levels that do not fit are named after the speed tests. A request already running is not cancelled for the deadline.
+- **Hangs.** There is no limit on the whole sweep. A single request ends after 6 times its predicted time, never before 15 minutes.
+- A depth predicted to take more than 10 minutes is not measured again when foreign traffic is seen; it is stored as `contaminated`.
+- 4k is the only required depth; a server that cannot hold more still gives a full run. Early suite 2.0 clients stopped below 100 tok/s
+  (`slow_prefill`, as stop and skip reason). The value stays valid in stored runs; clients no longer write it.
 - When the server's context is what limits the run, the client says so once, before the measurements start, and names the setting that
   raises it for that engine.
 
@@ -344,9 +355,9 @@ valid for the levels it ran.
 
 **Depth-0 rule (suite 1.5).** d0 is measured after the steady-state warmup of §6.2. If the first d0 rep is still more
 than 5% below the second, it is discarded and one more rep is taken. After the depth sweep, if `tg128` is below a
-deeper `tg128@dN` by more than the 15% depth-decay band, d0 is re-measured once with the engine warm; if it still
-cannot be reproduced, the test is stored as an unstable skip rather than reporting a d0 median that a deeper context
-beats. A deeper context cannot legitimately decode faster than an empty one.
+deeper `tg128@dN` by more than 15%, d0 is re-measured once with the engine warm. If the gap stays, the new result is
+kept and a detection warning says so (suite 1.5 to 1.9 stored it as an unstable skip, which hid a measured speed).
+Runs with speculative decoding skip this check: their speed follows how predictable the text is, not the depth.
 
 **Noisy reps (suite 1.5).** When a test's spread is high (CV > 25% or one rep more than 2x from the median), the
 client takes up to two extra reps, then discards one extreme outlier (keeping at least two reps). If the hard cap
@@ -863,11 +874,16 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    P6 derives its hard-cap deadline only after the pack is loaded.
 6. Every skip is recorded so the server only compares tests that ran.
 7. The risky tail runs last. P4's budget is reserved up front: earlier phases plan against `cap − P4 budget`. The depth sweep (P3b) runs
-   on its own time (suite 2.0): while it runs neither the cap nor a phase budget applies, only the pace rule and the 2-hour safety
-   ceiling of §6.3, and afterwards the cap is extended by the time it used. Paused time (the untimed task phase, pack downloads) is
+   on its own time (suite 2.0): while it runs neither the cap nor a phase budget applies, only the per-request
+   hang ceiling of §6.3, and afterwards the cap is extended by the time it used. Paused time (the untimed task phase, pack downloads) is
    charged to no phase. Within P3b/P4 the staircase rules
    of §6.3/§6.4 replace the 3-consecutive-failure abort: the first failed level/depth ends that sweep
-   with `engine_limit` skips, and the run keeps the earlier data.
+   with `engine_limit` skips, and the run keeps the earlier data. A run that reaches its cap earlier still runs P3b, and nothing else.
+8. **Time left (suite 2.0).** Once P3 has measured both prefill and decode, the client predicts the rest of the run: remaining perf items, scenarios,
+   fidelity, tasks (from the real item count, their prompt lengths and the usual reply length), every depth the context allows, and concurrency. Before that it says that the
+   time is not known; an assumed rate is never shown. The prediction follows the pace of the finished steps within a phase and is refined after each
+   phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
+   continuously; other output gets a line every 2 minutes.
 
 ---
 
@@ -1011,8 +1027,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
 - The optional `provenance` section (§11) is additive and audit-only: it changes no measurement, so neither `suite_version` nor
   `schema_version` is bumped.
 - **Suite 2.0, depth (§6.3, §6.4, §10, §11)**: `pp512@dN` is replaced by `pp@dN` (whole-prompt prefill, with TTFT) and a derived
-  `prefill_interval`; depth prompts are N tokens instead of N + 512; the sweep follows the server's context up to 256k on its own time and
-  records why it stopped (`depth_stop`); memory estimates apply only to unknown contexts and slots; compare mode raises its launch
+  `prefill_interval`; depth prompts are N tokens instead of N + 512; the sweep follows the server's context up to 256k on its own time,
+  however slow the machine, and records why it stopped (`depth_stop`); the client shows the time left; memory estimates apply only to unknown contexts and slots; compare mode raises its launch
   context when the larger one fits in VRAM. MAJOR, because test ids and prompt lengths change.
 - **Suite 1.3** added the validity fields of §2.1, §5, §6.1, §6.3, §6.4, §6.6, §8.3 and §8.4. It is MINOR: no existing formula or prompt
   changed. Two items fix measurement bugs on specific engines (§5 `skip_special_tokens` on vLLM/SGLang, §6.6 re-measuring a

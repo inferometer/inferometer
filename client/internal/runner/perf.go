@@ -225,10 +225,12 @@ func (PerfPhase) Run(ctx context.Context, e *Env) error {
 		runnable = append(runnable, it)
 	}
 	done := 0
+	started := e.itemsLeft(runnable)
 	start := len(e.Run.Perf)
 	err := e.Planner.Schedule(ctx, runnable,
 		func(it Item, reps int) error {
 			done++
+			started(it)
 			e.Emit("item", it.ID, fmt.Sprintf("%s x%d", it.ID, reps), done, len(runnable))
 			return e.runPerfItem(ctx, it, reps)
 		},
@@ -267,7 +269,7 @@ func requiredPerfFailed(results []schema.PerfResult, test string) bool {
 		if p.Skipped == nil {
 			return false
 		}
-		// Unstable measurements keep their reps for audit (markPerfUnstable) and are a publishable skip, not a
+		// Unstable measurements keep their reps for audit and are a publishable skip, not a
 		// hard failure; only an error skip with no reps means the Required test never measured.
 		if *p.Skipped == schema.SkipError && len(p.Reps) == 0 {
 			return true
@@ -307,15 +309,17 @@ func (e *Env) markPerfFailed(it Item, cause error) {
 		fmt.Sprintf("perf %s: %v", it.ID, cause))
 }
 
-// depthDecayBand is the server's plausibility threshold: a deeper context may not decode faster than
-// d0 by more than 15%. The client uses the same band to decide that a d0 measurement is still cold.
+// depthDecayBand decides when a d0 measurement may still be cold: a deeper context decoded over 15% faster.
 const depthDecayBand = 1.15
 
-// recheckDepthZero is the last line of defence against a cold d0: after the depth sweep, if tg128 is
-// below a deeper tg128 by more than the server's noise band, re-measure d0 now that the engine is warm.
-// If it still cannot be reproduced, the test is skipped as unstable rather than publishing an impossible
-// headline (a deeper context cannot legitimately decode faster than an empty one).
+// recheckDepthZero catches a cold d0: after the depth sweep, if tg128 is below a deeper tg128 by more than the
+// noise band, d0 is measured again now that the engine is warm. If the gap stays, the new result is kept and the
+// run says so: three repeats of a real speed are worth more than an empty headline. Drafting is exempt, because its
+// speed follows how predictable the text is, not how deep the context is.
 func (e *Env) recheckDepthZero(ctx context.Context) {
+	if e.Run.Engine.SpecDecoding {
+		return
+	}
 	oldIdx, d0 := -1, schema.PerfResult{}
 	for i := range e.Run.Perf {
 		if e.Run.Perf[i].Test == "tg128" {
@@ -358,26 +362,19 @@ func (e *Env) recheckDepthZero(ctx context.Context) {
 		pr := &e.Run.Perf[newIdx]
 		if pr.Test == "tg128" && pr.Skipped == nil && pr.TG != nil && pr.TG.Median > 0 &&
 			maxDeep > pr.TG.Median*depthDecayBand {
-			markPerfUnstable(e, pr, fmt.Sprintf("d0 %.1f tok/s is below deeper %.1f tok/s by more than %.0f%%",
-				pr.TG.Median, maxDeep, (depthDecayBand-1)*100))
+			noteSlowDepthZero(e, pr.TG.Median, maxDeep, "measured twice")
 		}
 		return
 	}
 	if err != nil {
-		markPerfUnstable(e, &e.Run.Perf[oldIdx], fmt.Sprintf("d0 %.1f tok/s is below deeper %.1f tok/s and could not be re-measured: %v",
-			d0.TG.Median, maxDeep, err))
+		noteSlowDepthZero(e, d0.TG.Median, maxDeep, fmt.Sprintf("could not be measured again: %v", err))
 	}
 }
 
-// markPerfUnstable turns a perf result into an explicit unstable skip (keeping the reps for audit).
-func markPerfUnstable(e *Env, pr *schema.PerfResult, why string) {
-	reason := schema.SkipError
-	pr.Skipped = &reason
-	pr.Repeatability = schema.RepUnstable
-	pr.PP, pr.TG = nil, nil
-	e.Run.Skips = append(e.Run.Skips, schema.Skip{Test: pr.Test, Reason: reason})
+// noteSlowDepthZero records that an empty context decoded slower than a deeper one. The result stays.
+func noteSlowDepthZero(e *Env, d0, deep float64, how string) {
 	e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
-		fmt.Sprintf("perf %s: %s; test skipped", pr.Test, why))
+		fmt.Sprintf("perf tg128: decode was slower with an empty context (%.1f tok/s) than with a deeper one (%.1f tok/s), which is unusual; %s and kept", d0, deep, how))
 }
 
 // noUsablePerf reports whether the sweep attempted a measurement but none produced a publishable rate.
@@ -411,6 +408,9 @@ func (e *Env) runPerfItem(ctx context.Context, it Item, reps int) error {
 		return err
 	}
 	afford := func() bool {
+		if it.Kind == "pair" && time.Duration(reps)*it.Cost > LongDepth {
+			return false // a long depth is flagged, not silently measured twice
+		}
 		return e.Planner.Elapsed()+time.Duration(reps)*e.Planner.RepCost(it)+idleMaxWait/10 <= e.Planner.cap()
 	}
 	check, contaminated, err := e.guarded(ctx, it.ID, afford, run)
@@ -440,10 +440,13 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	measure := func() error {
 		// Cancellation wins over the cap: a stopped run is a timeout/interrupt, not "budget reached".
 		if err := ctx.Err(); err != nil {
-			return err
+			return context.Cause(ctx)
 		}
-		if err := e.Planner.overLimit(e.Planner.RepCost(it)); err != nil {
-			return err
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() {
+			return ErrCap
+		}
+		if e.repStart != nil {
+			e.repStart(len(out))
 		}
 		text, est, err := e.BuildPrompt(ctx, it.PromptTokens, "prose")
 		if err != nil {
@@ -483,11 +486,15 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	run := func(n int) error {
 		for i := 0; i < n; i++ {
 			if err := measure(); err != nil {
+				if plannedStop(err) {
+					e.sweepEnd = err
+					if len(out) > 0 {
+						return nil // the reps taken stand; the sweep ends after this depth
+					}
+					return err
+				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return ctxErr
-				}
-				if plannedStop(err) && len(out) > 0 {
-					return nil // the reps taken stand; a planned stop does not make the run partial
 				}
 				if errors.Is(err, ErrCap) {
 					if len(out) == 0 {
@@ -533,7 +540,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 
 	// High-spread retry: stalled reps are not a property of the engine.
 	extra := 0
-	for spreadHigh(out, it) && extra < perfExtraReps {
+	for spreadHigh(out, it) && extra < perfExtraReps && e.sweepEnd == nil {
 		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() {
 			return out, smp, wildReasons(out, it, "time cap reached before an extra rep"), nil
 		}
@@ -804,14 +811,22 @@ func (ConcPhase) Run(ctx context.Context, e *Env) error {
 	}
 	handled := map[int]bool{}
 	done := 0
+	next := 0
+	e.SetLeft(func() time.Duration {
+		var d time.Duration
+		for i, it := range items {
+			if i >= next && !handled[i] && (e.Slots <= 0 || it.Conc <= e.Slots) && (e.MaxConcurrency <= 0 || it.Conc <= e.MaxConcurrency) {
+				d += e.concCost(it.Conc)
+			}
+		}
+		return d
+	})
 	for i, it := range items {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// cost model: prefill is serial; decode assumed to degrade as c^0.7 until measured
-		c := float64(it.Conc)
-		it.Cost = e.Planner.ReqCost(512*it.Conc, 0) + time.Duration(
-			256*pow07(c)/e.Planner.TGRate(512)*float64(time.Second))
+		next = i
+		it.Cost = e.concCost(it.Conc)
 		if e.Slots > 0 && it.Conc > e.Slots {
 			e.SkipTests("conc", it, schema.SkipSlots)
 			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
@@ -877,6 +892,11 @@ func (ConcPhase) Run(ctx context.Context, e *Env) error {
 		return nil
 	}
 	return nil
+}
+
+// concCost predicts one level: prefill is serial; decode is assumed to degrade as c^0.7 until measured.
+func (e *Env) concCost(c int) time.Duration {
+	return e.Planner.ReqCost(512*c, 0) + time.Duration(256*pow07(float64(c))/e.Planner.TGRate(512)*float64(time.Second))
 }
 
 // concItems applies --concurrency (explicit levels) and returns ascending items.

@@ -314,7 +314,7 @@ func TestTemplateChecks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newEnv(t, tc.eng, schema.ProfileStandard)
-			rows := runTemplateChecks(context.Background(), env, 2, ctrl)
+			rows := runTemplateChecks(context.Background(), env, 2, ctrl, 0)
 			if len(rows) != 3 {
 				t.Fatalf("want 3 rows, got %+v", rows)
 			}
@@ -325,7 +325,7 @@ func TestTemplateChecks(t *testing.T) {
 
 func TestTemplateChecksSendToolStructure(t *testing.T) {
 	eng := &fakeEngine{tools: true}
-	runTemplateChecks(context.Background(), newEnv(t, eng, schema.ProfileStandard), 1, nil)
+	runTemplateChecks(context.Background(), newEnv(t, eng, schema.ProfileStandard), 1, nil, 0)
 	var withTools, requests int
 	for _, r := range eng.seen {
 		requests++

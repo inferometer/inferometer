@@ -123,6 +123,12 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 		total *= 2
 	}
 	total += len(oracle.SelfDeterminismIDs)
+	canaries := 0
+	if env.Run.Challenge != nil {
+		canaries = oracle.CanaryCount
+	}
+	oracleTime := oracleCost(env)
+	meter := env.Meter(total+canaries, oracleTime, 1)
 	done := 0
 	first := map[string]string{} // chat-mode sha by id
 	var errs []string
@@ -139,6 +145,7 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 				errs = append(errs, fmt.Sprintf("%s/raw: %v", p.ID, err))
 			}
 			done++
+			meter.Step(done)
 			env.Emit("item", p.ID+" raw", "", done, total)
 		}
 		if oracleStopped(ctx, pctx, env) {
@@ -154,6 +161,7 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 			errs = append(errs, fmt.Sprintf("%s/chat: %v", p.ID, err))
 		}
 		done++
+		meter.Step(done)
 		env.Emit("item", p.ID+" chat", "", done, total)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -171,6 +179,7 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 		greedy(&req, caps)
 		r, err := completeWithAllowance(pctx, env, req)
 		done++
+		meter.Step(done)
 		env.Emit("item", id+" repeat", "", done, total)
 		if err != nil {
 			continue
@@ -225,6 +234,35 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 	}
 	return nil
 }
+
+// oracleReplyTokens is the usual length of an oracle reply (limit 128; public runs average 100).
+const oracleReplyTokens = 100
+
+// oracleCost predicts the oracle, self-determinism and canary requests.
+func oracleCost(env *runner.Env) time.Duration {
+	perPrompt := 1
+	if env.Adapter.Capabilities().RawCompletions {
+		perPrompt = 2
+	}
+	var d time.Duration
+	for _, p := range oracle.Prompts() {
+		d += env.Planner.LoadTime(runner.Load{Prompt: approxTokens(p.Raw), Gen: oracleReplyTokens, N: perPrompt})
+	}
+	d += env.Planner.LoadTime(runner.Load{Prompt: 200, Gen: oracleReplyTokens, N: len(oracle.SelfDeterminismIDs)})
+	if env.Run.Challenge != nil {
+		d += env.Planner.LoadTime(runner.Load{Prompt: 200, Gen: oracle.CanaryMaxTokens, N: oracle.CanaryCount})
+	}
+	return d
+}
+
+// Estimate implements runner.Estimator. Reference scoring is not included: whether a pack matches, and how many
+// positions it has, is known only once it is loaded.
+func (Oracle) Estimate(env *runner.Env) (runner.PhaseEstimate, bool) {
+	return runner.PhaseEstimate{Time: oracleCost(env), Excludes: "reference scoring, if a pack matches"}, true
+}
+
+// approxTokens estimates the prompt tokens of a text, plus the chat template around it.
+func approxTokens(s string) int { return len(s)/4 + 16 }
 
 // oracleGrace is the small allowance after the planner's deadline for the request already in flight.
 const oracleGrace = 30 * time.Second
@@ -287,9 +325,16 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity, 
 		}
 		return
 	}
+	var meter *runner.Meter
 	res, err := kld.Score(ctx, env.Adapter, pack, kld.Options{
-		Stop:     func() bool { return env.Planner.CapReached() },
-		Progress: func(done, total int) { env.Emit("item", "reference kld", "", done, total) },
+		Stop: func() bool { return env.Planner.CapReached() },
+		Progress: func(done, total int) {
+			if meter == nil {
+				meter = env.Meter(total, 0, 1) // its pace is known after the first positions
+			}
+			meter.Step(done)
+			env.Emit("item", "reference kld", "", done, total)
+		},
 	})
 	if err != nil {
 		slog.Warn("reference kld failed", "err", err)
@@ -322,28 +367,20 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 		env.Planner.Pause()
 		defer env.Planner.Resume()
 	}
-	major := suiteMajor()
-	fams := tasks.Names()
-	slots := env.Slots
-	if slots < 1 {
-		slots = 1
-	}
+	slots := max(1, env.Slots)
 	out := &schema.Tasks{Summary: map[string]schema.TaskSummary{}}
 	out.ForbiddenTokens = controlTokens(ctx, env.Adapter)
 
 	// Chat-template checks (SPEC §8.4) run first: they are small and outside the task score.
-	slog.Info("template checks", "predicted", templateCost(env, slots))
-	out.TemplateChecks = runTemplateChecks(ctx, env, slots, out.ForbiddenTokens)
+	var taskTime time.Duration
+	if env.Planner != nil {
+		slog.Info("template checks", "predicted", templateCost(env, slots))
+		taskTime = taskCost(env, slots)
+	}
+	out.TemplateChecks = runTemplateChecks(ctx, env, slots, out.ForbiddenTokens, taskTime)
 
-	var items []tasks.Item
-	for _, f := range fams {
-		items = append(items, tasks.Items(major, f, maxPerFamily)...)
-	}
-	// Challenge-seeded extras: indexes beyond the fixed range, chosen by the server's seed so
-	// outputs cannot be copied from another submission (suite/tasks SeededItems).
-	if ch := env.Run.Challenge; ch != nil {
-		items = append(items, tasks.SeededItems(major, ch.Seed, tasks.SeededCount)...)
-	}
+	items := taskItems(env)
+	meter := env.Meter(len(items), taskTime, slots)
 	results := make([]schema.TaskItem, len(items))
 	ok := make([]bool, len(items))
 	var mu sync.Mutex
@@ -353,6 +390,7 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 		defer mu.Unlock()
 		results[i], ok[i] = ti, true
 		done++
+		meter.Step(done)
 		env.Emit("item", ti.Family, "", done, len(items))
 	}
 
@@ -432,6 +470,56 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	})
 	env.Run.Tasks = out
 	return ctx.Err()
+}
+
+// taskItems is every item the task phase sends.
+func taskItems(env *runner.Env) []tasks.Item {
+	major := suiteMajor()
+	var items []tasks.Item
+	for _, f := range tasks.Names() {
+		items = append(items, tasks.Items(major, f, maxPerFamily)...)
+	}
+	// Challenge-seeded extras: indexes beyond the fixed range, chosen by the server's seed so
+	// outputs cannot be copied from another submission (suite/tasks SeededItems).
+	if ch := env.Run.Challenge; ch != nil {
+		items = append(items, tasks.SeededItems(major, ch.Seed, tasks.SeededCount)...)
+	}
+	return items
+}
+
+// taskReplyShare is the tokens generated per item relative to its token limit. It is above 1 because about half of the
+// items are asked again with a larger limit; the value makes the prediction match the median of 33 public runs.
+const taskReplyShare = 1.3
+
+// taskLoad is the size of the fixed task set; it never changes within a build.
+var taskLoad = sync.OnceValue(func() runner.Load {
+	var l runner.Load
+	for _, f := range tasks.Names() {
+		for _, it := range tasks.Items(suiteMajor(), f, maxPerFamily) {
+			l.Prompt += approxTokens(it.Prompt)
+			l.Gen += int(taskReplyShare * float64(it.MaxTokens))
+			l.N++
+		}
+	}
+	if l.N > 0 {
+		l.Prompt, l.Gen = l.Prompt/l.N, l.Gen/l.N
+	}
+	return l
+})
+
+func taskCost(env *runner.Env, slots int) time.Duration {
+	l := taskLoad()
+	if env.Run.Challenge != nil {
+		l.N += tasks.SeededCount
+	}
+	l.Parallel = slots
+	return env.Planner.LoadTime(l)
+}
+
+// Estimate implements runner.Estimator.
+func (Tasks) Estimate(env *runner.Env) (runner.PhaseEstimate, bool) {
+	slots := max(1, env.Slots)
+	return runner.PhaseEstimate{Time: templateCost(env, slots) + taskCost(env, slots), OwnTime: true}, true
 }
 
 func suiteMajor() int {

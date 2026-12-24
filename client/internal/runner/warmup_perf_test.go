@@ -131,9 +131,8 @@ func TestDepthZeroRecheckedAfterDepthSweep(t *testing.T) {
 	}
 }
 
-// If the re-measure still cannot reproduce a d0 above the deeper depth, the test is an unstable skip:
-// the client never publishes a headline that a deeper context beats.
-func TestDepthZeroStillColdIsSkipped(t *testing.T) {
+// If the re-measure confirms that d0 is slower than a deeper depth, the measured value is kept and explained.
+func TestDepthZeroStillSlowerIsKept(t *testing.T) {
 	f, _ := newFake(3000, 80, 65536, 8)
 	f.speed = func(_ int, nPrompt int, r adapters.GenRequest) float64 {
 		if r.MaxTokens == 128 && nPrompt < 100 {
@@ -148,17 +147,26 @@ func TestDepthZeroStillColdIsSkipped(t *testing.T) {
 	}
 	env.recheckDepthZero(context.Background())
 	pr := perfByTest(env.Run)["tg128"]
-	if pr.Skipped == nil || *pr.Skipped != schema.SkipError {
-		t.Fatalf("impossible d0 was published: %+v", pr)
+	if pr.Skipped != nil || pr.TG == nil || pr.TG.Median <= 0 || len(pr.Reps) < 3 {
+		t.Fatalf("measured d0 was dropped: %+v", pr)
 	}
-	if pr.TG != nil {
-		t.Fatalf("skipped d0 still carries tg: %+v", pr.TG)
+	if text := strings.Join(env.Run.Hardware.DetectionWarnings, "\n"); !strings.Contains(text, "slower with an empty context") {
+		t.Fatalf("warning does not explain the slow d0: %s", text)
 	}
-	if pr.Repeatability != schema.RepUnstable {
-		t.Fatalf("repeatability = %q, want unstable", pr.Repeatability)
+}
+
+// Drafting speed depends on the text, so a faster deep context is normal and d0 is left alone.
+func TestDepthZeroNotRecheckedWithDrafting(t *testing.T) {
+	f, _ := newFake(3000, 80, 65536, 8)
+	env, _ := perfEnv(t, f, schema.ProfileQuick)
+	env.Run.Engine.SpecDecoding = true
+	env.Run.Perf = []schema.PerfResult{
+		{Test: "tg128", Reps: []schema.Rep{{TGClient: 50}}, TG: &schema.Stat{Median: 50, N: 2}},
+		{Test: "tg128@d4096", Depth: 4096, Reps: []schema.Rep{{TGClient: 80}}, TG: &schema.Stat{Median: 80, N: 1}},
 	}
-	if text := strings.Join(env.Run.Hardware.DetectionWarnings, "\n"); !strings.Contains(text, "below deeper") {
-		t.Fatalf("warning does not explain the d0 skip: %s", text)
+	env.recheckDepthZero(context.Background())
+	if pr := perfByTest(env.Run)["tg128"]; pr.TG == nil || pr.TG.Median != 50 || len(env.Run.Hardware.DetectionWarnings) != 0 {
+		t.Fatalf("d0 of a drafting run was touched: %+v %v", pr.TG, env.Run.Hardware.DetectionWarnings)
 	}
 }
 

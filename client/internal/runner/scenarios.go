@@ -33,24 +33,37 @@ func scenarioItems(e *Env) []Item {
 	return items
 }
 
-func (ScenarioPhase) Run(ctx context.Context, e *Env) error {
-	var runnable []Item
+// scenarioSplit separates the scenarios this engine can run from those it cannot, with the skip reason by id.
+func scenarioSplit(e *Env) (runnable []Item, skipped map[string]string) {
+	skipped = map[string]string{}
 	caps := e.Adapter.Capabilities()
 	for _, it := range scenarioItems(e) {
 		switch {
 		case it.ID == "agent_tools" && !caps.Tools, it.ID == "json_constrained" && !caps.JSONSchema:
-			e.SkipTests("scenario", it, schema.SkipUnsupported)
+			skipped[it.ID] = schema.SkipUnsupported
 			continue
 		case it.PromptTokens > 0 && e.NCtx > 0 && it.PromptTokens+it.GenTokens > e.NCtx:
-			e.SkipTests("scenario", it, schema.SkipCtx)
+			skipped[it.ID] = schema.SkipCtx
 			continue
 		}
 		runnable = append(runnable, it)
 	}
+	return runnable, skipped
+}
+
+func (ScenarioPhase) Run(ctx context.Context, e *Env) error {
+	runnable, skipped := scenarioSplit(e)
+	for _, it := range scenarioItems(e) {
+		if reason, ok := skipped[it.ID]; ok {
+			e.SkipTests("scenario", it, reason)
+		}
+	}
+	started := e.itemsLeft(runnable)
 	done := 0
 	return e.Planner.Schedule(ctx, runnable,
 		func(it Item, _ int) error {
 			done++
+			started(it)
 			e.Emit("item", it.ID, it.ID, done, len(runnable))
 			res, err := e.runScenario(ctx, it)
 			if err != nil {

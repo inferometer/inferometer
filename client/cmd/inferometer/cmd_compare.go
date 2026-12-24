@@ -110,7 +110,7 @@ func init() {
 	deprecatedFlag(cmd, "engine-ref", "engine-release")
 	f.IntVar(&o.maxConcurrency, "max-concurrency", 0, "cap the concurrency sweep at N, trimming an explicit --concurrency list too (0 = profile default)")
 	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile); --max-concurrency still trims the list")
-	f.IntVar(&o.maxContext, "max-context", 0, "cap the deepest context tested, in tokens; trims an explicit --depths list too (0 = profile/model limit)")
+	f.Var((*tokenCount)(&o.maxContext), "max-context", "deepest context to test, e.g. 32768 or 32k; use it to shorten the depth tests on a slow machine; trims an explicit --depths list too (0 = as deep as the server allows)")
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	_ = cmd.MarkFlagRequired("model")
 	rootCmd.AddCommand(cmd)

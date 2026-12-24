@@ -20,7 +20,7 @@ type TelemetrySampler interface {
 
 // Event is a progress notification (printed as a live line by the CLI).
 type Event struct {
-	Kind    string // "start" | "item" | "end"
+	Kind    string // "start" | "item" | "end" | "note" | "warn"
 	Phase   string
 	Name    string
 	Msg     string
@@ -28,6 +28,11 @@ type Event struct {
 	Total   int
 	Elapsed time.Duration // since run start
 	Budget  time.Duration // phase budget (incl. rollover)
+	// Left is the predicted time to the end of the run; LeftKnown is false until the speeds are measured.
+	Left      time.Duration
+	LeftKnown bool
+	// Step is the predicted length of the single long step that starts now; 0 = no long step.
+	Step time.Duration
 }
 
 // Phase is a pluggable benchmark phase. P1/P5/P6/P7/P8 are supplied by other packages.
@@ -64,6 +69,17 @@ type Env struct {
 	AllowOvercommit bool
 	// ContextHint names the way to give this engine a context of `want` tokens (nil = no advice).
 	ContextHint func(nctx, slots, want int) string
+
+	// UploadBy is when the server's upload challenge expires (zero = no challenge). The depth sweep stops in time.
+	UploadBy time.Time
+	// DepthSwitch ends only the depth sweep when the user asks for it (nil = not possible).
+	DepthSwitch *DepthSwitch
+
+	later    []Phase              // phases after the current one
+	left     func() time.Duration // predicted rest of the current phase (nil = none)
+	step     time.Duration        // predicted length of the step the next event announces
+	repStart func(rep int)        // called before each repetition of a perf item
+	sweepEnd error                // why the depth sweep must end after the current depth
 
 	busy *busyAdapter
 
@@ -102,8 +118,10 @@ func (e *Env) Emit(kind, name, msg string, done, total int) {
 	if e.Progress == nil {
 		return
 	}
-	e.Progress(Event{Kind: kind, Phase: e.phase, Name: name, Msg: msg, Done: done, Total: total,
-		Elapsed: e.Planner.Elapsed(), Budget: e.Planner.PhaseBudget()})
+	ev := Event{Kind: kind, Phase: e.phase, Name: name, Msg: msg, Done: done, Total: total,
+		Elapsed: e.Planner.Elapsed(), Budget: e.Planner.PhaseBudget(), Step: e.step}
+	ev.Left, ev.LeftKnown = e.TimeLeft()
+	e.Progress(ev)
 }
 
 // BuildPrompt builds a prompt of ~tokens with a fresh nonce; also returns the estimated token count.
@@ -156,8 +174,6 @@ func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.Gen
 	if p, ok := ctx.Value(peakKey{}).(*peakTracker); ok {
 		fl = &flight{p: p}
 		req.OnFirstToken = fl.start
-	} else if f, ok := ctx.Value(firstTokenKey{}).(func()); ok {
-		req.OnFirstToken = f
 	}
 	res, err := e.Adapter.Complete(ctx, req)
 	if fl != nil {

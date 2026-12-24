@@ -23,6 +23,9 @@ func TestDepthFieldsValidate(t *testing.T) {
 		{Test: "pp@d32768", Depth: 32768, Skipped: &slow}, {Test: "pp@d65536", Depth: 65536, Skipped: &short}},
 		DepthStop: &DepthStop{Reason: StopServerContext, Depth: 65536, SetContext: 262144}}
 	check("valid", ok, "")
+	for _, r := range []string{StopUser, StopUploadDeadline, StopSlowPrefill} { // slow_prefill: runs of early 2.0 clients
+		check(r, &Run{DepthStop: &DepthStop{Reason: r, Depth: 65536}}, "")
+	}
 	check("far from the level", &Run{Perf: []PerfResult{{Test: "pp@d16384", Depth: 16384, DepthActual: 8192}}}, "depth_actual")
 	check("empty interval", &Run{Perf: []PerfResult{{Test: "pp@d4096", Depth: 4096, PrefillInterval: &PrefillInterval{FromTokens: 5, ToTokens: 5}}}}, "prefill_interval")
 	check("unknown stop", &Run{DepthStop: &DepthStop{Reason: "tired"}}, "depth_stop.reason")
