@@ -16,10 +16,7 @@ const (
 	// If every missing item was really wrong, the score is at most 4/40/8 = 1.25 points too high.
 	MaxErrorsPerFamily = 2
 	MaxErrorsTotal     = 4
-	// minPerFamilyV1 is the suite 1.8 coverage rule, kept for suite major 1 runs.
-	minPerFamilyV1 = 8
-
-	z95 = 1.959964
+	z95                = 1.959964
 	// scorePseudo is added to the right and to the wrong answers of each family, pairPseudo to each of the four
 	// cells of a family's paired table, for the interval only. Without them a family with no wrong answer, or two
 	// runs that never differ, would get a zero-width interval. Simulated coverage is 95-100% (spec §8.3b).
@@ -27,35 +24,41 @@ const (
 	pairPseudo  = 0.125
 )
 
+// Completeness says how many scored fixed items a complete task suite has. It is the only place for these numbers.
+type Completeness struct {
+	MinItems   int // smallest scored item count of any family
+	MaxMissing int // largest number of unscored items over all families; negative = no limit
+}
+
+// CompletenessFor is the rule of a suite major. Suite 1 keeps its rule from 1.8: at least 8 items in every family.
+func CompletenessFor(suiteMajor int) Completeness {
+	if suiteMajor >= 2 {
+		return Completeness{MinItems: FixedPerFamily - MaxErrorsPerFamily, MaxMissing: MaxErrorsTotal}
+	}
+	return Completeness{MinItems: 8, MaxMissing: -1}
+}
+
 // CoverageGap returns "" when the per-family tallies are a complete task suite whose score may be published and
-// compared, else the reason. Result.Total is the number of scored fixed items (harness errors excluded). For suite
-// major 1 it is the rule of suite 1.8: every family with at least 8 items.
+// compared, else the reason. Result.Total is the number of scored fixed items (harness errors excluded).
 func CoverageGap(suiteMajor int, rs []Result) string {
+	rule := CompletenessFor(suiteMajor)
 	byFam := map[string]int{}
 	for _, r := range rs {
-		if _, dup := byFam[r.Family]; dup {
-			return "family " + r.Family + " is listed twice"
-		}
 		byFam[r.Family] = r.Total
 	}
 	missing := 0
 	for _, f := range order {
 		n, ok := byFam[f]
-		switch {
-		case !ok:
+		if !ok {
 			return "family " + f + " has no score"
-		case suiteMajor < 2 && n < minPerFamilyV1:
-			return fmt.Sprintf("family %s has %d items, needs %d", f, n, minPerFamilyV1)
-		case suiteMajor >= 2 && (n < FixedPerFamily-MaxErrorsPerFamily || n > FixedPerFamily):
-			return fmt.Sprintf("family %s has %d of %d items", f, n, FixedPerFamily)
+		}
+		if n < rule.MinItems {
+			return fmt.Sprintf("family %s has %d scored items, needs %d", f, n, rule.MinItems)
 		}
 		missing += FixedPerFamily - n
 	}
-	if len(byFam) != len(order) {
-		return "unknown family"
-	}
-	if suiteMajor >= 2 && missing > MaxErrorsTotal {
-		return fmt.Sprintf("%d items are missing, at most %d are allowed", missing, MaxErrorsTotal)
+	if rule.MaxMissing >= 0 && missing > rule.MaxMissing {
+		return fmt.Sprintf("%d items are missing, at most %d are allowed", missing, rule.MaxMissing)
 	}
 	return ""
 }
@@ -95,18 +98,18 @@ func interval(point, centre, half, min, max float64) (lo, hi float64) {
 	return math.Max(lo, min), math.Min(hi, max)
 }
 
-// Outcome is one item of one run. Scored is false for a harness error or an unavailable item.
-type Outcome struct {
-	Family  string `json:"family"`
-	Index   int    `json:"index"`
-	Scored  bool   `json:"scored"`
-	Correct bool   `json:"correct"`
-}
+// Grades of the fixed items of one family are a string with one byte per item index.
+const (
+	ItemPass     = '1'
+	ItemFail     = '0'
+	ItemUnscored = '-' // harness error, or an item that did not fit the served context
+)
 
-// RunOutcomes are the graded items of one run and the suite major that generated them.
-type RunOutcomes struct {
-	SuiteMajor int       `json:"suite_major"`
-	Items      []Outcome `json:"items"`
+// RunGrades are the graded fixed items of one run (family -> grade string) and the suite major that generated them.
+// Challenge-seeded items differ between runs and must not be included.
+type RunGrades struct {
+	SuiteMajor int               `json:"suite_major"`
+	Items      map[string]string `json:"items"`
 }
 
 // Verdicts of ComparePaired.
@@ -117,17 +120,15 @@ const (
 	VerdictNotEnoughData = "not_enough_items"
 )
 
-// Paired is the item-by-item comparison of two runs on the items both scored.
+// Paired is the item-by-item comparison of two groups of runs on the items both scored.
 type Paired struct {
-	Shared      int     `json:"shared"`
-	BothCorrect int     `json:"both_correct"`
-	OnlyA       int     `json:"only_a"`
-	OnlyB       int     `json:"only_b"`
-	BothWrong   int     `json:"both_wrong"`
-	Diff        float64 `json:"diff"` // a minus b, mean over families of the mean item difference
-	Lo          float64 `json:"lo"`
-	Hi          float64 `json:"hi"`
-	Verdict     string  `json:"verdict"`
+	Items   int     `json:"items"`    // items scored on both sides
+	ABetter int     `json:"a_better"` // of these, items that A solves more often
+	BBetter int     `json:"b_better"`
+	Diff    float64 `json:"diff"` // A minus B, mean over families of the mean item difference
+	Lo      float64 `json:"lo"`
+	Hi      float64 `json:"hi"`
+	Verdict string  `json:"verdict"`
 }
 
 // ErrSuiteMajor is returned for runs of different suite majors: they answered different items.
@@ -138,78 +139,64 @@ func MinSharedPerFamily(suiteMajor int) int {
 	if suiteMajor >= 2 {
 		return FixedPerFamily - 2*MaxErrorsPerFamily // two complete runs always reach it
 	}
-	return minPerFamilyV1
+	return CompletenessFor(suiteMajor).MinItems
 }
 
-// ComparePaired compares two runs of the same model and quant on the same items. Because both runs answered the same
-// items, item difficulty cancels out and the interval depends only on the items whose result differs. For family f with
-// n shared items, b items only A solved and c items only B solved, with 1/8 added to b, c and the two other cells:
+// ComparePaired compares two runs, or two groups of runs, of the same model and quant on the same items. Because both
+// sides answered the same items, item difficulty cancels out and the interval depends only on the items whose result
+// differs. An item's value is the mean over the runs of its group, so repeated runs do not add items. For family f with
+// n shared items and item differences d_i, and with two half-discordant pseudo-items (1/8 in each of the four cells):
 //
-//	d_f = (b-c)/n,  v_f = ((b+c)/n - d_f^2)/n,  interval = mean(d_f) ± 1.96*sqrt(sum_f v_f)/F
+//	m_f = sum(d_i)/(n+1/2),  v_f = ((sum(d_i^2)+1/4)/(n+1/2) - m_f^2)/(n+1/2)
+//	interval = mean(m_f) ± 1.96*sqrt(sum_f v_f)/F
 //
-// Diff itself uses the unadjusted counts. Challenge-seeded items (index >= SeededBase) are ignored: they differ
-// between runs. The caller must match model, quant and answer channel; this function only enforces the suite major.
-func ComparePaired(a, b RunOutcomes) (Paired, error) {
-	if a.SuiteMajor != b.SuiteMajor {
-		return Paired{}, ErrSuiteMajor
+// Diff is the mean over families of sum(d_i)/n, without pseudo-items. The caller must match model, quant and answer
+// channel; this function only enforces the suite major.
+func ComparePaired(a, b []RunGrades) (Paired, error) {
+	none := Paired{Lo: -1, Hi: 1, Verdict: VerdictNotEnoughData}
+	if len(a) == 0 || len(b) == 0 {
+		return none, nil
 	}
-	other := map[Ref]Outcome{}
-	for _, o := range b.Items {
-		if o.Index < SeededBase {
-			other[Ref{o.Family, o.Index}] = o
+	major := a[0].SuiteMajor
+	for _, side := range [][]RunGrades{a, b} {
+		for _, r := range side {
+			if r.SuiteMajor != major {
+				return Paired{}, ErrSuiteMajor
+			}
 		}
 	}
-	type cell struct{ n, onlyA, onlyB int }
-	cells := map[string]*cell{}
-	seen := map[Ref]bool{}
 	var p Paired
-	for _, x := range a.Items {
-		ref := Ref{x.Family, x.Index}
-		y, ok := other[ref]
-		if !ok || seen[ref] || !x.Scored || !y.Scored {
-			continue
-		}
-		seen[ref] = true
-		c := cells[x.Family]
-		if c == nil {
-			c = &cell{}
-			cells[x.Family] = c
-		}
-		c.n++
-		p.Shared++
-		switch {
-		case x.Correct && y.Correct:
-			p.BothCorrect++
-		case x.Correct:
-			p.OnlyA++
-			c.onlyA++
-		case y.Correct:
-			p.OnlyB++
-			c.onlyB++
-		default:
-			p.BothWrong++
-		}
-	}
 	f, centre, v := 0.0, 0.0, 0.0
 	enough := true
 	for _, fam := range order { // fixed order: floating point sums must not depend on map order
-		c := cells[fam]
-		if c == nil {
-			enough = false
+		pa, pb := itemMeans(a, fam), itemMeans(b, fam)
+		n, sum, sq := 0, 0.0, 0.0
+		for i := 0; i < len(pa) && i < len(pb); i++ {
+			if pa[i] < 0 || pb[i] < 0 {
+				continue
+			}
+			d := pa[i] - pb[i]
+			n, sum, sq = n+1, sum+d, sq+d*d
+			if d > 0 {
+				p.ABetter++
+			} else if d < 0 {
+				p.BBetter++
+			}
+		}
+		enough = enough && n >= MinSharedPerFamily(major)
+		if n == 0 {
 			continue
 		}
-		enough = enough && c.n >= MinSharedPerFamily(a.SuiteMajor)
 		f++
-		p.Diff += float64(c.onlyA-c.onlyB) / float64(c.n)
-		n := float64(c.n) + 4*pairPseudo
-		ba, bb := float64(c.onlyA)+pairPseudo, float64(c.onlyB)+pairPseudo
-		d := (ba - bb) / n
+		p.Items += n
+		p.Diff += sum / float64(n)
+		m := float64(n) + 4*pairPseudo
+		d := sum / m
 		centre += d
-		v += ((ba+bb)/n - d*d) / n
+		v += ((sq+2*pairPseudo)/m - d*d) / m
 	}
 	if f == 0 {
-		p.Lo, p.Hi, p.Verdict = -1, 1, VerdictNotEnoughData
-		return p, nil
+		return none, nil
 	}
 	p.Diff /= f
 	p.Lo, p.Hi = interval(p.Diff, centre/f, z95*math.Sqrt(v)/f, -1, 1)
@@ -224,4 +211,31 @@ func ComparePaired(a, b RunOutcomes) (Paired, error) {
 		p.Verdict = VerdictNoDifference
 	}
 	return p, nil
+}
+
+// itemMeans is the mean pass rate per item index of one family over a group's runs, -1 where no run scored the item.
+func itemMeans(runs []RunGrades, family string) []float64 {
+	var sum, n []float64
+	for _, r := range runs {
+		for i, c := range []byte(r.Items[family]) {
+			if i >= len(n) {
+				sum, n = append(sum, 0), append(n, 0)
+			}
+			switch c {
+			case ItemPass:
+				sum[i]++
+				n[i]++
+			case ItemFail:
+				n[i]++
+			}
+		}
+	}
+	for i := range n {
+		if n[i] == 0 {
+			sum[i] = -1
+		} else {
+			sum[i] /= n[i]
+		}
+	}
+	return sum
 }

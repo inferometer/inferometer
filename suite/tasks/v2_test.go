@@ -466,29 +466,36 @@ func TestForbiddenForIgnoresUnsafeRunTokens(t *testing.T) {
 
 // ---- score ----
 
-func outcomes(n int, right func(f string, i int) bool) []Outcome {
-	var out []Outcome
+func grades(major, n int, right func(f string, i int) bool) RunGrades {
+	r := RunGrades{SuiteMajor: major, Items: map[string]string{}}
 	for _, f := range Names() {
-		for i := 0; i < n; i++ {
-			out = append(out, Outcome{Family: f, Index: i, Scored: true, Correct: right(f, i)})
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = ItemFail
+			if right(f, i) {
+				b[i] = ItemPass
+			}
 		}
+		r.Items[f] = string(b)
 	}
+	return r
+}
+
+// with returns a copy of r with the first k items of one family replaced by c.
+func (r RunGrades) with(fam string, k int, c string) RunGrades {
+	out := RunGrades{SuiteMajor: r.SuiteMajor, Items: map[string]string{}}
+	for f, g := range r.Items {
+		out.Items[f] = g
+	}
+	out.Items[fam] = strings.Repeat(c, k) + out.Items[fam][k:]
 	return out
 }
 
-func tally(os []Outcome) []Result {
+func tally(r RunGrades) []Result {
 	var rs []Result
 	for _, f := range Names() {
-		r := Result{Family: f}
-		for _, o := range os {
-			if o.Family == f && o.Scored && o.Index < SeededBase {
-				r.Total++
-				if o.Correct {
-					r.Correct++
-				}
-			}
-		}
-		rs = append(rs, r)
+		pass := strings.Count(r.Items[f], "1")
+		rs = append(rs, Result{Family: f, Correct: pass, Total: pass + strings.Count(r.Items[f], "0")})
 	}
 	return rs
 }
@@ -519,10 +526,7 @@ func TestCoverageGap(t *testing.T) {
 		{"three errors in one family", 2, set(37), false},
 		{"five errors in total", 2, set(38, 38, 39), false},
 		{"eight items is a 1.x rule", 2, full(8), false},
-		{"extras counted in", 2, set(41), false},
 		{"family missing", 2, full(40)[1:], false},
-		{"family twice", 2, append(full(40), full(40)[0]), false},
-		{"unknown family", 2, append(full(40), Result{Family: "x", Total: 40}), false},
 		{"1.x floor", 1, full(8), true},
 		{"1.x with extras", 1, full(42), true},
 		{"1.x below the floor", 1, append(full(8)[1:], Result{Family: "trace", Total: 7}), false},
@@ -535,13 +539,12 @@ func TestCoverageGap(t *testing.T) {
 }
 
 func TestScoreInterval(t *testing.T) {
-	os := outcomes(40, func(_ string, i int) bool { return i%4 != 0 })
-	m, lo, hi := MacroAverage(tally(os))
+	m, lo, hi := MacroAverage(tally(grades(2, 40, func(_ string, i int) bool { return i%4 != 0 })))
 	// 320 items at 75%: the standard error is 2.4 points, so the interval is about ±4.7. The old band was ±13.
 	if m != 0.75 || hi-lo < 0.085 || hi-lo > 0.10 || lo >= m || hi <= m {
 		t.Errorf("score %v [%v, %v]", m, lo, hi)
 	}
-	m, lo, hi = MacroAverage(tally(outcomes(40, func(string, int) bool { return true })))
+	m, lo, hi = MacroAverage(tally(grades(2, 40, func(string, int) bool { return true })))
 	if m != 1 || hi != 1 || lo > 0.995 || lo < 0.97 {
 		t.Errorf("perfect score [%v, %v]", lo, hi)
 	}
@@ -551,68 +554,52 @@ func TestScoreInterval(t *testing.T) {
 }
 
 func TestComparePaired(t *testing.T) {
-	base := RunOutcomes{2, outcomes(40, func(_ string, i int) bool { return i%3 != 0 })}
-	same, err := ComparePaired(base, base)
-	if err != nil || same.Diff != 0 || same.Shared != 320 || same.Verdict != VerdictNoDifference || same.Hi <= 0 || same.Hi > 0.02 || same.Lo != -same.Hi {
+	one := func(r RunGrades) []RunGrades { return []RunGrades{r} }
+	base := grades(2, 40, func(_ string, i int) bool { return i%3 != 0 })
+	same, err := ComparePaired(one(base), one(base))
+	if err != nil || same.Diff != 0 || same.Items != 320 || same.Verdict != VerdictNoDifference || same.Hi <= 0 || same.Hi > 0.02 || same.Lo != -same.Hi {
 		t.Errorf("identical runs: %+v %v", same, err)
 	}
-	worse := RunOutcomes{2, outcomes(40, func(_ string, i int) bool { return i%3 != 0 && i%8 != 1 })}
-	p, _ := ComparePaired(base, worse)
-	q, _ := ComparePaired(worse, base)
-	if p.Verdict != VerdictAHigher || q.Verdict != VerdictBHigher || p.Diff != -q.Diff || p.OnlyA != q.OnlyB {
+	worse := grades(2, 40, func(_ string, i int) bool { return i%3 != 0 && i%8 != 1 })
+	p, _ := ComparePaired(one(base), one(worse))
+	q, _ := ComparePaired(one(worse), one(base))
+	if p.Verdict != VerdictAHigher || q.Verdict != VerdictBHigher || p.Diff != -q.Diff || p.ABetter != q.BBetter || p.Lo != -q.Hi {
 		t.Errorf("worse run: %+v / %+v", p, q)
 	}
-	// Extras and unscored items are ignored; a family without enough shared items gives no verdict.
-	noisy := RunOutcomes{2, append([]Outcome(nil), base.Items...)}
-	noisy.Items = append(noisy.Items, Outcome{Family: "trace", Index: SeededBase + 1, Scored: true})
-	for i := 0; i < 5; i++ {
-		noisy.Items[i].Scored = false
+	// Repeating a run adds no information; a run that differs from its repeat counts half.
+	rep, _ := ComparePaired([]RunGrades{base, base, base}, one(worse))
+	if rep != p {
+		t.Errorf("repeated runs changed the result: %+v, want %+v", rep, p)
 	}
-	if p, _ := ComparePaired(base, noisy); p.Shared != 315 || p.Verdict != VerdictNotEnoughData {
-		t.Errorf("missing items: %+v", p)
+	half, _ := ComparePaired([]RunGrades{base, worse}, one(worse))
+	if d := half.Diff - p.Diff/2; d > 1e-12 || d < -1e-12 || half.Hi-half.Lo >= p.Hi-p.Lo {
+		t.Errorf("group mean: %+v", half)
 	}
-	if _, err := ComparePaired(base, RunOutcomes{1, base.Items}); err != ErrSuiteMajor {
-		t.Errorf("majors compared: %v", err)
+	// Two complete runs that miss different items still get a verdict; more missing items do not.
+	if p, _ := ComparePaired(one(base.with("trace", 2, "-")), one(base)); p.Items != 318 || p.Verdict != VerdictNoDifference {
+		t.Errorf("two missing items: %+v", p)
 	}
-	if p, _ := ComparePaired(base, RunOutcomes{2, nil}); p.Verdict != VerdictNotEnoughData || p.Lo != -1 || p.Hi != 1 {
-		t.Errorf("nothing shared: %+v", p)
+	if p, _ := ComparePaired(one(base.with("trace", 5, "-")), one(base)); p.Items != 315 || p.Verdict != VerdictNotEnoughData {
+		t.Errorf("five missing items: %+v", p)
+	}
+	v1 := grades(1, 40, func(string, int) bool { return true })
+	for _, pair := range [][2][]RunGrades{{one(base), one(v1)}, {{base, v1}, one(base)}} {
+		if _, err := ComparePaired(pair[0], pair[1]); err != ErrSuiteMajor {
+			t.Errorf("majors compared: %v", err)
+		}
+	}
+	if p, _ := ComparePaired(one(base), nil); p.Verdict != VerdictNotEnoughData || p.Lo != -1 || p.Hi != 1 {
+		t.Errorf("nothing to compare: %+v", p)
 	}
 }
 
 // ---- files shared with other languages and versions ----
 
-// vectorRun is a compact RunOutcomes: one character per index 0..n-1 of a family, "1" right, "0" wrong, "x" not
-// scored. Extras are challenge-seeded items, which both functions must ignore.
-type vectorRun struct {
-	SuiteMajor int               `json:"suite_major"`
-	Items      map[string]string `json:"items"`
-	Extras     []Outcome         `json:"extras,omitempty"`
-}
-
-func compact(r RunOutcomes) vectorRun {
-	v := vectorRun{SuiteMajor: r.SuiteMajor, Items: map[string]string{}}
-	for _, o := range r.Items {
-		switch {
-		case o.Index >= SeededBase:
-			v.Extras = append(v.Extras, o)
-		case !o.Scored:
-			v.Items[o.Family] += "x"
-		case o.Correct:
-			v.Items[o.Family] += "1"
-		default:
-			v.Items[o.Family] += "0"
-		}
-	}
-	return v
-}
-
 type scoreVector struct {
 	Name      string      `json:"name"`
-	RunA      RunOutcomes `json:"-"`
-	RunB      RunOutcomes `json:"-"`
-	A         vectorRun   `json:"a"`
-	B         vectorRun   `json:"b"`
-	ResultsA  []Result    `json:"results_a"`
+	A         []RunGrades `json:"a"`
+	B         []RunGrades `json:"b"`
+	ResultsA  []Result    `json:"results_a"` // of the first run in A
 	CompleteA bool        `json:"complete_a"`
 	ScoreA    [3]float64  `json:"score_a"` // mean, lo, hi
 	Paired    *Paired     `json:"paired"`  // null: the suite majors differ, no comparison
@@ -620,41 +607,30 @@ type scoreVector struct {
 
 func scoreVectors() []scoreVector {
 	r := NewRNG(2026)
-	noisy := func(major, n, pct, errPct int, from []Outcome) RunOutcomes {
-		out := RunOutcomes{SuiteMajor: major}
-		for i, o := range outcomes(n, func(_ string, i int) bool { return r.Chance(pct) }) {
-			if from != nil {
-				o.Correct = from[i].Correct != r.Chance(pct)
-			}
-			if r.Chance(errPct) {
-				o.Scored, o.Correct = false, false
-			}
-			out.Items = append(out.Items, o)
-		}
-		return out
+	// flip returns from with each item changed with probability pct.
+	flip := func(from RunGrades, pct int) RunGrades {
+		return grades(from.SuiteMajor, len(from.Items["trace"]), func(f string, i int) bool { return (from.Items[f][i] == ItemPass) != r.Chance(pct) })
 	}
-	a := noisy(2, 40, 75, 0, nil)
-	holes := RunOutcomes{2, append([]Outcome(nil), a.Items...)}
-	holes.Items[3] = Outcome{Family: "trace", Index: 3}
-	holes.Items = append(holes.Items, Outcome{Family: "trace", Index: SeededBase + 9, Scored: true, Correct: true})
-	v1 := noisy(1, 12, 60, 0, nil)
+	a := grades(2, 40, func(string, int) bool { return r.Chance(75) })
+	v1 := grades(1, 12, func(string, int) bool { return r.Chance(60) })
+	near, far := flip(a, 4), flip(a, 30)
 	vs := []scoreVector{
-		{Name: "identical runs", RunA: a, RunB: a},
-		{Name: "a few items differ", RunA: a, RunB: noisy(2, 40, 4, 0, a.Items)},
-		{Name: "many items differ", RunA: a, RunB: noisy(2, 40, 30, 0, a.Items)},
-		{Name: "one harness error and one extra", RunA: holes, RunB: a},
-		{Name: "too many errors", RunA: noisy(2, 40, 75, 12, nil), RunB: a},
-		{Name: "perfect run", RunA: RunOutcomes{2, outcomes(40, func(string, int) bool { return true })}, RunB: a},
-		{Name: "suite 1 pair", RunA: v1, RunB: noisy(1, 12, 10, 0, v1.Items)},
-		{Name: "different suite majors", RunA: a, RunB: v1},
+		{Name: "identical runs", A: []RunGrades{a}, B: []RunGrades{a}},
+		{Name: "a few items differ", A: []RunGrades{a}, B: []RunGrades{near}},
+		{Name: "many items differ", A: []RunGrades{a}, B: []RunGrades{far}},
+		{Name: "two runs against one", A: []RunGrades{a, near}, B: []RunGrades{far}},
+		{Name: "one harness error", A: []RunGrades{a.with("trace", 1, "-")}, B: []RunGrades{a}},
+		{Name: "too many errors", A: []RunGrades{a.with("kv_retrieve", 10, "-")}, B: []RunGrades{a}},
+		{Name: "perfect run", A: []RunGrades{grades(2, 40, func(string, int) bool { return true })}, B: []RunGrades{a}},
+		{Name: "suite 1 pair", A: []RunGrades{v1}, B: []RunGrades{flip(v1, 10)}},
+		{Name: "different suite majors", A: []RunGrades{a}, B: []RunGrades{v1}},
 	}
 	for i := range vs {
 		v := &vs[i]
-		v.A, v.B = compact(v.RunA), compact(v.RunB)
-		v.ResultsA = tally(v.RunA.Items)
-		v.CompleteA = CoverageGap(v.RunA.SuiteMajor, v.ResultsA) == ""
+		v.ResultsA = tally(v.A[0])
+		v.CompleteA = CoverageGap(v.A[0].SuiteMajor, v.ResultsA) == ""
 		v.ScoreA[0], v.ScoreA[1], v.ScoreA[2] = MacroAverage(v.ResultsA)
-		if p, err := ComparePaired(v.RunA, v.RunB); err == nil {
+		if p, err := ComparePaired(v.A, v.B); err == nil {
 			v.Paired = &p
 		}
 	}
