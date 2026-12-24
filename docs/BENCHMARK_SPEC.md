@@ -633,6 +633,10 @@ before bundling.
   separators that keep `5 | [1, 23]` distinct from `5 | [12, 3]` are preserved. Suite 1.8 and earlier keep the strict
   normalized comparison, so regrading a stored run never changes its score. `tasks.GradeAt`/`tasks.GradeTwoSidedAt` take the
   run's suite version; the unversioned `tasks.Grade` keeps the 1.8 rule.
+- **Outputs are not redacted by pattern.** Task, oracle and canary outputs are stored and re-graded as the model wrote them. The
+  privacy rules (`schema/redact`) replace only exact known values in them: the engine API key, the user's home directory
+  and a distinctive host name. Before 2026-12-25 clients also rewrote paths and login names in outputs, so older stored outputs
+  can contain `<path>` or `<redacted>`.
 - **Server re-grading (suite 1.3).** The server regenerates each item and grades it two-sided itself, using the item's own forbidden
   list, its own generic control-token list and a bounded subset of `tasks.forbidden_tokens` (at most 64 control-token-shaped strings
   of 3-128 bytes; any that occurs in the expected answer is ignored). Errored items are not graded: a family is verified when its

@@ -75,7 +75,7 @@ func gradeTask(it tasks.Item, r adapters.GenResult, ctrl []string) schema.TaskIt
 	}
 	ti.AnswerInReasoning = r.Text == "" && r.Reasoning != ""
 	ti.Truncated = unfinished(it.Family, r)
-	ti.Output, ti.Clipped = tasks.ClipReply(text, schema.TaskOutputLimit(schema.SuiteVersion))
+	ti.Output, ti.Clipped = schema.CapTaskOutput(schema.SuiteVersion, text)
 	taskgrade.Grade(schema.SuiteVersion, it, &ti, ctrl)
 	return ti
 }

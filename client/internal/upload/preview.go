@@ -114,7 +114,7 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 	} else {
 		p("No telemetry time series will be sent.")
 	}
-	p("Never sent: API keys, endpoint URL, hostname, username, full file paths. Use --show-json to see the full document.")
+	p("Never sent: API keys, endpoint URL, hostname, username, IP addresses, full file paths. Use --show-json to see the full document.")
 	p("By uploading you agree to the Inferometer data terms (docs/DATA_TERMS.md): the service may store and publish these results.")
 	return b.String()
 }

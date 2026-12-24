@@ -36,6 +36,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/data"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/schema/redact"
 )
 
 // Wiring points that wire.go fills with the real implementations (tests leave them nil).
@@ -196,13 +197,26 @@ func init() {
 	rootCmd.AddCommand(cmd)
 }
 
-// sanitizeCmd reduces path-like tokens to their base name (never collect full file paths).
+// sanitizeCmd removes secrets and private data from a launch command and reduces path-like tokens to their base
+// name (never collect full file paths). Secrets go first, while quoting still shows where a value ends.
 func sanitizeCmd(s string) string {
-	fs := strings.Fields(s)
+	fs := strings.Fields(redact.Options{Secrets: []string{apiKey}}.String(s))
 	for i, t := range fs {
 		fs[i] = provenance.ScrubArg(t)
 	}
 	return strings.Join(fs, " ")
+}
+
+// joinArgv joins a process argv into one line, quoting arguments with spaces so that a path stays one value.
+func joinArgv(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		if strings.ContainsAny(a, " \t") && !strings.Contains(a, `"`) {
+			a = `"` + a + `"`
+		}
+		out[i] = a
+	}
+	return strings.Join(out, " ")
 }
 
 func ask(r *bufio.Reader, w io.Writer, label, def string) string {
@@ -408,7 +422,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		enginePID = ep.PID
 		engineRoots = []int32{tree.Listener.PID, ep.PID}
 		if engineCmd == "" && len(ep.Cmdline) > 0 {
-			engineCmd = strings.Join(ep.Cmdline, " ")
+			engineCmd = joinArgv(ep.Cmdline)
 		}
 		if id := procinfo.MatchEngine(tree, processPatterns()); id != "" && engineName == "" && id != a.Name() {
 			engineName = id
@@ -625,7 +639,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		return rerr
 	}
 	if o.upload && !o.noUpload {
-		return uploadRun(ctx, in, w, o.out, uploadOpts{server: o.server, telemetry: telPath, yes: o.yes, open: o.open})
+		return uploadRun(ctx, in, w, o.out, uploadOpts{server: o.server, telemetry: telPath, yes: o.yes, open: o.open, endpoint: o.endpoint})
 	}
 	fmt.Fprintf(w, "Results stay local. To see exactly what would be shared: inferometer upload %s --dry-run\nTo share: inferometer upload %s\n", o.out, o.out)
 	return nil

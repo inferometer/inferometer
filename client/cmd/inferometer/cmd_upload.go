@@ -60,6 +60,7 @@ type uploadOpts struct {
 	open              bool   // --open: open the report page in the browser after a successful upload
 	dryRun            bool   // --dry-run: prepare and preview, write the exact document, never contact the server
 	dryRunOut         string // --dry-run-out: where --dry-run writes the document (default: <run>.upload.json)
+	endpoint          string // engine endpoint, when known: removed from error text
 }
 
 // uploadRun scrubs, previews, confirms (unless --yes) and uploads the run file.
@@ -86,7 +87,7 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 			o.telemetry = ""
 		}
 	}
-	c := &upload.Client{Server: server, Scrub: upload.DefaultScrubOptions(), Challenge: upload.LoadChallenge(runPath, time.Now())}
+	c := &upload.Client{Server: server, Scrub: scrubOptions(o.endpoint), Challenge: upload.LoadChallenge(runPath, time.Now())}
 	if run.Challenge != nil && c.Challenge == nil {
 		fmt.Fprintln(w, "note: the run's server challenge is missing or expired; it will be uploaded as unchallenged")
 	}
@@ -108,25 +109,15 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 		}
 		tel, telBytes = strings.NewReader(string(b)), int64(len(b))
 	}
-	fmt.Fprintln(w, upload.Preview(clean, telBytes))
-	if o.showJSON {
-		doc, err := upload.Encode(clean)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(w, "\n%s\n\n", doc)
+	if err := showPreview(w, clean, telBytes, o.showJSON); err != nil {
+		return err
 	}
 	if o.dryRun {
 		return writeDryRun(w, clean, runPath, o.dryRunOut, telBytes)
 	}
-	fmt.Fprintf(w, "Server: %s\n", server)
-	if !o.yes {
-		fmt.Fprint(w, "Upload exactly this? [y/N]: ")
-		line, _ := in.ReadString('\n')
-		if l := strings.ToLower(strings.TrimSpace(line)); l != "y" && l != "yes" {
-			fmt.Fprintf(w, "Upload cancelled; the run is still at %s. To upload it later: inferometer upload %s\n", runPath, runPath)
-			return nil
-		}
+	if !confirmUpload(in, w, server, o.yes) {
+		fmt.Fprintf(w, "Upload cancelled; the run is still at %s. To upload it later: inferometer upload %s\n", runPath, runPath)
+		return nil
 	}
 	res, err := c.Upload(ctx, clean, tel)
 	if res != nil {
@@ -139,6 +130,44 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 		}
 	}
 	return err
+}
+
+// scrubOptions lists the private values this process knows: names and home directory, the engine API key and the
+// engine endpoint (empty when unknown).
+func scrubOptions(endpoint string) upload.ScrubOptions {
+	o := upload.DefaultScrubOptions()
+	o.Endpoint = endpoint
+	for _, k := range []string{apiKey, engineAPIKeyEnv()} {
+		if k != "" {
+			o.Secrets = append(o.Secrets, k)
+		}
+	}
+	return o
+}
+
+// showPreview prints what will be sent. clean is the scrubbed document. Every upload path must call it.
+func showPreview(w io.Writer, clean *schema.Run, telBytes int64, showJSON bool) error {
+	fmt.Fprintln(w, upload.Preview(clean, telBytes))
+	if showJSON {
+		doc, err := upload.Encode(clean)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "\n%s\n\n", doc)
+	}
+	return nil
+}
+
+// confirmUpload names the server and asks for consent, unless --yes gave it.
+func confirmUpload(in *bufio.Reader, w io.Writer, server string, yes bool) bool {
+	fmt.Fprintf(w, "Server: %s\n", server)
+	if yes {
+		return true
+	}
+	fmt.Fprint(w, "Upload exactly this? [y/N]: ")
+	line, _ := in.ReadString('\n')
+	l := strings.ToLower(strings.TrimSpace(line))
+	return l == "y" || l == "yes"
 }
 
 // printUploaded shows the submission id and the claim token once. The token is also saved in install.json, but a

@@ -27,6 +27,22 @@ func Grade(suiteVersion string, it tasks.Item, ti *schema.TaskItem, runTokens []
 	ti.ClientCorrect, ti.ForbiddenHit = tasks.GradeReply(major, minor, it, ti.Output, runTokens)
 }
 
+// Regrade grades every task item of a suite 2 document from its own output and rebuilds the summary. Suite 1
+// documents keep the grade they were measured with.
+func Regrade(run *schema.Run) {
+	major, _ := Version(run.SuiteVersion)
+	if run.Tasks == nil || major < 2 {
+		return
+	}
+	for i := range run.Tasks.Items {
+		ti := &run.Tasks.Items[i]
+		if it, ok := tasks.ItemAt(major, ti.Family, ti.Index); ok {
+			Grade(run.SuiteVersion, it, ti, run.Tasks.ForbiddenTokens)
+		}
+	}
+	run.Tasks.Summary = Summarize(run.Tasks.Items)
+}
+
 // Summarize builds the per-family summaries. Errored items count only in Errors, never in N. Challenge-seeded
 // extras are left out: they differ between runs, so they are not part of the comparable score.
 func Summarize(items []schema.TaskItem) map[string]schema.TaskSummary {

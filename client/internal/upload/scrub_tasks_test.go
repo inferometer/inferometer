@@ -10,14 +10,14 @@ import (
 )
 
 // In the public runs 175 of 21,425 items were right for the client and wrong for the server: 169 because the client
-// graded the whole reply and uploaded 2,048 bytes of it, 6 because scrubbing changed the text after grading. This
+// graded the whole reply and uploaded 2,048 bytes of it, 6 because the old scrubber changed the text after grading. This
 // builds such replies for every family and checks that both sides agree on the uploaded document.
 func TestUploadedTaskGradesMatchTheServer(t *testing.T) {
 	noise := []string{
 		"",
 		strings.Repeat("Step: a = a // 2, so we look at x // 3 again.\n", 120), // over 2,048 bytes, and "//"
 		`We get \(\frac{a}{b}\) and /etc/passwd in /home/alice/models/x.gguf for alice at http://192.168.1.9:8080/v1` + "\n",
-		strings.Repeat("long ", 4000), // over the 16,384-byte cap
+		strings.Repeat("long ", 4000) + "sk-test-123 ", // over the 16,384-byte cap, with a secret
 	}
 	run := goldenRun(t)
 	run.SuiteVersion = schema.SuiteVersion
@@ -42,11 +42,11 @@ func TestUploadedTaskGradesMatchTheServer(t *testing.T) {
 				}
 				want++
 			}
-			ti.Output, _ = tasks.ClipReply(ti.Output, schema.MaxTaskOutputBytes)
+			ti.Output, _ = schema.CapTaskOutput(run.SuiteVersion, ti.Output)
 			run.Tasks.Items = append(run.Tasks.Items, ti)
 		}
 	}
-	out, _, err := Scrub(run, ScrubOptions{Username: "alice", Hostname: "rowing"}) // both are also puzzle words
+	out, _, err := Scrub(run, ScrubOptions{Username: "alice", Hostname: "rowing", HomeDir: "/home/alice", Secrets: []string{"sk-test-123"}}) // both are also puzzle words
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,13 +68,10 @@ func TestUploadedTaskGradesMatchTheServer(t *testing.T) {
 		if ok {
 			server++
 		}
-		for _, leak := range []string{"/home/alice", "192.168.1.9", "/etc/"} {
+		for _, leak := range []string{"/home/alice", "sk-test-123"} {
 			if strings.Contains(ti.Output, leak) {
 				t.Errorf("%s/%d still contains %s", ti.Family, ti.Index, leak)
 			}
-		}
-		if strings.Contains(ti.Output, "alice") && !strings.Contains(strings.ToLower(it.Prompt), "alice") {
-			t.Errorf("%s/%d contains the login name", ti.Family, ti.Index)
 		}
 	}
 	for _, s := range got.Tasks.Summary {

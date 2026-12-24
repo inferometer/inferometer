@@ -51,19 +51,6 @@ func GradeReply(suiteMajor, suiteMinor int, item Item, output string, runTokens 
 	return GradeTwoSidedAt(suiteMajor, suiteMinor, item, output, ForbiddenFor(item, runTokens))
 }
 
-// ClipReply shortens a reply to at most max bytes. It keeps the end, where the final answer is, and starts on a
-// rune boundary. clipped reports whether text was dropped.
-func ClipReply(s string, max int) (out string, clipped bool) {
-	if len(s) <= max {
-		return s, false
-	}
-	s = s[len(s)-max:]
-	for len(s) > 0 && !utf8.RuneStart(s[0]) {
-		s = s[1:]
-	}
-	return s, true
-}
-
 // AnswerFinished reports whether a reply that stopped on the token limit still holds a finished answer: the final
 // answer line is followed by a line break. "Final answer: 12" cut at the limit may be the start of 123. A
 // constraints reply has no answer line, so a cut one is never finished.

@@ -156,35 +156,37 @@ func TestCapOutputsAccuracy(t *testing.T) {
 		ID: "gsm8k", Items: []schema.AccuracyItem{{Index: 0}},
 	}}}}
 	run.Accuracy.Benches[0].Items[0].Answer = strings.Repeat("x", schema.MaxOutputBytes+10)
-	capOutputs(run)
+	run, _, err := Scrub(run, ScrubOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := len(run.Accuracy.Benches[0].Items[0].Answer); got != schema.MaxOutputBytes {
 		t.Fatalf("accuracy answer cap = %d, want %d", got, schema.MaxOutputBytes)
 	}
 }
 
+// The error text of a P8 item can name this machine, so it gets every rule. The answer is model output: only exact
+// known secrets and the home directory are removed from it, as in the task outputs.
 func TestScrubAccuracyFreeText(t *testing.T) {
 	run := &schema.Run{Accuracy: &schema.Accuracy{Benches: []schema.AccuracyBench{{
 		ID: "gsm8k",
 		Items: []schema.AccuracyItem{{
 			Index: 0, Errored: true, ErrorKind: schema.AccuracyErrHTTP,
-			Error:  "POST http://127.0.0.1:8080/v1/chat/completions: HTTP 500 /home/alice/secret.gguf",
-			Answer: "answer mentions /home/alice/secret and sk-abcdefghijklmnopqrstuvwxyz",
+			Error:  "POST http://192.168.1.5:8080/v1/chat/completions: HTTP 500 /home/alice/secret.gguf key sk-test-123",
+			Answer: "x // 2 in /home/alice/a with sk-test-123",
 		}},
 	}}}}
-	out, n, err := Scrub(run, ScrubOptions{Endpoint: "http://127.0.0.1:8080"})
+	out, _, err := Scrub(run, ScrubOptions{HomeDir: "/home/alice", Secrets: []string{"sk-test-123"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n == 0 {
-		t.Fatal("nothing scrubbed")
-	}
 	it := out.Accuracy.Benches[0].Items[0]
-	for _, bad := range []string{"127.0.0.1:8080", "/home/alice", "sk-abcdefghijklmnopqrstuvwxyz"} {
+	for _, bad := range []string{"192.168.1.5", "/home/alice", "sk-test-123"} {
 		if strings.Contains(it.Error, bad) || strings.Contains(it.Answer, bad) {
-			t.Errorf("accuracy free text leaked %q: error=%q answer=%q", bad, it.Error, it.Answer)
+			t.Errorf("accuracy text leaked %q: error=%q answer=%q", bad, it.Error, it.Answer)
 		}
 	}
-	if err := out.CheckSizes(); err != nil {
-		t.Fatal(err)
+	if !strings.HasPrefix(it.Answer, "x // 2 in ") {
+		t.Errorf("answer was rewritten: %q", it.Answer)
 	}
 }

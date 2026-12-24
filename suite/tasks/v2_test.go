@@ -432,7 +432,7 @@ func TestGradeV2Decoration(t *testing.T) {
 	}
 }
 
-func TestAnswerFinishedAndClip(t *testing.T) {
+func TestAnswerFinished(t *testing.T) {
 	for _, c := range []struct {
 		fam, out string
 		want     bool
@@ -448,14 +448,6 @@ func TestAnswerFinishedAndClip(t *testing.T) {
 		if got := AnswerFinished(c.fam, c.out); got != c.want {
 			t.Errorf("AnswerFinished(%s, %q) = %v", c.fam, c.out, got)
 		}
-	}
-	long := strings.Repeat("é", 100) + "Final answer: 7"
-	got, clipped := ClipReply(long, 32)
-	if !clipped || len(got) > 32 || !strings.HasSuffix(got, "Final answer: 7") || strings.ContainsRune(got, '\uFFFD') {
-		t.Errorf("clip = %q %v", got, clipped)
-	}
-	if got, clipped := ClipReply("short", 32); got != "short" || clipped {
-		t.Error("short text changed")
 	}
 }
 

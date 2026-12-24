@@ -49,7 +49,7 @@ func newClient(srv string) *Client {
 
 func TestScrub(t *testing.T) {
 	run := goldenRun(t)
-	run.Engine.LaunchCmdRaw = "llama-server -m /home/alice/models/q.gguf --host mybox --api-key sk-abcdefghijklmnop1234 --url http://127.0.0.1:8080/v1 C:\\Users\\alice\\x.bin"
+	run.Engine.LaunchCmdRaw = "llama-server -m /home/alice/models/q.gguf --host mybox --api-key sk-abcdefghijklmnop1234 --url http://192.168.1.9:8080/v1 C:\\Users\\alice\\x.bin"
 	run.Hardware.DetectionWarnings = []string{"read /sys/class/drm/card0 failed on MYBOX", "user alice_home"}
 	run.Model.Evidence.HFRepo = "unsloth/Qwen3"
 	out, n, err := Scrub(run, ScrubOptions{Hostname: "mybox", Username: "alice", Secrets: []string{"supersecretkey"}})
@@ -58,7 +58,7 @@ func TestScrub(t *testing.T) {
 	}
 	b, _ := json.Marshal(out)
 	s := string(b)
-	for _, bad := range []string{"/home/", "alice", "mybox", "MYBOX", "sk-abc", "127.0.0.1", "C:\\\\Users", "/sys/class"} {
+	for _, bad := range []string{"/home/", "alice", "mybox", "MYBOX", "sk-abc", "192.168.1.9", "C:\\\\Users", "/sys/class"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("scrubbed doc still contains %q: %s", bad, out.Engine.LaunchCmdRaw)
 		}
@@ -120,6 +120,40 @@ func TestScrubKeepsCatalogFacts(t *testing.T) {
 		if strings.Contains(warn, bad) {
 			t.Errorf("warning still contains %q: %s", bad, warn)
 		}
+	}
+}
+
+// Every field that used to leak a path, an address or a key (CS-1, CS-2, C1).
+func TestScrubCoversEveryLeakSeenInPublicRuns(t *testing.T) {
+	run := goldenRun(t)
+	run.Model.Evidence.ServedIDs = []string{"/home/alice/models/x.gguf", "unsloth/Qwen3-8B"}
+	run.Model.Evidence.Raw = map[string]any{"model_path": `C:\Users\alice\x.gguf`, "nested": map[string]any{"api_key": "hunter2"}}
+	run.Model.UserConfirmed.BaseModel = `D:\models\alice\qwen3-8b.gguf`
+	run.Engine.LaunchCmdRaw = "srv --api-key sk-test-123 --hf-token hunter2 --host 100.64.1.2"
+	run.Engine.FlagsExtra = map[string]any{"log-file": "/home/alice/my logs/x.log"}
+	run.Provenance = &schema.Provenance{LaunchArgv: []string{"srv", "--api-key", "hunter2"}, Manifest: &schema.ManifestProvenance{
+		SHA256: strings.Repeat("a", 64), KeyID: strings.Repeat("a", 16), Engine: &schema.ManifestEngineProvenance{ID: "x", Fallback: true,
+			FallbackReason: "API rate limit exceeded for 203.0.113.7. (But here's the good news"}}}
+	run.Hardware.DetectionWarnings = []string{"POST http://gpu.example.com:8000/v1: refused", "engine x: API rate limit exceeded for 203.0.113.7."}
+	run.Skips = append(run.Skips, schema.Skip{Test: "x y /home/alice/z", Reason: schema.SkipError})
+	out, _, err := Scrub(run, ScrubOptions{Username: "alice", HomeDir: "/home/alice", Endpoint: "http://gpu.example.com:8000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	for _, bad := range []string{"alice", "hunter2", "sk-test-123", "203.0.113.7", "100.64.1.2", "gpu.example.com", "models/", "my logs"} {
+		if bytes.Contains(b, []byte(bad)) {
+			t.Errorf("scrubbed document still contains %q", bad)
+		}
+	}
+	if got := out.Model.Evidence.ServedIDs; got[0] != "x.gguf" || got[1] != "unsloth/Qwen3-8B" {
+		t.Errorf("served_ids = %q", got)
+	}
+	if out.Model.UserConfirmed.BaseModel != "qwen3-8b.gguf" {
+		t.Errorf("base_model = %q", out.Model.UserConfirmed.BaseModel)
+	}
+	if err := out.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -422,7 +456,7 @@ func TestScrubCapsOutputText(t *testing.T) {
 	if len(run.Fidelity.Oracle[0].Text) != schema.MaxOutputBytes {
 		t.Fatal("test text is not at the cap")
 	}
-	out, n, err := Scrub(run, ScrubOptions{Username: "alice"})
+	out, n, err := Scrub(run, ScrubOptions{Secrets: []string{"alice"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +482,9 @@ func TestUploadCapsScrubbedOutputText(t *testing.T) {
 	srv := f.server(t)
 	run := goldenRun(t)
 	run.Fidelity.Oracle[0].Text = strings.Repeat("alice ", 342)[:schema.MaxOutputBytes]
-	if _, err := newClient(srv.URL).Upload(context.Background(), run, nil); err != nil {
+	c := newClient(srv.URL)
+	c.Scrub.Secrets = []string{"alice"}
+	if _, err := c.Upload(context.Background(), run, nil); err != nil {
 		t.Fatalf("upload rejected a run whose text only grew during scrubbing: %v", err)
 	}
 	if f.posts.Load() != 1 {
