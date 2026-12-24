@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,10 @@ type ollama struct {
 	base
 	version string
 	slots   int
+	// modelPath is the model blob on the server's disk and modelBytes the size Ollama reports for the model, both
+	// from the last Probe. The path is a hint and is never recorded (LocalModelPathProvider).
+	modelPath  string
+	modelBytes int64
 }
 
 func init() {
@@ -27,6 +32,35 @@ func init() {
 }
 
 func (a *ollama) Name() string { return "ollama" }
+
+// LocalModelPath returns the model blob named by /api/show.
+func (a *ollama) LocalModelPath() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.modelPath
+}
+
+// ReportedModelBytes returns the model's size on disk from /api/tags: its weights plus a few KB of template and
+// license text. It is 0 when that total also covers something that is not the main weights.
+func (a *ollama) ReportedModelBytes() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.modelBytes
+}
+
+// ollamaModelPath returns the first FROM line of a Modelfile that names a file. Ollama prints the model blob first and
+// its projectors after it.
+func ollamaModelPath(modelfile string) string {
+	for _, line := range strings.Split(modelfile, "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "FROM "); ok {
+			if p = strings.Trim(strings.TrimSpace(p), `"`); filepath.IsAbs(p) {
+				return p
+			}
+			return ""
+		}
+	}
+	return ""
+}
 
 func (a *ollama) Detect(ctx context.Context) (int, error) {
 	var v struct {
@@ -88,6 +122,9 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	ei := engineInfo{Name: "ollama", WrapperChain: []wrapperLink{{Name: "ollama"}, {Name: "llama.cpp"}},
 		DetectedBy: "GET /api/version", LogprobSemantics: "unknown"}
 	var mi modelInfo
+	a.mu.Lock()
+	a.modelPath, a.modelBytes = "", 0 // a failed probe must not leave a stale hint
+	a.mu.Unlock()
 	var v struct {
 		Version string `json:"version"`
 	}
@@ -107,6 +144,8 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 		Details    map[string]any `json:"details"`
 		ModelInfo  map[string]any `json:"model_info"`
 		Parameters string         `json:"parameters"`
+		Modelfile  string         `json:"modelfile"`
+		Projector  map[string]any `json:"projector_info"`
 	}
 	if err := a.postJSON(ctx, "/api/show", map[string]any{"model": model}, &show); err != nil {
 		return ei, mi, fmt.Errorf("ollama /api/show: %w", err)
@@ -173,18 +212,29 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 			}
 		}
 	}
-	if mi.Evidence.OllamaDigest == "" {
-		var tags struct {
-			Models []map[string]any `json:"models"`
-		}
-		if a.getJSON(ctx, "/api/tags", &tags) == nil {
-			for _, m := range tags.Models {
-				if firstStr(m, "name", "model") == model {
-					mi.Evidence.OllamaDigest = str(m, "digest")
-				}
+	var tags struct {
+		Models []map[string]any `json:"models"`
+	}
+	var onDisk int64
+	if a.getJSON(ctx, "/api/tags", &tags) == nil {
+		for _, m := range tags.Models {
+			if firstStr(m, "name", "model") != model {
+				continue
 			}
+			if mi.Evidence.OllamaDigest == "" {
+				mi.Evidence.OllamaDigest = str(m, "digest")
+			}
+			onDisk = int64(num(m, "size"))
 		}
 	}
+	// The reported total has one number for everything in the model, so it says nothing about the main weights when a
+	// vision projector or an engram table is part of it.
+	if len(show.Projector) > 0 || gguf.DeclaresEngram(show.ModelInfo) {
+		onDisk = 0
+	}
+	a.mu.Lock()
+	a.modelPath, a.modelBytes = ollamaModelPath(show.Modelfile), onDisk
+	a.mu.Unlock()
 	if len(raw) > 0 {
 		mi.Evidence.Raw = raw
 	}

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -555,6 +557,43 @@ func TestOllamaProbe(t *testing.T) {
 	}
 	if !a.Capabilities().Logprobs {
 		t.Fatal("0.12.11 should have logprobs")
+	}
+}
+
+func TestOllamaModelFileAndSize(t *testing.T) {
+	blob := filepath.Join(t.TempDir(), "sha256-"+strings.Repeat("0", 64))
+	show := func(extra string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"modelfile":`+strconv.Quote("# FROM qwen3:8b\n\nFROM "+blob+"\nFROM /x/projector\nTEMPLATE x")+`,"details":{"format":"gguf"}`+extra+`}`)
+		}
+	}
+	for _, c := range []struct {
+		name, extra string
+		want        int64
+	}{
+		{"weights only", `,"model_info":{"general.architecture":"qwen3"}`, 5225388164},
+		{"total includes a projector", `,"projector_info":{"general.architecture":"clip"}`, 0},
+		{"total includes an engram table", `,"model_info":{"general.architecture":"q","q.ple.ngram_size":3}`, 0},
+	} {
+		routes := ollamaRoutes(t)
+		routes["/api/show"] = show(c.extra)
+		a := &ollama{base: newBase(fake(t, routes).URL, "qwen3:8b", nil)}
+		_, mi, err := a.Probe(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.ReportedModelBytes(); got != c.want {
+			t.Errorf("%s: %d bytes, want %d", c.name, got, c.want)
+		}
+		if a.LocalModelPath() != blob {
+			t.Errorf("%s: path %q", c.name, a.LocalModelPath())
+		}
+		if b, _ := json.Marshal(mi); strings.Contains(string(b), blob) || mi.Evidence.Size != nil {
+			t.Errorf("%s: Probe recorded the path or a size: %s", c.name, b)
+		}
+	}
+	if got := ollamaModelPath("FROM qwen3:8b\nFROM /a/b"); got != "" {
+		t.Errorf("a model name was taken for a path: %q", got)
 	}
 }
 

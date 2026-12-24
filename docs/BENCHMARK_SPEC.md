@@ -129,7 +129,16 @@ Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves 
 - GGUF header, if the model file is readable locally (path from `/props`, `/api/show` or `--model`). The client parses
   **only the metadata and tensor-info section**: `general.architecture`, `general.basename`, `general.size_label`,
   `general.file_type`, per-tensor types → exact bytes per weight, expert count, total vs active params.
-- Ollama digest, LM Studio quantization field, HF repo id from vLLM `root`
+- **Exact size of the model files** (`evidence.size`), when the engine runs on this machine and its files can be found.
+  `weight_bytes` is the main weights: every part of a split GGUF, a `.strata` or `.basalt` pack, or the safetensors shards
+  that the index lists. `engram_bytes` is the engram table (n-gram, per-layer embedding), as its own file or inside the
+  main one; the GGUF header and tensor names decide, never a list of models. Separate draft heads and vision projectors are left
+  out. The files are found through the path the engine reports, the model `compare` launched, `--engine-cmd` (or the process
+  command line, only with `--inspect-process`), or the local Hugging Face cache for a repo id the engine reports. For Ollama the
+  size from its API is the fallback (`source: "ollama"`). Only headers are read. The size is never estimated: with a missing part,
+  an unfinished download, an unknown container or a remote engine the field is absent. `file_name` is then the exact base name;
+  no path is recorded.
+- Ollama digest, LM Studio quantization field, HF repo id from vLLM `root` or from the Hugging Face cache path the engine loaded
 - Optional: sha256 of the file (off by default; `--hash-model`)
 - The user confirms or edits base model and quant in the CLI prompt or UI. A typeahead comes from `/v1/canonical/search`.
 

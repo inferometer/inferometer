@@ -351,6 +351,27 @@ func (spec EngineFlagSpec) walk(cmdline string, mapFirst bool, emit func(arg), p
 	}
 }
 
+// RawArg is one word or flag of a launch command with its value exactly as typed.
+type RawArg struct {
+	Key   string // canonical key of the engine manifest, "" when the flag is unknown or the word is positional
+	Flag  string // as typed, "" for a positional word
+	Value string
+}
+
+// RawArgs lists the values of a launch command unshortened, so that the client can find the model files the command
+// names. The values hold paths and secrets: use them on the user's own machine only and never record them.
+func RawArgs(cmdline string, spec EngineFlagSpec) []RawArg {
+	var out []RawArg
+	spec.walk(cmdline, true, func(a arg) {
+		if a.hasVal && a.kind != argEnv && a.kind != argFixed {
+			out = append(out, RawArg{Key: a.key, Flag: a.flag, Value: a.val})
+		}
+	}, func(tok string, _ bool) {
+		out = append(out, RawArg{Value: tok})
+	})
+	return out
+}
+
 // Normalize turns a launch command line into canonical flags plus unknown (extra) flags.
 // Unrecognized valued flags go to extra under their name without leading dashes.
 func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra map[string]any) {

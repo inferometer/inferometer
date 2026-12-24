@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestRawArgsKeepPaths(t *testing.T) {
+	spec, err := SpecFor("llamacpp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := RawArgs(`CUDA_VISIBLE_DEVICES=0 llama-server -m "/home/bob/my models/x.gguf" --mmproj=/m/p.gguf -ngl 9 --ple /m/t.gguf --jinja`, spec)
+	want := []RawArg{{"model_file", "-m", "/home/bob/my models/x.gguf"}, {"mmproj", "--mmproj", "/m/p.gguf"}, {"gpu_layers", "-ngl", "9"}, {"", "--ple", "/m/t.gguf"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestNormalize(t *testing.T) {
 	tests := []struct {
 		name, engine, cmd string
