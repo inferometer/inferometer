@@ -27,6 +27,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/locality"
 	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/client/internal/model/precision"
+	"github.com/inferometer/inferometer/client/internal/modelsize"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/provenance"
@@ -127,6 +128,8 @@ type runOpts struct {
 	launchArgv []string
 	// launchContext is the context compare mode launched the engine with, and why; nil for a running endpoint.
 	launchContext *schema.LaunchContext
+	// launchedModel is the path of the model compare mode launched the engine with. Used to measure it, never recorded.
+	launchedModel string
 	// launchedPID is the engine process the client started (compare mode), known without process inspection.
 	launchedPID int32
 	// launchedEnv is the engine's launch environment (compare mode), used for env-configured limits.
@@ -182,7 +185,7 @@ func init() {
 	deprecatedFlag(cmd, "engine-ref", "engine-commit")
 	f.StringVar(&o.engineLocal, "engine-local", "auto", "is the engine running on this machine? yes | no | auto (default: yes when the endpoint host is this machine; use no for a tunnel to a remote engine)")
 	f.StringVar(&o.hardwareFile, "hardware", "", "`file`: hardware JSON written by detect --json on the engine host (for remote engines)")
-	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout (opt-in; read-only)")
+	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout, and measure the model files its command names (opt-in; read-only)")
 	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
 	f.StringVar(&o.engineName, "engine-name", "", "override the detected engine name (e.g. polystrata when the API reports strata)")
 	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (default: https://api.inferometer.fyi)")
@@ -426,6 +429,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		}
 	}
 	engineCmd := o.engineCmd
+	cmdCwd := "" // where the paths in engineCmd start, when it was read from a process
 	engineName := o.engineName
 	in := bufio.NewReader(stdin)
 	local := decideLocal(w, o)
@@ -459,6 +463,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		engineRoots = []int32{tree.Listener.PID, ep.PID}
 		if engineCmd == "" && len(ep.Cmdline) > 0 {
 			engineCmd = joinArgv(ep.Cmdline)
+			cmdCwd = procinfo.Cwd(ctx, ep.PID)
 		}
 		if id := procinfo.MatchEngine(tree, processPatterns()); id != "" && engineName == "" && id != a.Name() {
 			engineName = id
@@ -490,6 +495,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		id.Quantizer = ask(in, w, "  quantizer", id.Quantizer)
 		engineCmd = ask(in, w, "  engine launch command (optional)", engineCmd)
 	}
+	// Before the command loses its paths, and before the engine is measured: reading headers takes milliseconds, but not
+	// during a test.
+	size := findModelSize(ctx, local, a, modelsize.Request{Launched: o.launchedModel, Cmdline: engineCmd, Engine: engineName,
+		Cwd: cmdCwd, HFRepo: engineReportedRepo(doc, mod)})
+	size.print(w)
 	engineCmd = sanitizeCmd(engineCmd)
 	backend, backendSource := pickBackend(o.engineBackend, eng.Backend, libsBackend, procinfo.BackendFromCmd(engineCmd))
 	if o.manifestBackend != "" {
@@ -587,6 +597,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if teleStop != nil {
 		attachTelemetry(run, teleStop())
 	}
+	size.apply(&run.Model.Evidence)
 	// A sampler that never got a GPU reading records why (e.g. WSL2 with no sysfs card and no AMD
 	// tool), so the site can explain the empty GPU columns instead of saying "no signal".
 	if tw, ok := tele.(interface{ Warnings() []string }); ok {
@@ -903,7 +914,7 @@ func wantInspect(in *bufio.Reader, w io.Writer, o runOpts) bool {
 		return false
 	}
 	ans := strings.ToLower(ask(in, w,
-		"Identify the engine from the local process serving this port and its git checkout? Reads the process list and runs `git` in the engine's folder; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n", "n"))
+		"Identify the engine from the local process serving this port and its git checkout? Reads the process list, runs `git` in the engine's folder and reads the size of the model files its command names; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n", "n"))
 	return strings.HasPrefix(ans, "y")
 }
 

@@ -105,6 +105,17 @@ func describe(ctx context.Context, p *process.Process) Proc {
 	return Proc{PID: p.Pid, Exe: exe, Cmdline: cmd}
 }
 
+// Cwd returns the working directory of a process, "" when it cannot be read. Relative paths on its command line start
+// there. Like the command line, it may be used only after the user allowed process inspection.
+func Cwd(ctx context.Context, pid int32) string {
+	p, err := process.NewProcessWithContext(ctx, pid)
+	if err != nil {
+		return ""
+	}
+	dir, _ := p.CwdWithContext(ctx)
+	return dir
+}
+
 // MatchEngine returns the first engine id whose patterns match any process exe or command line.
 func MatchEngine(t Tree, patterns map[string][]string) string {
 	var hay []string

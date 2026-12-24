@@ -34,6 +34,7 @@ const (
 	maxTaskItems    = 10000 // per family; far above any suite, and the server stores the count as int32
 	maxForbidden    = 64
 	maxForbiddenLen = 128
+	maxModelBytes   = 1 << 50 // 1 PiB; catches a wrong unit, not a large model
 )
 
 // MinDepthReached is the smallest share of a nominal depth that still counts as a measurement at it.
@@ -339,6 +340,17 @@ func (r *Run) Validate() error {
 	// Model
 	if strings.ContainsAny(r.Model.Evidence.FileName, `/\`) {
 		v.add("model.evidence.file_name", "must be a basename, not a path")
+	}
+	if sz := r.Model.Evidence.Size; sz != nil {
+		if sz.WeightBytes <= 0 || sz.WeightBytes > maxModelBytes {
+			v.add("model.evidence.size.weight_bytes", "must be within 1..%d; leave size out when it is unknown", int64(maxModelBytes))
+		}
+		if sz.EngramBytes < 0 || sz.EngramBytes > maxModelBytes {
+			v.add("model.evidence.size.engram_bytes", "must be within 0..%d", int64(maxModelBytes))
+		}
+		if sizeSourceRank[sz.Source] == 0 {
+			v.add("model.evidence.size.source", "must be file, ollama or engine")
+		}
 	}
 	if g := r.Model.Evidence.GGUF; g != nil {
 		if g.WeightBytes < 0 {

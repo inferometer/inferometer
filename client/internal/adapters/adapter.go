@@ -236,6 +236,13 @@ type LocalModelPathProvider interface {
 	LocalModelPath() string
 }
 
+// ModelBytesReporter is optionally implemented by adapters whose engine reports the size of the model it serves
+// (Ollama). The value is valid after Probe; 0 means not reported. It is the fallback for model files the client
+// cannot read itself, and callers must not use it for a remote engine.
+type ModelBytesReporter interface {
+	ReportedModelBytes() int64
+}
+
 // Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.
 type Factory func(baseURL, model string, hc *http.Client) Adapter
 

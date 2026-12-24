@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -478,14 +480,68 @@ type QuantPart struct {
 }
 
 type ModelEvidence struct {
-	ServedIDs     []string       `json:"served_ids,omitempty"`
-	FileName      string         `json:"file_name,omitempty"` // basename only, never a full path
-	FileSHA256    string         `json:"file_sha256,omitempty"`
-	GGUF          *GGUFInfo      `json:"gguf,omitempty"`
-	OllamaDigest  string         `json:"ollama_digest,omitempty"`
-	LMStudioQuant string         `json:"lmstudio_quant,omitempty"`
-	HFRepo        string         `json:"hf_repo,omitempty"`
-	Raw           map[string]any `json:"raw,omitempty"` // other adapter-reported metadata
+	ServedIDs     []string  `json:"served_ids,omitempty"`
+	FileName      string    `json:"file_name,omitempty"` // basename only, never a full path
+	FileSHA256    string    `json:"file_sha256,omitempty"`
+	GGUF          *GGUFInfo `json:"gguf,omitempty"`
+	OllamaDigest  string    `json:"ollama_digest,omitempty"`
+	LMStudioQuant string    `json:"lmstudio_quant,omitempty"`
+	HFRepo        string    `json:"hf_repo,omitempty"`
+	// Size is the exact size of the model files that were benchmarked. Set it with SetSize.
+	Size *ModelSize     `json:"size,omitempty"`
+	Raw  map[string]any `json:"raw,omitempty"` // other adapter-reported metadata
+}
+
+// ModelSize is the exact size in bytes of the model files that were benchmarked. It is never estimated: when the
+// size is not known, the whole object is absent. gguf.weight_bytes is not a substitute: it covers the tensors of one
+// file only, and for Ollama it is the memory the loaded model takes.
+type ModelSize struct {
+	// WeightBytes is the size of the main weights: every part of a split model, without the engram table and without
+	// separate draft-head and vision-projector files.
+	WeightBytes int64 `json:"weight_bytes"`
+	// EngramBytes is the size of the engram table (n-gram, per-layer embedding), whether it is its own file or part of
+	// the main one. Absent when the model has none.
+	EngramBytes int64 `json:"engram_bytes,omitempty"`
+	// Source says who measured it: "file" (the client read the files), "ollama" (Ollama's API) or "engine" (the engine
+	// reported it about itself).
+	Source string `json:"source"`
+}
+
+// ModelSize.Source values.
+const (
+	SizeSourceFile   = "file"
+	SizeSourceOllama = "ollama"
+	SizeSourceEngine = "engine"
+)
+
+// sizeSourceRank orders the sources by how directly they saw the files.
+var sizeSourceRank = map[string]int{SizeSourceEngine: 1, SizeSourceOllama: 2, SizeSourceFile: 3}
+
+var hfRepoRE = regexp.MustCompile(`^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*$`)
+
+// SetSize records the size of the benchmarked model files, and the file name and Hugging Face repo that go with it
+// (either may be empty). It is the only place that decides between two sources: a size read from the files wins over
+// Ollama's, which wins over one the engine reports, in whatever order they arrive. It returns false and changes
+// nothing when weightBytes is not positive, the source is unknown, or a better source was already recorded.
+//
+// Only the base name of fileName is kept, and hfRepo is ignored unless it has the form "org/name". A name read from
+// the files replaces the one the engine reported; otherwise values that are already there stay.
+func (e *ModelEvidence) SetSize(weightBytes, engramBytes int64, fileName, hfRepo, source string) bool {
+	rank := sizeSourceRank[source]
+	if weightBytes <= 0 || rank == 0 || e.Size != nil && sizeSourceRank[e.Size.Source] > rank {
+		return false
+	}
+	e.Size = &ModelSize{WeightBytes: weightBytes, EngramBytes: max(engramBytes, 0), Source: source}
+	if i := strings.LastIndexAny(fileName, `/\`); i >= 0 {
+		fileName = fileName[i+1:]
+	}
+	if fileName != "" && (e.FileName == "" || source == SizeSourceFile) {
+		e.FileName = fileName
+	}
+	if e.HFRepo == "" && hfRepoRE.MatchString(hfRepo) {
+		e.HFRepo = hfRepo
+	}
+	return true
 }
 
 type GGUFInfo struct {

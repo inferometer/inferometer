@@ -334,7 +334,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			}
 			ro := runOpts{endpoint: l.Endpoint, profile: string(j.p), engineCmd: l.Cmdline, yes: true,
 				adapter: a, engineName: j.e.Engine, manifestBackend: j.e.Backend,
-				launchArgv: l.Argv, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
+				launchArgv: l.Argv, launchedModel: o.model, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
 				baseModel: id.BaseModel, quant: id.Quant, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
 				maxContext: o.maxContext, depths: o.depths, partialAsError: true, launchContext: &lc}

@@ -882,6 +882,9 @@
         "hf_repo": {
           "type": "string"
         },
+        "size": {
+          "$ref": "#/$defs/ModelSize"
+        },
         "raw": {
           "type": "object"
         }
@@ -928,6 +931,25 @@
       "type": "object",
       "required": [
         "evidence"
+      ]
+    },
+    "ModelSize": {
+      "properties": {
+        "weight_bytes": {
+          "type": "integer"
+        },
+        "engram_bytes": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "weight_bytes",
+        "source"
       ]
     },
     "OSInfo": {
