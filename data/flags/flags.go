@@ -10,9 +10,12 @@
 package flags
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +35,7 @@ type EngineFlagSpec struct {
 	Ignore          map[string]bool
 	EnvMap          map[string]string
 	Implies         map[string]string
+	Drafting        data.DraftingRule
 }
 
 // SpecFromEngine builds a spec from a catalog engine manifest.
@@ -39,7 +43,7 @@ func SpecFromEngine(e *data.Engine) EngineFlagSpec {
 	s := EngineFlagSpec{
 		ID: e.ID, PositionalModel: e.PositionalModel,
 		FlagMap: e.FlagMap, Negations: e.Negations, Fixed: e.Fixed, ValueTypes: e.ValueTypes,
-		EnvMap: e.EnvMap, Implies: e.Implies,
+		EnvMap: e.EnvMap, Implies: e.Implies, Drafting: e.Drafting,
 		Binaries: map[string]bool{}, Repeatable: map[string]bool{}, Ignore: map[string]bool{},
 	}
 	for _, b := range e.Binaries {
@@ -414,7 +418,7 @@ func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra
 		}
 	}
 	for from, to := range spec.Implies {
-		if v, ok := st.flags[from]; ok && !isOff(v) && st.flags[to] != false {
+		if v, ok := st.flags[from]; ok && !isOff(v) && !isAuto(v) && st.flags[to] != false {
 			st.flags[to] = true
 		}
 	}
@@ -425,27 +429,75 @@ func Normalize(cmdline string, spec EngineFlagSpec) (flags map[string]any, extra
 	return st.flags, st.extra
 }
 
-// isOff reports a value that turns a setting off: false, 0, "none" or "off".
+// isOff reports a value that turns a setting off: false, 0 or less, "none", "off", "disabled".
 func isOff(v any) bool {
 	switch x := v.(type) {
 	case bool:
 		return !x
 	case int:
-		return x == 0
+		return x <= 0
 	case int64:
-		return x == 0
+		return x <= 0
 	case float64:
-		return x == 0
+		return x <= 0
 	case string:
-		return x == "" || x == "0" || strings.EqualFold(x, "none") || strings.EqualFold(x, "off")
+		return x == "" || x == "0" || slices.Contains([]string{"none", "off", "disabled", "false"}, strings.ToLower(x))
 	}
 	return v == nil
 }
 
-// Drafting reports whether a launch command turns speculative decoding on for this engine. The engine file decides
-// which of its flags do (implies); a draft length alone drafts nothing in llama.cpp, but does in the Strata family.
-func Drafting(cmdline string, spec EngineFlagSpec) bool {
-	f, _ := Normalize(cmdline, spec)
-	on, _ := f["spec_decoding"].(bool)
-	return on
+// isAuto reports a value that leaves the choice to the engine.
+func isAuto(v any) bool {
+	s, _ := v.(string)
+	return strings.EqualFold(s, "auto") || strings.EqualFold(s, "default")
+}
+
+// Drafting returns what a launch command says about speculative decoding on this engine, and which setting says so.
+// The engine file decides which of its settings turn drafting on (implies) and what happens without any (drafting).
+// known is false when the command leaves it open.
+func Drafting(cmdline string, spec EngineFlagSpec) (on, known bool, why string) {
+	if strings.TrimSpace(cmdline) == "" {
+		return false, false, ""
+	}
+	f, extra := Normalize(cmdline, spec)
+	on, known, why = DraftingSettings(f, extra, spec)
+	if on || !known {
+		return on, known, why
+	}
+	for _, t := range Tokenize(cmdline) {
+		name, _, _ := strings.Cut(t, "=")
+		if slices.Contains(spec.Drafting.HiddenBy, name) {
+			return false, false, name
+		}
+	}
+	return on, known, why
+}
+
+// DraftingSettings is Drafting for settings that are already normalized (engine.flags and engine.flags_extra of a run).
+// Settings that were unknown when the run was made are read again with today's engine file.
+func DraftingSettings(f, extra map[string]any, spec EngineFlagSpec) (on, known bool, why string) {
+	all := map[string]any{}
+	for k, v := range extra {
+		if key := cmp.Or(spec.FlagMap["--"+k], spec.FlagMap["-"+k]); key != "" {
+			all[key] = v
+		}
+	}
+	for k, v := range f {
+		all[k] = v
+	}
+	for _, from := range slices.Sorted(maps.Keys(spec.Implies)) {
+		v, ok := all[from]
+		if spec.Implies[from] == "spec_decoding" && ok && !isOff(v) && !isAuto(v) && all["spec_decoding"] != false {
+			return true, true, from
+		}
+	}
+	if all["spec_decoding"] == true {
+		return true, true, "spec_decoding"
+	}
+	for _, set := range spec.Drafting.OffWhen {
+		if len(set) > 0 && !slices.ContainsFunc(set, func(k string) bool { v, ok := all[k]; return !ok || !isOff(v) }) {
+			return false, true, strings.Join(set, ", ")
+		}
+	}
+	return false, spec.Drafting.Default == "off", ""
 }

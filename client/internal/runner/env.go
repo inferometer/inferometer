@@ -81,7 +81,8 @@ type Env struct {
 	repStart func(rep int)        // called before each repetition of a perf item
 	sweepEnd error                // why the depth sweep must end after the current depth
 
-	busy *busyAdapter
+	busy   *busyAdapter
+	engine adapters.Adapter // the adapter itself, for questions that are not requests
 
 	phase string
 	seq   atomic.Int64
@@ -151,7 +152,12 @@ const CacheBusterNonce = cacheBusterNonce
 
 // Send issues a built prompt as a fixed-length generation.
 func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
-	req := prompt.Request(e.Adapter, text, gen)
+	res, err := e.sendUncached(ctx, prompt.Request(e.Adapter, text, gen))
+	return res, est, err
+}
+
+// sendUncached sends one speed request whose prompt must not come from a cache (BENCHMARK_SPEC §5).
+func (e *Env) sendUncached(ctx context.Context, req adapters.GenRequest) (adapters.GenResult, error) {
 	req.NoCache = true
 	req.CacheSalt = fmt.Sprintf("%s-%d", e.RunID, e.seq.Add(1)) // unique per request: prefix caches must miss (SPEC §5)
 	e.initCachePolicy()
@@ -183,12 +189,12 @@ func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.Gen
 		fl.finish()
 	}
 	if err != nil {
-		return res, est, err
+		return res, err
 	}
 	if e.Tele != nil {
 		e.Tele.SetTokens(e.phase, completionTokens(res))
 	}
-	return res, est, nil
+	return res, nil
 }
 
 // sleep waits d on the run clock's time base.

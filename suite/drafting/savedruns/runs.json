@@ -1,0 +1,485 @@
+[
+ {
+  "engine": "basalt",
+  "command": "",
+  "recorded": false,
+  "runs": 3,
+  "state": "unknown"
+ },
+ {
+  "engine": "koboldcpp",
+  "command": "koboldcpp-linux-x64 --model x --port x --contextsize x --gpulayers x --flashattention --jinja --usecuda --skiplauncher --quiet",
+  "recorded": false,
+  "runs": 31,
+  "state": "off"
+ },
+ {
+  "engine": "koboldcpp",
+  "command": "koboldcpp-linux-x64 --model x --port x --contextsize x --gpulayers x --flashattention --usecuda --skiplauncher --quiet",
+  "recorded": false,
+  "runs": 12,
+  "state": "off"
+ },
+ {
+  "engine": "koboldcpp",
+  "command": "koboldcpp-nocuda.exe --model x --port x --contextsize x --gpulayers x --flashattention --jinja --usevulkan --skiplauncher --quiet",
+  "recorded": false,
+  "runs": 2,
+  "state": "off"
+ },
+ {
+  "engine": "koboldcpp",
+  "command": "koboldcpp-nocuda.exe --model x --port x --contextsize x --gpulayers x --flashattention --usevulkan --skiplauncher --quiet --jinja",
+  "recorded": false,
+  "runs": 1,
+  "state": "off"
+ },
+ {
+  "engine": "koboldcpp",
+  "command": "koboldcpp-nocuda.exe --model x --port x --contextsize x --gpulayers x --flashattention --usevulkan --skiplauncher --quiet",
+  "recorded": false,
+  "runs": 20,
+  "state": "off"
+ },
+ {
+  "engine": "llama.cpp",
+  "command": "",
+  "recorded": false,
+  "runs": 52,
+  "state": "unknown"
+ },
+ {
+  "engine": "llama.cpp",
+  "command": "llama-server -m x -c x --fit x --lazy-mode x --jinja --reasoning x --allow-overcommit",
+  "recorded": false,
+  "runs": 5,
+  "state": "off"
+ },
+ {
+  "engine": "llama.cpp",
+  "command": "llama-server -m x -c x --fit x --lazy-mode x --jinja --reasoning x",
+  "recorded": false,
+  "runs": 16,
+  "state": "off"
+ },
+ {
+  "engine": "llama.cpp",
+  "command": "llama-server -m x -fit x -fa x -c x --port x --device x",
+  "recorded": false,
+  "runs": 55,
+  "state": "off"
+ },
+ {
+  "engine": "llama.cpp",
+  "command": "llama-server -m x -fit x -fa x -c x --port x",
+  "recorded": false,
+  "runs": 84,
+  "state": "off"
+ },
+ {
+  "engine": "llama.cpp",
+  "command": "llama-server.exe -m x -fit x -fa x -c x --port x",
+  "recorded": false,
+  "runs": 25,
+  "state": "off"
+ },
+ {
+  "engine": "llamacpp-prism",
+  "command": "llama-server -m x -fit x -fa x -c x --port x --min-p x --jinja",
+  "recorded": false,
+  "runs": 23,
+  "state": "off"
+ },
+ {
+  "engine": "llamacpp-prism",
+  "command": "llama-server.exe -m x -fit x -fa x -c x --port x --min-p x --jinja",
+  "recorded": false,
+  "runs": 10,
+  "state": "off"
+ },
+ {
+  "engine": "llamafile",
+  "command": "llamafile-0.10.6 --server --gpu x -m x --host x --port x -c x -ngl x",
+  "recorded": false,
+  "runs": 12,
+  "state": "off"
+ },
+ {
+  "engine": "llamafile",
+  "command": "llamafile-{version} --server --gpu x -m x --host x --port x -c x -ngl x",
+  "recorded": false,
+  "runs": 29,
+  "state": "off"
+ },
+ {
+  "engine": "merlin",
+  "command": "",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "merlin",
+  "command": "",
+  "recorded": true,
+  "runs": 2,
+  "state": "on"
+ },
+ {
+  "engine": "ollama",
+  "command": "ollama serve",
+  "recorded": false,
+  "runs": 49,
+  "state": "unknown"
+ },
+ {
+  "engine": "ollama",
+  "command": "ollama.exe serve",
+  "recorded": false,
+  "runs": 9,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "",
+  "recorded": false,
+  "runs": 10,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --max-context x --attn-requant x --loop-bf16 --tail-skip x --no-draft --prompt-int8 --prompt-cache x --conversation-cache-slots x",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --max-context x --attn-requant x --loop-bf16 --tail-skip x --no-draft --prompt-int8 --prompt-cache x",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --max-context x --attn-requant x --loop-bf16 --tail-skip x --no-draft",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --max-context x --no-draft --prompt-cache x --conversation-cache-slots x",
+  "recorded": false,
+  "runs": 8,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --max-context x --no-draft",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --max-context x --threads x --prompt-cache x --conversation-cache-slots x --expert-gpu x --expert-gpu-reserve-mib x --expert-profile x --pin-workers x --expert-swaps x",
+  "recorded": false,
+  "runs": 4,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --shard x --max-context x --kv-whole --kv x --threads x --prompt-cache x --conversation-cache-slots x --expert-profile x --pin-workers x --expert-swaps x --layer-split x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x --shard x --max-context x --threads x --prompt-cache x --conversation-cache-slots x --expert-gpu x --expert-gpu-reserve-mib x --expert-profile x --pin-workers x --expert-swaps x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x x --max-context x --threads x --prompt-cache x --conversation-cache-slots x --expert-gpu x",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly --serve --model x x --max-context x --threads x --prompt-cache x --conversation-cache-slots x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly.exe --serve --model x --max-context x --expert-profile x --conversation-cache-mib x --conversation-cache-slots x --kv-whole --vram-reserve-mib x --threads x --ram-experts-mib -1 --prompt-cache x --prompt-cache-every x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly.exe --serve --model x --max-context x --expert-profile x --conversation-cache-mib x --kv-whole --vram-reserve-mib x --threads x --ram-experts-mib -1 --prompt-cache x --prompt-cache-every x",
+  "recorded": false,
+  "runs": 3,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly.exe --serve --model x --max-context x --expert-profile x --conversation-cache-mib x --kv-whole --vram-reserve-mib x --threads x --ram-experts-mib -1",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "strata-poly.exe --serve --model x --max-context x --threads x --ram-experts-mib -1 --vram-reserve-mib x --conversation-cache-min-free-mib x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "polystrata",
+  "command": "{exe} --engine x --model x --port x --ctx x",
+  "recorded": false,
+  "runs": 22,
+  "state": "unknown"
+ },
+ {
+  "engine": "pxa",
+  "command": "llama-server -m x --host x --port x -ngl x -sm x -c x -np x -fa x --cont-batching -b x -ub x -ot x --spec-type mtp:n_max=2,p_min=0.6 --cache-ram x --jinja",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "",
+  "recorded": false,
+  "runs": 7,
+  "state": "unknown"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata serve --model x --gpu --arena --device x --split x --ctx x --kv x --parallel x --addr x --no-webui --prompt-cache x --cache-ram x",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata serve --model x --gpu --arena --device x --split x --ctx x --kv x --parallel x --addr x --no-webui --prompt-cache x --cache-ram x",
+  "recorded": true,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata-linux-x86_64 serve --model x --gpu --ctx x --addr x --cache-ram x",
+  "recorded": false,
+  "runs": 108,
+  "state": "unknown"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata-linux-x86_64 serve --model x --gpu --ctx x --addr x",
+  "recorded": false,
+  "runs": 6,
+  "state": "unknown"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata-windows-x86_64.exe serve --model x --gpu --ctx x --addr x --cache-ram x",
+  "recorded": false,
+  "runs": 12,
+  "state": "unknown"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata-windows-x86_64.exe serve --model x --gpu --ctx x --addr x",
+  "recorded": false,
+  "runs": 3,
+  "state": "unknown"
+ },
+ {
+  "engine": "rustingstrata",
+  "command": "rustingstrata.exe serve --model x --gpu --backend x --ctx x --kv x --threads x --mtp 1 --cache-ram x --usage-log x --no-webui --addr x",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "sglang",
+  "command": "",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "sglang",
+  "command": "docker run --rm --init --name x -p x -v x --gpus x x x -m x --model-path x --host x --port x --context-length x",
+  "recorded": false,
+  "runs": 2,
+  "state": "off"
+ },
+ {
+  "engine": "strata",
+  "command": "",
+  "recorded": false,
+  "runs": 7,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata --serve --native x --max-context x --prefill x --mtp 2",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata --serve --pack x --native x --native-dense-gguf x --ple-gguf x --expert-profile x --spec 2 --expert-cache x --kv x --prefill x --max-context x --vram-reserve-mib x --vision --conversation-cache-slots x --prompt-cache x --batch x",
+  "recorded": true,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata --serve --pack x --native x --ple-gguf x --expert-profile x --expert-cache x --prefill x --spec 4 --max-context x --kv x --prompt-cache x --conversation-cache-slots x --layer-split x",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata launch --family x --model x --context x --vision x --tune x --access x --port x --set STRATA_Q4_NO_CHUNK=x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata launch --family x --model x --context x --vision x --tune x --access x --port x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata launch --family x --model x --context x --vision x --tune x --ple x --access x --port x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata-inkling --serve --native x --max-context x",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata-serve --engine x --model x --port x --ctx x",
+  "recorded": false,
+  "runs": 2,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata-serve-rocm --engine x --model x --port x --ctx x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata-vision --mmproj x --model x --threads x --max-tokens x",
+  "recorded": false,
+  "runs": 1,
+  "state": "unknown"
+ },
+ {
+  "engine": "strata",
+  "command": "strata-vision --mmproj x --model x --threads x --max-tokens x",
+  "recorded": true,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata.exe --serve --pack x --mmap-experts --resident-budget-gib x --prefill x --spec 4 --suffix-draft 3 --vram-reserve-mib x",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata.exe --serve --pack x --native x --native-dense-gguf x --ple-gguf x --expert-profile x --expert-cache x --prefill x --vram-reserve-mib x --kv x --max-context x --spec 3 --spec-min-p 0.5 --mtp mtp-rt-blk40 --conversation-cache-min-free-mib x",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata.exe --serve --pack x --native x --ple-gguf x --expert-profile x --expert-cache x --spec 4 --prefill x --kv x --max-context x --vram-reserve-mib x --prompt-cache x --conversation-cache-slots x",
+  "recorded": false,
+  "runs": 3,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "strata.exe --serve --pack x --ple-io x --resident-budget-gib x --mmap-experts --prefill x --spec 4 --suffix-draft 3 --vram-reserve-mib x",
+  "recorded": false,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "strata",
+  "command": "{exe} --engine x --model x --port x --ctx x",
+  "recorded": false,
+  "runs": 22,
+  "state": "unknown"
+ },
+ {
+  "engine": "tegel",
+  "command": "basalt serve --model x --alias x --host x --port x --gpu x --max-context x --gpu-mode x --mtp Qwen4-35B-A3B-UD-IQ4_XS-MTP-Q5_K.basalt",
+  "recorded": true,
+  "runs": 1,
+  "state": "on"
+ },
+ {
+  "engine": "tegel",
+  "command": "basalt serve --model x --alias x --host x --port x --gpu x --max-context x --mtp Qwen4-35B-A3B-UD-IQ4_XS-MTP-Q5_K.basalt",
+  "recorded": true,
+  "runs": 2,
+  "state": "on"
+ },
+ {
+  "engine": "vllm",
+  "command": "docker run --rm --init --name x -p x -v x --gpus x x --model x --host x --port x --max-model-len x",
+  "recorded": false,
+  "runs": 2,
+  "state": "off"
+ },
+ {
+  "engine": "vllm",
+  "command": "vllm serve x --dtype x --max-model-len x --gpu-memory-utilization x x x",
+  "recorded": false,
+  "runs": 1,
+  "state": "off"
+ }
+]

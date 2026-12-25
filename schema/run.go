@@ -91,6 +91,9 @@ const (
 	// SkipDepthNotReached marks a depth whose request finished but whose prompt the engine did not process in
 	// full (it reported fewer prompt tokens than were sent, or none), so there is no measurement at that depth.
 	SkipDepthNotReached = "depth_not_reached"
+	// SkipTooShort and SkipThinking mark a kind of text (Run.TextSpeed) whose reply could not be used.
+	SkipTooShort = "too_short"
+	SkipThinking = "thinking"
 )
 
 // Failure classes (BENCHMARK_SPEC §11).
@@ -148,6 +151,9 @@ type Run struct {
 	Tasks     *Tasks           `json:"tasks,omitempty"`
 	// Accuracy is the P8 distributable qbench accuracy phase (BENCHMARK_SPEC §8.5), present in full runs.
 	Accuracy *Accuracy `json:"accuracy,omitempty"`
+	// TextSpeed is the decode speed of three fixed replies, one per kind of text (suite 2.0, BENCHMARK_SPEC §6.7).
+	// Always in full runs; in standard runs only when the engine drafts. The replies themselves are not recorded.
+	TextSpeed []TextSpeed `json:"text_speed,omitempty"`
 	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
 	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
@@ -377,9 +383,9 @@ type EngineInfo struct {
 	// does not change schema_version or suite_version.
 	ReleaseDate string `json:"release_date,omitempty"`
 	Backend     string `json:"backend,omitempty"` // cuda, rocm, vulkan, metal, sycl, cpu
-	// BackendSource records how Backend was determined: probe (engine API), libs (ggml-<backend>
-	// libraries next to the serving executable; the default path reads their names, identity and git
-	// stay behind --inspect-process), flag (--engine-backend or the launch command), user (typed in
+	// BackendSource records how Backend was determined: probe (engine API), libs (names of the
+	// ggml-<backend> libraries next to the serving executable, read only with the user's permission or for an
+	// engine that compare started), flag (--engine-backend or the launch command), user (typed in
 	// the confirm step) or manifest (compare: the launched entry's declared backend). Empty when Backend
 	// is empty or the run predates this field.
 	BackendSource string        `json:"backend_source,omitempty"`
@@ -395,12 +401,15 @@ type EngineInfo struct {
 	// Empty means every detected GPU, the historical assumption; set it when a multi-GPU machine runs a
 	// single-card engine, so the run is not grouped with (or given the summed VRAM of) cards it never touched.
 	// Additive metadata: it does not change schema_version or suite_version.
-	GPUsUsed         []int          `json:"gpus_used,omitempty"`
-	LaunchCmdRaw     string         `json:"launch_cmd_raw,omitempty"`
-	Flags            map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
-	FlagsExtra       map[string]any `json:"flags_extra,omitempty"` // unknown flags
-	SpecDecoding     bool           `json:"spec_decoding"`
-	LogprobSemantics string         `json:"logprob_semantics,omitempty"` // raw | post_sampling | unknown
+	GPUsUsed     []int          `json:"gpus_used,omitempty"`
+	LaunchCmdRaw string         `json:"launch_cmd_raw,omitempty"`
+	Flags        map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
+	FlagsExtra   map[string]any `json:"flags_extra,omitempty"` // unknown flags
+	SpecDecoding bool           `json:"spec_decoding"`
+	// Drafting is how the client knows whether the engine drafted. Readers must not use it in place of SpecDecoding, which
+	// is the answer; package suite/drafting has the one rule that turns evidence into that answer.
+	Drafting         *Drafting `json:"drafting,omitempty"`
+	LogprobSemantics string    `json:"logprob_semantics,omitempty"` // raw | post_sampling | unknown
 	// Runtimes the engine itself uses (vs Hardware.Runtimes = what the system/driver supports), e.g.
 	// cuda_runtime "12.9.79", cublas "12.9.1.4", hip "6.4.1". From --engine-runtime or opt-in process inspection.
 	Runtimes map[string]string `json:"runtimes,omitempty"`
@@ -416,6 +425,44 @@ type EngineInfo struct {
 	// SourceDirty: the build tree had uncommitted changes (only known when auto-detected).
 	SourceDirty bool `json:"source_dirty,omitempty"`
 }
+
+// Drafting is the evidence about speculative decoding in one run.
+type Drafting struct {
+	State string `json:"state"`        // on | off | unknown
+	By    string `json:"by,omitempty"` // counts | engine | command, what settled it; empty when unknown
+	// Reported is what the engine's own API or /benchinfo says; absent when it says nothing.
+	Reported *bool `json:"reported,omitempty"`
+	// Counts adds up the draft counts of every reply that had them, also when they are 0; absent when none had.
+	Counts *DraftCounts `json:"counts,omitempty"`
+	// Suspected is set when drafting is not known and the decode speed followed the kind of text, as it does with
+	// drafting. It is a hint for readers and never makes a run count as drafting.
+	Suspected *DraftingSuspicion `json:"suspected,omitempty"`
+}
+
+// DraftingSuspicion is what was seen: the same direction of speeds in the task answers and in the fixed test.
+type DraftingSuspicion struct {
+	Tasks SpeedGap `json:"tasks"` // fastest and slowest task family, at the same number of replies at once
+	Texts SpeedGap `json:"texts"` // fastest and slowest kind of text in the fixed test
+}
+
+// SpeedGap is the decode speed, in tokens per second, of the fastest and the slowest kind of text.
+type SpeedGap struct {
+	Fast   string  `json:"fast"`
+	FastTG float64 `json:"fast_tg"`
+	Slow   string  `json:"slow"`
+	SlowTG float64 `json:"slow_tg"`
+}
+
+// Values of Drafting.State and Drafting.By.
+const (
+	DraftingOn      = "on"
+	DraftingOff     = "off"
+	DraftingUnknown = "unknown"
+
+	DraftingByCounts  = "counts"  // the engine counted drafted tokens in its replies
+	DraftingByEngine  = "engine"  // its API or /benchinfo says so
+	DraftingByCommand = "command" // its launch command, together with what the engine does by default
+)
 
 // Values of EngineInfo.BackendSource.
 const (
@@ -636,6 +683,54 @@ type PrefillInterval struct {
 	Seconds    float64 `json:"seconds"`
 	PP         float64 `json:"pp"`
 }
+
+// TextSpeed is the decode speed of the fixed reply of one kind of text. Drafting engines guess the next tokens, so
+// their speed depends on how predictable the text is.
+type TextSpeed struct {
+	Kind         string `json:"kind"` // prose | code | json
+	PromptTokens int    `json:"prompt_tokens"`
+	GenTokens    int    `json:"gen_tokens"`
+	Reps         []Rep  `json:"reps"`
+	TG           *Stat  `json:"tg"`
+	TimingSource string `json:"timing_source"` // native | client
+	// Draft is absent when the engine reports no drafting counts, which does not mean that it did not draft.
+	Draft *DraftCounts `json:"draft,omitempty"`
+	// The cache and foreign-traffic checks of PerfResult, with the same meaning.
+	CachedTokens       *int   `json:"cached_tokens,omitempty"`
+	CacheHit           *bool  `json:"cache_hit,omitempty"`
+	Contaminated       bool   `json:"contaminated,omitempty"`
+	ContaminationCheck string `json:"contamination_check,omitempty"`
+	// Skipped is why there is no speed. "too_short": the model stopped before MinTimedTokens. "thinking": it wrote
+	// reasoning first although thinking was off, so the tokens are not this kind of text.
+	Skipped *string `json:"skipped"`
+}
+
+// Kinds of text (TextSpeed.Kind).
+const (
+	TextProse = "prose"
+	TextCode  = "code"
+	TextJSON  = "json"
+)
+
+// DraftCounts are the engine's own speculative decoding counts for one reply.
+type DraftCounts struct {
+	Offered  int `json:"offered"`  // tokens the drafter proposed
+	Accepted int `json:"accepted"` // of those, tokens the model kept
+}
+
+// ReplyTiming is how fast one reply was written, from its first token to its last on the client's clock. The speed is
+// (gen_tokens - 1) / decode_ms. Replies under MinTimedTokens have none: they are too short to time (§6.7).
+type ReplyTiming struct {
+	GenTokens int     `json:"gen_tokens"` // as counted by the engine, never estimated
+	DecodeMs  float64 `json:"decode_ms"`
+	// InFlight is the most requests the client had open at once while this one ran. Above 1 the replies shared the
+	// engine, so the speed is not comparable with a single-stream decode speed.
+	InFlight int          `json:"in_flight"`
+	Draft    *DraftCounts `json:"draft,omitempty"`
+}
+
+// MinTimedTokens is the shortest reply whose decode speed is recorded (BENCHMARK_SPEC §6.7 has the measurements).
+const MinTimedTokens = 64
 
 // Pctl is a percentile value with its validity and 95% bootstrap interval (BENCHMARK_SPEC §6.6).
 // Valid is false ("low confidence") when fewer than 10 samples lie beyond the percentile.
@@ -860,6 +955,9 @@ type TaskItem struct {
 	ReasoningTokens int    `json:"reasoning_tokens,omitempty"`
 
 	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3). All optional. ----
+
+	// Timing is how fast the reply was written (suite 2.0, BENCHMARK_SPEC §6.7). Absent when it could not be timed.
+	Timing *ReplyTiming `json:"timing,omitempty"`
 
 	// Errored marks a harness error (HTTP error, timeout, truncated stream) or an item that the served context cannot
 	// hold: the item is excluded from N and counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short

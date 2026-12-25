@@ -13,6 +13,10 @@ binaries: ["vllm", "serve", "python", "python3"]
 positional_model: true
 bool_style: "argparse BooleanOptionalAction: --enable-prefix-caching / --no-enable-prefix-caching; value form --flag=true also accepted"
 flag_map:
+  "-sc": "speculative_config"
+  "--spec-method": "spec_method"
+  "--spec-model": "draft_model"
+  "--spec-tokens": "draft_max"
   "--model": "model_file"
   "--tensor-parallel-size": "tensor_parallel"
   "-tp": "tensor_parallel"
@@ -43,8 +47,10 @@ negations:
   "--no-enable-prefix-caching": "prefix_caching"
   "--no-enable-chunked-prefill": "chunked_prefill"
 fixed: {}
-value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", gpu_memory_utilization: "float", dtype: "string", draft_model: "path", speculative_config: "string", enforce_eager: "bool", max_num_batched_tokens: "int", chunked_prefill: "bool", data_parallel: "int", enable_expert_parallel: "bool", cpu_offload_gb: "float", attention_backend: "string", block_size: "int", swap_space: "float", num_gpu_blocks_override: "int", seed: "int", chat_template: "path"}
+value_types: {model_file: "path", tensor_parallel: "int", pipeline_parallel: "int", quantization: "string", kv_cache_dtype: "string", max_num_seqs: "int", prefix_caching: "bool", ctx_size: "int", gpu_memory_utilization: "float", dtype: "string", draft_model: "path", speculative_config: "string", enforce_eager: "bool", max_num_batched_tokens: "int", chunked_prefill: "bool", data_parallel: "int", enable_expert_parallel: "bool", cpu_offload_gb: "float", attention_backend: "string", block_size: "int", swap_space: "float", num_gpu_blocks_override: "int", seed: "int", chat_template: "path", spec_method: "string", draft_max: "int"}
 repeatable: []
 ignore: ["--host", "--port", "--api-key", "--ssl-keyfile", "--ssl-certfile", "--served-model-name", "--chat-template", "--uds"]
 env_map: {"VLLM_ATTENTION_BACKEND": "attention_backend"}
-implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding"}
+implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding", spec_method: "spec_decoding", draft_max: "spec_decoding"}
+# A checkpoint in the "speculators" format turns drafting on without a flag; the /metrics counters then show it.
+drafting: {default: "off", hidden_by: ["--config"], source: "vllm-project/vllm 489ff47 vllm/engine/arg_utils.py, vllm/v1/metrics/spec_decode.py"}

@@ -165,7 +165,7 @@ func (e *Env) TimeLeft() (left time.Duration, ok bool) {
 		}
 	}
 	used := left
-	if e.phase == P3b || e.phase == P7 {
+	if e.phase == P3b || e.phase == P3c || e.phase == P7b || e.phase == P7 {
 		used = 0
 	}
 	later, ok := e.laterTimes(used)

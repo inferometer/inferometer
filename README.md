@@ -57,6 +57,11 @@ shown separately instead of being mixed into upstream.
   reduced to the file name. The server applies the same rules again (`schema/redact`).
 - Model answers are uploaded as the model wrote them, because the server grades them again. Only your API key, home
   directory and host name are removed from them.
+- The values of prompt flags (such as `--system-prompt`) are removed from the launch command, and so is every host name of a list.
+- The client can't tell a private Hugging Face repository from a public one. If it knows the name only from your local cache folder, it asks
+  before including it, and `--yes` leaves it out. A repository or file name that you typed in the launch command is kept: check the preview.
+- Without your permission, the client doesn't look up the engine's process and doesn't read the names of files next to it
+  (see [below](#looking-at-the-engines-process-is-opt-in)).
 - `run`, `upload` and `pelican` show the same preview and ask before they upload, unless you pass `--yes`.
 - `inferometer delete <id>` fully deletes a run within 24 h. After that, deletion strips everything identifying, and the anonymous
   numbers stay in the aggregates, marked as withdrawn.
@@ -66,10 +71,23 @@ If the engine runs on another machine (a server, cloud GPU, or SSH tunnel), say 
 This machine's hardware is then **not** attached. Run `inferometer detect --json > hw.json` on the engine host and pass
 `--hardware hw.json` so the run counts in the hardware rankings.
 
-### Process inspection is opt-in
+### Looking at the engine's process is opt-in
 For a local engine, the client can identify the engine (for example, PolyStrata reports itself as "strata" over HTTP) and its
 fork, branch and tag by looking at the process serving the port and the git checkout it runs from. It only does this if you say
 yes or pass `--inspect-process`. It is read-only, and everything it finds appears in the upload preview.
+
+A run is ranked only when its backend (CUDA, ROCm, Vulkan, Metal, SYCL or CPU) is known. Some engines, such as llama.cpp, don't report
+it. The client then asks whether it may look up the program behind the port, its start command and the file names in its folder. If you
+say no, it looks at nothing and lets you choose the backend yourself. If you skip that too, it tells you before the test that the run
+won't be ranked; you can still upload it. With `--yes`, or without a terminal, it never looks and never asks: name the backend with
+`--engine-backend`, or allow the lookup with `--inspect-process`. `pelican --upload` works the same way. `compare` starts the engines
+itself, so it doesn't ask.
+
+### Code written by the model
+The `full` profile has 174 coding tasks. To score them, the client runs Python code that the model wrote **on your PC**. It asks first,
+and `--yes` does not answer that question; use `--run-model-code` to allow it without the question. Each program gets an empty
+temporary folder, none of your environment variables, and limits on time and memory. That limits accidents, but it is not a sandbox:
+the code could still read your files or use the network. Without a yes the tasks are skipped, not counted as wrong.
 
 ## Verifying releases
 Builds are reproducible, and `checksums.txt` is signed with Sigstore by the release workflow:

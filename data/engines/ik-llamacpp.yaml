@@ -14,6 +14,7 @@ binaries: ["llama-server", "llama-cli"]
 positional_model: false
 bool_style: "Mixed: -fa takes on|off|auto in current builds (older builds: bare -fa = on); --mmap/--no-mmap pairs; bare flags like --mlock, --jinja, --cpu-moe = true"
 flag_map:
+  "--spec-type": "spec_type"
   "-m": "model_file"
   "--model": "model_file"
   "-hf": "model_file"
@@ -99,8 +100,9 @@ negations:
   "-no-fmoe": "fused_moe"
   "--no-fused-moe": "fused_moe"
 fixed: {}
-value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool", fused_moe: "bool", run_time_repack: "bool", mla: "int", attn_max_batch: "int", smart_expert_reduction: "string", grouped_expert_routing: "bool", lora: "path", mmproj: "path", chat_template: "path"}
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool", fused_moe: "bool", run_time_repack: "bool", mla: "int", attn_max_batch: "int", smart_expert_reduction: "string", grouped_expert_routing: "bool", lora: "path", mmproj: "path", chat_template: "path", spec_type: "string"}
 repeatable: ["override_tensor"]
 ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-key-file", "--ssl-cert-file", "--path", "--api-prefix", "-a", "--alias", "--log-file", "--slot-save-path", "--chat-template-file", "--lora", "--mmproj", "-mm"]
 env_map: {"LLAMA_ARG_N_GPU_LAYERS": "gpu_layers", "LLAMA_ARG_CTX_SIZE": "ctx_size", "LLAMA_ARG_FLASH_ATTN": "flash_attn", "LLAMA_ARG_THREADS": "threads", "LLAMA_ARG_BATCH": "batch", "LLAMA_ARG_UBATCH": "ubatch", "LLAMA_ARG_N_PARALLEL": "parallel", "LLAMA_ARG_MODEL": "model_file"}
-implies: {draft_model: "spec_decoding", lookup_cache: "spec_decoding"}
+implies: {draft_model: "spec_decoding", spec_type: "spec_decoding"}
+drafting: {default: "off", source: "ikawrakow/ik_llama.cpp 0a394f9 common/common.cpp; it reports nothing but draft_n in the timings, and only after drafting"}

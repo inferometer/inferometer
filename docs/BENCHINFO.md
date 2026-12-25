@@ -81,7 +81,8 @@ versioned with the document.
 
 All objects are optional; absent means unknown, never a guessed default. So
 send `false` and `0` when you know them: `"spec_decoding": false` says drafting
-is off, a missing field says nobody knows.
+is off, every kind of it, also drafts from repeated text; a missing field says
+nobody knows.
 Unknown enum values are allowed and treated as opaque strings.
 
 ### `engine`

@@ -131,6 +131,8 @@ settings:
   draft_p_min: {label: "Draft confidence limit", group: drafting}
   draft_gpu_layers: {label: "Draft model GPU layers", group: drafting}
   mtp: {label: "MTP draft head", group: drafting}
+  lookup: {label: "Drafts from repeated text", group: drafting}
+  auto_spec: {label: "Automatic drafting", group: drafting}
   suffix_draft: {label: "Suffix draft", group: drafting}
   lookup_cache: {label: "Lookup cache", group: drafting}
 

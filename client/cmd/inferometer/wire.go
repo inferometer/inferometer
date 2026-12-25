@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"sort"
@@ -29,7 +30,7 @@ var lastHardware schema.Hardware
 
 func init() {
 	detectAdapter = func(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
-		hc := engineHTTPClient()
+		hc := engineHTTPClient(endpoint)
 		if f, ok := adapterFactory(want); ok {
 			return f(strings.TrimRight(endpoint, "/"), model, hc), nil
 		}
@@ -100,18 +101,24 @@ func parseEngineFlags(a adapters.Adapter, name, cmd string) (map[string]any, map
 }
 
 // authTransport adds a bearer API key (run --engine-api-key, INFEROMETER_ENGINE_API_KEY or its older
-// alias INFEROMETER_API_KEY) to engine requests.
+// alias INFEROMETER_API_KEY) to requests to the engine's own address. A redirect to another host does not get the key.
 type authTransport struct {
 	key  string
+	to   *url.URL // the endpoint
 	base http.RoundTripper
 }
 
 func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	if r.Header.Get("Authorization") == "" {
+	if r.Header.Get("Authorization") == "" && t.sameHost(r.URL) {
+		r = r.Clone(r.Context())
 		r.Header.Set("Authorization", "Bearer "+t.key)
 	}
 	return t.base.RoundTrip(r)
+}
+
+// sameHost reports whether u is on the endpoint's host and port, and not on plain HTTP when the endpoint uses HTTPS.
+func (t authTransport) sameHost(u *url.URL) bool {
+	return t.to != nil && strings.EqualFold(u.Host, t.to.Host) && (u.Scheme == t.to.Scheme || u.Scheme == "https")
 }
 
 var apiKey string
@@ -134,14 +141,19 @@ func init() {
 	rootCmd.SilenceUsage = true // runtime errors should not dump usage
 }
 
-func engineHTTPClient() *http.Client {
+// engineHTTPClient is the client for the engine at endpoint; the API key goes nowhere else.
+func engineHTTPClient(endpoint string) *http.Client {
 	if apiKey == "" {
 		apiKey = engineAPIKeyEnv()
 	}
 	if apiKey == "" {
 		return &http.Client{}
 	}
-	return &http.Client{Transport: authTransport{key: apiKey, base: http.DefaultTransport}}
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		u = nil
+	}
+	return &http.Client{Transport: authTransport{key: apiKey, to: u, base: http.DefaultTransport}}
 }
 
 // upstreamRepo returns the catalog repo URL for an engine name (e.g. "llama.cpp" -> ggml-org/llama.cpp).
@@ -160,7 +172,7 @@ func upstreamRepo(engine string) string {
 }
 
 // enginePID is the local engine process (0 if unknown), set by run for telemetry RSS/CPU. Compare mode
-// knows it from the process it launched; a plain run learns it only with --inspect-process.
+// knows it from the process it launched; a plain run learns it only with the user's permission.
 var enginePID int32
 
 // engineRoots are the engine processes whose compute work is not "other GPU work". They are set when

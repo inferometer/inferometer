@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/inferometer/inferometer/client/internal/gguf"
@@ -117,6 +119,87 @@ func (a *declarative) fetch(ctx context.Context, p string, liveness bool) (any, 
 	var v any
 	err := a.getJSON(ctx, p, &v)
 	return v, err
+}
+
+// fetchSource gets one probe source.
+func (a *declarative) fetchSource(ctx context.Context, s data.APISource) (any, error) {
+	if s.Format != "prometheus" {
+		return a.fetch(ctx, s.Get, s.LivenessKey != "")
+	}
+	pm, err := fetchProm(ctx, &a.base)
+	if err != nil {
+		return nil, err
+	}
+	values, labels := map[string]any{}, map[string]any{}
+	for k, v := range pm.Values {
+		values[k] = v
+	}
+	for k, ls := range pm.Labels {
+		m := map[string]any{}
+		for n, v := range ls {
+			m[n] = v
+		}
+		labels[k] = m
+	}
+	return map[string]any{"values": values, "labels": labels}, nil
+}
+
+// ReportsDrafting asks the engine again, with only the sources the answer is in.
+func (a *declarative) ReportsDrafting(ctx context.Context) *bool {
+	srcs := map[string]any{}
+	for _, s := range a.api.Probe.Sources {
+		if !slices.ContainsFunc(a.api.Probe.Fields.SpecDecoding, func(c data.APIExtract) bool { return c.From == s.Name }) {
+			continue
+		}
+		if root, err := a.fetchSource(ctx, s); err == nil {
+			srcs[s.Name] = root
+		}
+	}
+	return draftingFrom(srcs, a.api.Probe.Fields.SpecDecoding)
+}
+
+// draftingFrom reads what the engine says about drafting. A "no" counts only from a definite source.
+func draftingFrom(srcs map[string]any, cs []data.APIExtract) *bool {
+	yes, no := true, false
+	for _, c := range cs {
+		root, ok := srcs[c.From]
+		if !ok {
+			continue
+		}
+		if c.Gt != nil || len(c.Map) > 0 {
+			if v, ok := extractValue(srcs, c); ok && v != false {
+				return &yes
+			}
+			continue
+		}
+		v, ok := lookPath(root, c.Path)
+		switch {
+		case !ok:
+		case saysNo(v):
+			if c.Definite {
+				return &no
+			}
+		default:
+			return &yes
+		}
+	}
+	return nil
+}
+
+func saysNo(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !x
+	case float64:
+		return x == 0
+	case string:
+		return x == "" || strings.EqualFold(x, "none") || strings.EqualFold(x, "off") || strings.EqualFold(x, "false")
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
 }
 
 func (a *declarative) Detect(ctx context.Context) (int, error) {
@@ -242,7 +325,7 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 	srcs := map[string]any{}
 	raw := map[string]any{}
 	for _, s := range api.Probe.Sources {
-		root, err := a.fetch(ctx, s.Get, s.LivenessKey != "")
+		root, err := a.fetchSource(ctx, s)
 		if err != nil {
 			if s.LivenessKey != "" {
 				raw[s.LivenessKey] = err.Error()
@@ -322,8 +405,8 @@ func (a *declarative) Probe(ctx context.Context) (engineInfo, modelInfo, error) 
 	a.mu.Lock()
 	a.slots = ei.Slots
 	a.mu.Unlock()
-	if v, ok := first(f.SpecDecoding); ok {
-		ei.SpecDecoding, _ = v.(bool)
+	if r := draftingFrom(srcs, f.SpecDecoding); r != nil {
+		ei.SpecDecoding, ei.Drafting = *r, &schema.Drafting{Reported: r}
 	}
 	mi.Evidence.ServedIDs = served
 	modelPath := firstStr(f.ModelFile)
@@ -508,6 +591,11 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 					}
 				}
 			}
+			if raw, ok := obj["timings"]; ok && timings != "llama_cpp_timings" { // TabbyAPI: llama.cpp's names, only after drafting
+				if d := llamaDraft(raw); d != nil {
+					res.Draft = d
+				}
+			}
 			if chunkField == "" {
 				return
 			}
@@ -519,6 +607,9 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 					}
 					if c := llamaCacheN(raw); c != nil {
 						res.CachedTokens = c
+					}
+					if d := llamaDraft(raw); d != nil {
+						res.Draft = d
 					}
 				case "lmstudio_stats":
 					if nt := parseLMStudioStats(raw); nt != nil {
@@ -535,7 +626,7 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 		var perf koboldPerf
 		if a.getJSON(ctx, api.Timings.Endpoint, &perf) == nil {
 			if nt := perf.timings(res); nt != nil {
-				res.Native = nt
+				res.Native, res.Draft = nt, perf.draft()
 			}
 		}
 	}

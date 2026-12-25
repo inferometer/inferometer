@@ -14,6 +14,11 @@ binaries: ["llama-server", "llama-cli", "server"]
 positional_model: false
 bool_style: "Mixed: -fa takes on|off|auto in current builds (older builds: bare -fa = on); --mmap/--no-mmap pairs; bare flags like --mlock, --jinja, --cpu-moe = true"
 flag_map:
+  "--spec-draft-hf": "draft_model"
+  "-hfd": "draft_model"
+  "-hfrd": "draft_model"
+  "--hf-repo-draft": "draft_model"
+  "--spec": "spec_type"
   "-m": "model_file"
   "--model": "model_file"
   "-hf": "model_file"
@@ -105,12 +110,14 @@ negations:
   "--no-kv-offload": "kv_offload"
   "--no-warmup": "warmup"
   "-nocb": "cont_batching"
-fixed: {}
-value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", cache_ram: "int", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool", lora: "path", mmproj: "path", chat_template: "path", auto_fit: "bool", auto_fit_margin: "string", lazy_mode: "string", reasoning: "string", min_p: "float", kv_unified: "bool", swa_full: "bool", spec_type: "string"}
+fixed: {"--spec-default": "spec_type=ngram-mod", "--fim-qwen-7b-spec": "spec_type=draft-simple", "--fim-qwen-14b-spec": "spec_type=draft-simple"}
+value_types: {model_file: "path", gpu_layers: "int", ctx_size: "int", batch: "int", ubatch: "int", flash_attn: "bool", kv_cache_type_k: "string", kv_cache_type_v: "string", threads: "int", threads_batch: "int", numa: "string", mmap: "bool", mlock: "bool", override_tensor: "string", cpu_moe_offload: "bool", n_cpu_moe: "int", parallel: "int", split_mode: "string", tensor_split: "string", main_gpu: "int", device: "string", draft_model: "path", draft_gpu_layers: "int", draft_max: "int", draft_min: "int", draft_p_min: "float", cont_batching: "bool", jinja: "bool", cache_ram: "int", rope_scaling: "string", rope_freq_scale: "float", lookup_cache: "path", kv_offload: "bool", warmup: "bool", lora: "path", mmproj: "path", chat_template: "path", auto_fit: "bool", auto_fit_margin: "string", lazy_mode: "string", reasoning: "string", min_p: "float", kv_unified: "bool", swa_full: "bool", spec_type: "string", auto_spec: "bool"}
 repeatable: ["override_tensor"]
 ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-key-file", "--ssl-cert-file", "--path", "--api-prefix", "-a", "--alias", "--log-file", "--slot-save-path", "--chat-template-file", "--lora", "--mmproj", "-mm"]
-env_map: {"LLAMA_ARG_N_GPU_LAYERS": "gpu_layers", "LLAMA_ARG_CTX_SIZE": "ctx_size", "LLAMA_ARG_FLASH_ATTN": "flash_attn", "LLAMA_ARG_THREADS": "threads", "LLAMA_ARG_BATCH": "batch", "LLAMA_ARG_UBATCH": "ubatch", "LLAMA_ARG_N_PARALLEL": "parallel", "LLAMA_ARG_MODEL": "model_file"}
-implies: {draft_model: "spec_decoding", lookup_cache: "spec_decoding", spec_type: "spec_decoding"}
+env_map: {"LLAMA_ARG_N_GPU_LAYERS": "gpu_layers", "LLAMA_ARG_CTX_SIZE": "ctx_size", "LLAMA_ARG_FLASH_ATTN": "flash_attn", "LLAMA_ARG_THREADS": "threads", "LLAMA_ARG_BATCH": "batch", "LLAMA_ARG_UBATCH": "ubatch", "LLAMA_ARG_N_PARALLEL": "parallel", "LLAMA_ARG_MODEL": "model_file", "LLAMA_ARG_SPEC_TYPE": "spec_type", "LLAMA_ARG_SPEC_DRAFT_MODEL": "draft_model", "LLAMA_ARG_SPEC_DRAFT_HF_REPO": "draft_model", "PXA_AUTO_SPEC": "auto_spec", "PXA_ENHANCE": "auto_spec"}
+implies: {draft_model: "spec_decoding", spec_type: "spec_decoding"}
+# Since 5.1.0 it drafts by itself: MTP when the model has the layers, else n-grams.
+drafting: {default: "depends", off_when: [[spec_type], [auto_spec]], hidden_by: ["--models-preset", "--models-dir"], source: "pxa d83bd77 docs/FEATURES.md"}
 
 # Declarative client profile (see README.md "api:"). Verified against client testdata fixtures.
 api:
@@ -132,7 +139,9 @@ api:
       - {name: props, get: /props, required: true}
       - {name: models, get: /v1/models}
       - {name: health, get: /health, liveness_key: health_error}   # liveness only; failure is a warning
+      - {name: slots, get: /slots}   # on by default, off with --no-slots; only the field below is read
     fields:
+      spec_decoding: [{from: slots, path: "[0].speculative", definite: true}]   # true only when a drafter is loaded
       engine_name:
         - {value: "pxa"}
       version:

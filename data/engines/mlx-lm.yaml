@@ -30,6 +30,7 @@ repeatable: []
 ignore: ["--host", "--port", "--adapter-path", "--chat-template"]
 env_map: {}
 implies: {draft_model: "spec_decoding"}
+drafting: {default: "off", source: "ml-explore/mlx-lm bd0c171 mlx_lm/server.py; it reports nothing, and a request can name a draft model too"}
 
 # Declarative client profile (see README.md "api:"). mlx_lm.server is OpenAI-compatible and exposes /v1/models.
 # Detection is deliberately low-score: MLX-LM does not identify itself reliably over HTTP, so auto-detection should

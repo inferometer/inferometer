@@ -25,3 +25,5 @@ repeatable: []
 ignore: ["--host"]
 env_map: {"OLLAMA_FLASH_ATTENTION": "flash_attn", "OLLAMA_KV_CACHE_TYPE": "kv_cache_type", "OLLAMA_NUM_PARALLEL": "parallel", "OLLAMA_CONTEXT_LENGTH": "ctx_size", "OLLAMA_NUM_GPU": "gpu_layers", "OLLAMA_MAX_QUEUE": "max_queue"}
 implies: {}
+# It drafts by itself when the model comes with a draft model; the adapter reads that from /api/show.
+drafting: {default: "depends", source: "ollama/ollama 74d2531 server/routes.go, server/images.go, docs/modelfile.mdx"}
