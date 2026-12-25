@@ -234,13 +234,14 @@ func (b *Builder) calibrate(ctx context.Context, a adapters.Adapter, key, kind s
 	if f, ok := b.getFit(key); ok {
 		return f, nil
 	}
-	// The corpus alternates between novels and reports, which differ in letters per token. So a probe is made of pieces from many places:
-	// one place alone put the prompts of an engine without a tokenizer 9% off.
-	const pieces = 8
+	// The corpus alternates between novels and reports, which differ in letters per token. So the probe is made of pieces from many places.
+	// The seed is one whose pieces have as many tokens per letter as the whole prose, measured with the tokenizer of Qwen3 (within 0.5%).
+	// Prompts of 2,000 tokens and more come out within 3%; with one place they were up to 9% off.
+	const pieces, seed = 16, 9700
 	probe := func(chars int) (int, error) {
 		p := "[calibration]\n"
 		for i := range uint64(pieces) {
-			p += corpus.SliceKind(kind, 12345+i, chars/pieces)
+			p += corpus.SliceKind(kind, seed+i, chars/pieces)
 		}
 		req := Request(a, p, 1)
 		req.MinTokens, req.IgnoreEOS = 0, false
@@ -253,24 +254,19 @@ func (b *Builder) calibrate(ctx context.Context, a adapters.Adapter, key, kind s
 		}
 		return res.PromptTokens, nil
 	}
-	c1, c2 := 1000, 4000
-	t1, err := probe(c1)
+	// Without text, the count is what the engine adds around every prompt, such as the chat template.
+	const chars = 4000
+	t0, err := probe(0)
 	if err != nil {
 		return fit{}, err
 	}
-	t2, err := probe(c2)
+	t1, err := probe(chars)
 	if err != nil {
 		return fit{}, err
 	}
-	f := fit{b: float64(t2-t1) / float64(c2-c1)}
+	f := fit{a: float64(t0), b: float64(t1-t0) / chars}
 	if f.b <= 0 {
-		f.b = float64(t2) / float64(c2)
-		f.a = 0
-	} else {
-		f.a = float64(t1) - f.b*float64(c1)
-		if f.a < 0 {
-			f.a = 0
-		}
+		f = fit{b: float64(t1) / chars}
 	}
 	b.setFit(key, f)
 	return f, nil
