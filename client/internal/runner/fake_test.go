@@ -170,6 +170,15 @@ func (f *fakeAdapter) Tokenize(_ context.Context, t string) (int, bool, error) {
 	return fakeTokens(t), true, nil
 }
 
+// promptText is everything a request makes the model read, as a raw completion or a chat.
+func promptText(r adapters.GenRequest) string {
+	text := r.Prompt
+	for _, m := range r.Messages {
+		text += m.Content
+	}
+	return text
+}
+
 func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
 	txt := r.Prompt
 	over := 0

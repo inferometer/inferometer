@@ -50,32 +50,49 @@ func Request(a adapters.Adapter, promptText string, maxTokens int) adapters.GenR
 	return req
 }
 
+// DecodeRequest asks for a story in a chat, greedily. As a raw completion the same words make a model write the same sentence again and
+// again, which a drafter guesses far too well; so does text that is forced past its natural end, so ignore_eos stays off.
+func DecodeRequest(promptText string, maxTokens int) adapters.GenRequest {
+	return adapters.GenRequest{
+		Messages:  []adapters.Message{{Role: "user", Content: promptText}},
+		MaxTokens: maxTokens, TopK: 1, NoCache: true, KeepSpecialTokens: true,
+	}
+}
+
 type fit struct{ a, b float64 } // tokens = a + b*chars
 
 // Builder builds prompts and caches per-(engine, kind) chars/token fits.
 type Builder struct {
 	mu    sync.Mutex
 	fits  map[string]fit
+	asked map[string]int  // how many prompts of a kind and length were built
 	noTok map[string]bool // keys whose tokenize endpoint failed; use calibration instead
 }
 
 func New() *Builder { return &Builder{fits: map[string]fit{}} }
 
-func seedFor(nonce, kind string, target int) uint64 {
+// seedFor picks the place in the corpus. It depends on the test and on how often it asked, not on the run, so every run reads the same texts.
+func seedFor(kind string, target, n int) uint64 {
 	h := fnv.New64a()
-	fmt.Fprintf(h, "%s|%s|%d", nonce, kind, target)
+	fmt.Fprintf(h, "%s|%d|%d", kind, target, n)
 	return h.Sum64()
 }
 
-func compose(nonce, kind string, seed uint64, nChars int) string {
+// piece is what a prompt is made of: the nonce line, text from the corpus, and a fixed end.
+type piece struct {
+	nonce, kind, tail string
+	seed              uint64
+}
+
+func (p piece) compose(nChars int) string {
 	prefix := ""
-	if nonce != "" {
-		prefix = nonce + "\n"
+	if p.nonce != "" {
+		prefix = p.nonce + "\n"
 	}
-	if nChars <= len(prefix) {
-		return prefix
+	if nChars <= len(prefix)+len(p.tail) {
+		return prefix + p.tail
 	}
-	return prefix + corpus.SliceKind(kind, seed, nChars-len(prefix))
+	return prefix + corpus.SliceKind(p.kind, p.seed, nChars-len(prefix)-len(p.tail)) + p.tail
 }
 
 // Build returns a prompt of about targetTokens tokens starting with the nonce line.
@@ -83,16 +100,21 @@ func compose(nonce, kind string, seed uint64, nChars int) string {
 // Otherwise it calibrates chars/token with two max_tokens:1 probes and actualTokens is an
 // estimate; callers must use the engine-reported usage.prompt_tokens for metrics.
 func (b *Builder) Build(ctx context.Context, a adapters.Adapter, targetTokens int, nonce string, kind string) (string, int, error) {
+	return b.BuildWithTail(ctx, a, targetTokens, nonce, kind, "")
+}
+
+// BuildWithTail is Build with a fixed text at the end, which counts towards the target.
+func (b *Builder) BuildWithTail(ctx context.Context, a adapters.Adapter, targetTokens int, nonce, kind, tail string) (string, int, error) {
 	if targetTokens <= 0 {
 		return "", 0, fmt.Errorf("prompt: bad target %d", targetTokens)
 	}
 	if kind == "" {
 		kind = corpus.KindProse
 	}
-	seed := seedFor(nonce, kind, targetTokens)
+	pc := piece{nonce: nonce, kind: kind, tail: tail, seed: seedFor(kind, targetTokens, b.count(kind, targetTokens))}
 	key := a.Name() + "|" + kind
 	if a.Capabilities().Tokenize && !b.tokenizeBroken(key) {
-		p, n, err := b.buildTokenize(ctx, a, key, targetTokens, nonce, kind, seed)
+		p, n, err := b.buildTokenize(ctx, a, key, targetTokens, pc)
 		if err == nil || ctx.Err() != nil {
 			return p, n, err
 		}
@@ -108,8 +130,21 @@ func (b *Builder) Build(ctx context.Context, a adapters.Adapter, targetTokens in
 	if n < len(nonce)+2 {
 		n = len(nonce) + 2
 	}
-	p := compose(nonce, kind, seed, n)
+	p := pc.compose(n)
 	return p, int(math.Round(f.a + f.b*float64(len(p)))), nil
+}
+
+// count returns how many prompts of this kind and length were built before.
+func (b *Builder) count(kind string, target int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.asked == nil {
+		b.asked = map[string]int{}
+	}
+	key := fmt.Sprintf("%s|%d", kind, target)
+	n := b.asked[key]
+	b.asked[key]++
+	return n
 }
 
 func (b *Builder) tokenizeBroken(key string) bool {
@@ -151,7 +186,7 @@ func (b *Builder) Observe(a adapters.Adapter, kind string, chars, tokens int) {
 	}
 }
 
-func (b *Builder) buildTokenize(ctx context.Context, a adapters.Adapter, key string, target int, nonce, kind string, seed uint64) (string, int, error) {
+func (b *Builder) buildTokenize(ctx context.Context, a adapters.Adapter, key string, target int, pc piece) (string, int, error) {
 	f, ok := b.getFit(key)
 	if !ok {
 		f = fit{0, 0.25}
@@ -163,7 +198,7 @@ func (b *Builder) buildTokenize(ctx context.Context, a adapters.Adapter, key str
 	lo, hi := 0, 0 // chars known below / above target (0 = unknown)
 	bestP, bestN, bestErr := "", 0, math.MaxFloat64
 	for iter := 0; iter < 24; iter++ {
-		p := compose(nonce, kind, seed, chars)
+		p := pc.compose(chars)
 		n, ok, err := a.Tokenize(ctx, p)
 		if err != nil {
 			return "", 0, fmt.Errorf("prompt: tokenize: %w", err)
@@ -209,7 +244,7 @@ func (b *Builder) calibrate(ctx context.Context, a adapters.Adapter, key, kind s
 		return f, nil
 	}
 	probe := func(chars int) (int, error) {
-		p := compose("[calibration]", kind, 12345, chars)
+		p := piece{nonce: "[calibration]", kind: kind, seed: 12345}.compose(chars)
 		req := Request(a, p, 1)
 		req.MinTokens, req.IgnoreEOS = 0, false
 		res, err := a.Complete(ctx, req)

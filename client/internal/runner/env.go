@@ -10,6 +10,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/prompt"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/stories"
 )
 
 // TelemetrySampler is wired by the command layer to the telemetry package.
@@ -130,6 +131,11 @@ func (e *Env) BuildPrompt(ctx context.Context, tokens int, kind string) (string,
 	return e.Prompts.Build(ctx, e.Adapter, tokens, e.NextNonce(), kind)
 }
 
+// BuildDecodePrompt builds a prompt of ~tokens that ends in the request for story n.
+func (e *Env) BuildDecodePrompt(ctx context.Context, tokens, n int) (string, int, error) {
+	return e.Prompts.BuildWithTail(ctx, e.Adapter, tokens, e.NextNonce(), "prose", stories.After(n))
+}
+
 // Generate builds a prompt of promptTokens, requests gen tokens and returns the raw result.
 func (e *Env) Generate(ctx context.Context, promptTokens, gen int) (adapters.GenResult, int, error) {
 	text, est, err := e.BuildPrompt(ctx, promptTokens, "prose")
@@ -153,6 +159,12 @@ const CacheBusterNonce = cacheBusterNonce
 // Send issues a built prompt as a fixed-length generation.
 func (e *Env) Send(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
 	res, err := e.sendUncached(ctx, prompt.Request(e.Adapter, text, gen))
+	return res, est, err
+}
+
+// SendDecode asks for the reply that a decode test times (prompt.DecodeRequest).
+func (e *Env) SendDecode(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
+	res, err := e.sendUncached(ctx, prompt.DecodeRequest(text, gen))
 	return res, est, err
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/stats"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/stories"
 )
 
 // DetectPhase (P0) probes the engine/model and calibrates prompt sizing.
@@ -198,9 +199,42 @@ func BasePerfItems(def ProfileDef) []Item {
 	base := def.Reps["base"]
 	return []Item{
 		{ID: "pp512", Tests: []string{"pp512"}, Kind: "pp", PromptTokens: 512, GenTokens: 1, Reps: base, Required: true, Priority: 0},
-		{ID: "tg128", Tests: []string{"tg128"}, Kind: "tg", PromptTokens: 32, GenTokens: 128, Reps: base, Required: true, Priority: 0},
+		{ID: "tg128", Tests: []string{"tg128"}, Kind: "tg", PromptTokens: decodePromptTokens, GenTokens: 128, Reps: base, Required: true, Priority: 0},
 		BasePrefillItem(base),
 	}
+}
+
+const (
+	// decodePromptTokens is the rough length of a story request, for time estimates.
+	decodePromptTokens = 110
+	// draftingReps is how many different stories a drafting engine writes. Its speed follows the text, so three are too few.
+	draftingReps = 6
+)
+
+// forDrafting adapts an item to an engine that drafts: its decode speed differs from text to text, so those differences are
+// not disturbances, and the decode test with an empty context asks for more texts.
+func (e *Env) forDrafting(it Item) Item {
+	if !e.Drafting().On() {
+		return it
+	}
+	it.TextVaries = true
+	if it.ID == "tg128" {
+		it.Reps = max(it.Reps, draftingReps)
+	}
+	return it
+}
+
+// perfPrompt builds the prompt of rep n of a speed test. Whatever the length of the context, the model is then asked for the same
+// stories, so that decode is measured on the same kind of text everywhere.
+func (e *Env) perfPrompt(ctx context.Context, it Item, n int) (string, int, error) {
+	switch it.Kind {
+	case "tg":
+		// No nonce: it would change the reply from run to run, and a cached prompt doesn't change how fast the reply is written.
+		return stories.Request(n), decodePromptTokens, nil
+	case "pair":
+		return e.BuildDecodePrompt(ctx, it.PromptTokens, n)
+	}
+	return e.BuildPrompt(ctx, it.PromptTokens, "prose")
 }
 
 // errNoUsablePerf marks a perf sweep that ran but produced no publishable rate. It uses the runner's
@@ -214,6 +248,7 @@ func (PerfPhase) ID() string { return P3 }
 func (PerfPhase) Run(ctx context.Context, e *Env) error {
 	var runnable []Item
 	for _, it := range BasePerfItems(e.Profile) {
+		it = e.forDrafting(it)
 		limit := e.NCtx
 		if limit > 0 && e.ModelMax > 0 && e.ModelMax < limit {
 			limit = e.ModelMax
@@ -350,7 +385,7 @@ func (e *Env) recheckDepthZero(ctx context.Context) {
 	if !found {
 		return
 	}
-	reps := it.Reps
+	reps := e.forDrafting(it).Reps
 	if reps < 3 {
 		reps = 3
 	}
@@ -443,6 +478,8 @@ const (
 func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep, []Samples, map[string]string, error) {
 	var out []schema.Rep
 	var smp []Samples
+	it = e.forDrafting(it)
+	asked := 0
 	measure := func() error {
 		// Cancellation wins over the cap: a stopped run is a timeout/interrupt, not "budget reached".
 		if err := ctx.Err(); err != nil {
@@ -454,13 +491,17 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		if e.repStart != nil {
 			e.repStart(len(out))
 		}
-		text, est, err := e.BuildPrompt(ctx, it.PromptTokens, "prose")
+		text, est, err := e.perfPrompt(ctx, it, asked)
 		if err != nil {
 			return err
 		}
+		asked++
 		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind, Requested: it.GenTokens}
 		send := e.Send
-		if it.Kind == "pair" {
+		switch it.Kind {
+		case "tg":
+			send = e.SendDecode
+		case "pair":
 			send = e.sendDeep
 		}
 		res, _, err := send(ctx, text, est, it.GenTokens)
@@ -580,14 +621,14 @@ func wantsMoreDecode(out []schema.Rep, it Item, reps int) bool {
 	return it.Kind == "tg" && n < reps || it.Kind == "pair" && n == 0
 }
 
-// itemMetrics lists the rates an item publishes.
-func itemMetrics(it Item) []string {
-	switch it.Kind {
-	case "pp":
+// steadyMetrics lists the rates of an item that should come out the same in every rep.
+func steadyMetrics(it Item) []string {
+	switch {
+	case it.Kind == "pp", it.Kind == "pair" && it.TextVaries:
 		return []string{"pp"}
-	case "tg":
+	case it.Kind == "tg" && !it.TextVaries:
 		return []string{"tg"}
-	case "pair":
+	case it.Kind == "pair":
 		return []string{"pp", "tg"}
 	}
 	return nil
@@ -613,7 +654,7 @@ func positiveRates(reps []schema.Rep, metric string) []float64 {
 
 // spreadHigh reports whether any published rate has a high CV or a rep more than 2x away from the median.
 func spreadHigh(reps []schema.Rep, it Item) bool {
-	for _, m := range itemMetrics(it) {
+	for _, m := range steadyMetrics(it) {
 		vals := positiveRates(reps, m)
 		if len(vals) < 2 {
 			continue
@@ -634,7 +675,7 @@ func spreadHigh(reps []schema.Rep, it Item) bool {
 // wildReasons returns a reason for every published metric whose spread is still too high.
 func wildReasons(reps []schema.Rep, it Item, extra string) map[string]string {
 	out := map[string]string{}
-	for _, m := range itemMetrics(it) {
+	for _, m := range steadyMetrics(it) {
 		vals := positiveRates(reps, m)
 		if len(vals) < 2 {
 			continue
@@ -672,7 +713,7 @@ func coldReasons(reps []schema.Rep, it Item) map[string]string {
 	if len(reps) < 2 {
 		return out
 	}
-	for _, m := range itemMetrics(it) {
+	for _, m := range steadyMetrics(it) {
 		a, b := metricRate(reps[0], m), metricRate(reps[1], m)
 		if a > 0 && b > 0 && a < perfD0ColdBelow*b {
 			out[m] = fmt.Sprintf("first d0 rep %.1f tok/s is %.0f%% below the second; time cap reached before a replacement",
@@ -690,7 +731,7 @@ func dropOneOutlier(reps []schema.Rep, smp []Samples, it Item) ([]schema.Rep, []
 	}
 	worst, worstIdx := 1.0, -1
 	for i, r := range reps {
-		for _, m := range itemMetrics(it) {
+		for _, m := range steadyMetrics(it) {
 			v := metricRate(r, m)
 			vals := positiveRates(reps, m)
 			if v <= 0 || len(vals) < 2 {
@@ -1019,7 +1060,7 @@ func (e *Env) measureConc(ctx context.Context, c int) (schema.ConcurrencyResult,
 	texts := make([]string, c)
 	ests := make([]int, c)
 	for i := range texts {
-		t, est, err := e.BuildPrompt(ctx, 512, "prose")
+		t, est, err := e.BuildDecodePrompt(ctx, 512, i)
 		if err != nil {
 			return res, err
 		}

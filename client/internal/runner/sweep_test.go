@@ -221,7 +221,7 @@ func TestDepthFailureKeepsRunUploadable(t *testing.T) {
 	f, clk := newFake(3000, 80, 65536, 8)
 	f.native = true
 	f.failReq = func(r adapters.GenRequest) error {
-		if r.MaxTokens == 128 && len(r.Prompt) > 8000 {
+		if r.MaxTokens == 128 && len(promptText(r)) > 8000 {
 			return errors.New("engine rejected the deep context")
 		}
 		return nil

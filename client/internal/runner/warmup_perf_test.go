@@ -135,7 +135,7 @@ func TestDepthZeroRecheckedAfterDepthSweep(t *testing.T) {
 func TestDepthZeroStillSlowerIsKept(t *testing.T) {
 	f, _ := newFake(3000, 80, 65536, 8)
 	f.speed = func(_ int, nPrompt int, r adapters.GenRequest) float64 {
-		if r.MaxTokens == 128 && nPrompt < 100 {
+		if r.MaxTokens == 128 && nPrompt < 300 {
 			return 0.5 // d0 stays cold even after the warmup
 		}
 		return 1

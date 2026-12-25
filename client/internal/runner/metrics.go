@@ -437,6 +437,9 @@ func AggregateSamples(test string, depth, conc int, reps []schema.Rep, samples [
 		}
 	}
 	annotateCache(&pr, reps)
+	if test == "tg128" {
+		pr.CacheHit = nil // everyone gets the same short prompts, and how fast the reply is written doesn't depend on a cached prompt
+	}
 	primary := pps
 	if !wantPP {
 		primary = tgs

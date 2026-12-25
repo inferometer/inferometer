@@ -472,14 +472,8 @@ func TestCacheFlagHonouredNoCacheHit(t *testing.T) {
 			t.Fatalf("cache flag present, should not warn: %q", w)
 		}
 	}
-	var tg *schema.PerfResult
-	for i := range r.Perf {
-		if r.Perf[i].Test == "tg128" {
-			tg = &r.Perf[i]
-		}
-	}
-	if tg == nil || tg.CacheHit == nil || *tg.CacheHit {
-		t.Fatalf("tg128 cache_hit = %+v, want false when the engine reports no cached tokens", tg)
+	if pp := perfByTest(r)["pp512"]; pp.CacheHit == nil || *pp.CacheHit {
+		t.Fatalf("pp512 cache_hit = %+v, want false when the engine reports no cached tokens", pp)
 	}
 }
 

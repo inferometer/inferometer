@@ -38,6 +38,7 @@ type Item struct {
 
 	Reps, MinReps int
 	Required      bool
+	TextVaries    bool          // the engine drafts, so its decode speed differs from text to text
 	Priority      int           // lower runs first
 	Cost          time.Duration // per-rep override; 0 = derive from pp/tg model
 }
