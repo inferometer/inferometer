@@ -32,9 +32,11 @@ type GPU struct {
 	SpecMemBWGBs  float64  `yaml:"spec_mem_bw_gbs"`
 	SpecFP16TFLOP float64  `yaml:"spec_fp16_tflops"`
 	PCIeGenMax    int      `yaml:"pcie_gen_max"`
-	ReleaseYear   int      `yaml:"release_year"`
-	IsIGPU        bool     `yaml:"is_igpu"`
-	IsApple       bool     `yaml:"is_apple"`
+	// PCIeLanesMax is the electrical width of the card itself, from a published specification; 0 = not confirmed.
+	PCIeLanesMax int  `yaml:"pcie_lanes_max"`
+	ReleaseYear  int  `yaml:"release_year"`
+	IsIGPU       bool `yaml:"is_igpu"`
+	IsApple      bool `yaml:"is_apple"`
 	// PCIIDs are lowercase "vendor:device" strings, e.g. "10de:1e84".
 	PCIIDs []string `yaml:"pci_ids"`
 }

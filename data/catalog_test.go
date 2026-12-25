@@ -71,6 +71,12 @@ func TestRequiredEntries(t *testing.T) {
 	if !ok || len(g.PCIIDs) != 1 || g.PCIIDs[0] != "10de:1e84" || g.VRAMGB == nil || *g.VRAMGB != 8 {
 		t.Errorf("2070 SUPER wrong: %+v", g)
 	}
+	// The electrical width, not the size of the connector.
+	for slug, lanes := range map[string]int{"geforce-rtx-3050-8gb": 8, "geforce-rtx-3070": 16, "radeon-rx-6500-xt": 4, "tesla-v100-32gb-sxm2": 0} {
+		if got := bySlug[slug].PCIeLanesMax; got != lanes {
+			t.Errorf("%s has %d lanes, want %d", slug, got, lanes)
+		}
+	}
 	if _, ok := bySlug["radeon-rx-9070-xt"]; !ok {
 		t.Error("missing RX 9070 XT")
 	}
@@ -158,13 +164,14 @@ func TestValidateCatchesErrors(t *testing.T) {
 	c.GPUs = append(c.GPUs, c.GPUs[0])
 	c.Engines[0].FlagMap["-zzz"] = "no_type"
 	c.Engines[0].CoreEngine = "nope"
+	c.GPUs[1].PCIeLanesMax = 12
 	neg := int64(-1)
 	c.Models[0].HFDownloads = &neg
 	err := c.Validate()
 	if err == nil {
 		t.Fatal("want error")
 	}
-	for _, s := range []string{"duplicate slug", "no value_types", "unknown core_engine", "hf_downloads"} {
+	for _, s := range []string{"duplicate slug", "pcie_lanes_max 12", "no value_types", "unknown core_engine", "hf_downloads"} {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("error lacks %q: %v", s, err)
 		}

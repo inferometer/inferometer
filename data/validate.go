@@ -62,6 +62,9 @@ func (c *Catalog) Validate() error {
 		if g.VRAMGB == nil && !g.IsApple && !g.IsIGPU {
 			add("%s: vram_gb required for discrete GPUs", w)
 		}
+		if l := g.PCIeLanesMax; l != 0 && (l != 4 && l != 8 && l != 16 || g.PCIeGenMax == 0 || g.IsApple || g.IsIGPU) {
+			add("%s: pcie_lanes_max %d needs a discrete card with pcie_gen_max, and must be 4, 8 or 16", w, l)
+		}
 		if g.IsApple != (g.Vendor == "apple") {
 			add("%s: is_apple inconsistent with vendor", w)
 		}
