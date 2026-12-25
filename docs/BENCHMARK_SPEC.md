@@ -15,9 +15,9 @@ Terms used throughout:
 
 | Profile | Target wall time | Contents |
 |---|---|---|
-| `quick` | ~5 min | detect, RAM microbench, base perf (`pp2048` headline, `pp512`, `tg128`) and depth sweep at 4k, 1 scenario, oracle greedy only |
+| `quick` | ~5 min | detect, RAM microbench, base perf (`pp2048` headline, `pp512`, `tg128`) and depth sweep at 4k, 1 chat over several turns, oracle greedy only |
 | `standard` (default) | **~15 min, hard cap 20, plus the depth sweep** | everything below at standard sizes; depth as far as the server's context goes, up to 256k |
-| `full` | 30–60 min timed, plus the depth sweep and untimed P8 | the same depths, concurrency to 32, all scenarios, long-context retrieval, and P8 qbench accuracy (§8.5, untimed) |
+| `full` | 30–60 min timed, plus the depth sweep and untimed P8 | the same depths, concurrency to 32, long-context retrieval, and P8 qbench accuracy (§8.5, untimed) |
 
 Standard run outline (planned times on mid-range hardware; the budget planner in §10 adapts them):
 
@@ -28,7 +28,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P2 Warmup | 0:15 | §6 |
 | P3 Base perf sweep (`pp2048` headline, `pp512`, `tg128`) | 2:30 | §6.3 |
 | P3c, P7b Speed by kind of text (only when the engine drafts or seems to) | own time, about 770 generated tokens | §6.7 |
-| P5 Scenarios | 2:00 | §6.5 |
+| P5 Engine checks | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
 | P7 Task suite | 3:30 | §8 |
 | P3b Deep-context sweep (`pp@dN`, `tg128@dN`) | own time, on top of the cap | §6.3 |
@@ -231,8 +231,8 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
     interpretable. A nonce is the last resort because it changes prompt content; the engine's own switch/salt or a launch flag is
     always preferred. It is also used **in addition to** a launch flag when the profile declares `cache_buster: nonce`
     (RustingStrata), because the flag alone did not stop prefix reuse.
-  Every perf prompt except `tg128` also starts with a unique nonce line (`[run <uuid> item <n>]`). Scenario tests that *measure* caching
-  deliberately reuse prefixes and are not part of the perf cache policy.
+  Every perf prompt except `tg128` also starts with a unique nonce line (`[run <uuid> item <n>]`). The chats of §6.5 deliberately
+  reuse their earlier turns and are not part of the perf cache policy.
 - **Why short decode prompts are the common failure.** A chat template contributes a fixed prefix (about 21 tokens on the
   Strata/PolyStrata wrapper). On the 55-token `tg128` prompt of suite 1 that was 38% and was flagged; on the 534-token `pp512` prompt it is
   4% and is not. `pp_native` divides by tokens actually read, so prefill is unaffected either way; it is decode that is excluded.
@@ -436,16 +436,39 @@ continues with the next engine.
 levels. Both are recorded in `provenance.restrictions`; excluded levels are `skipped: restricted`
 (never a failure), and the run remains valid for the levels it ran.
 
-### 6.5 Scenarios (P5)
-Each scenario is a fixed script of requests built from the corpus, about 20–40 s each in standard:
+### 6.5 Engine checks (P5, suite 2.0)
 
-| Id | Shape | Key metrics |
+Three checks ask for things that need a feature of the engine: the chat template and the reuse of the conversation, the tool parser, and the
+JSON grammar. Every answer is graded. The cases are fixed and the same for everyone (`suite/checks`). They are not part of the task score.
+
+| Id | Shape | Graded answers |
 |---|---|---|
-| `chat_multiturn` | 6 turns, prefix reused, 150-token replies | TTFT per turn (prefix-cache benefit), tg |
-| `rag_long` | 8k context + question, 64-token answer | TTFT, E2E |
-| `agent_tools` | 3k-token system prompt + tool schema, 5 sequential tool-call rounds with JSON outputs | E2E per round, tool-call JSON validity rate |
-| `summarize` | 4k doc → 256-token summary | E2E, tg |
-| `json_constrained` | `response_format: json_schema` (where supported) | tg with grammar vs without, validity (a grammar reply that reports no tokens omits `tg_grammar` and adds a detection warning instead of publishing 0 tok/s) |
+| `dialog` | 4 chats of 11 turns. The user gives 8 notes and changes some of them; the replies are 16 tokens at most. Then come 3 questions: a changed fact, a sum, an unchanged fact | 12 |
+| `tool_calls` | 12 single requests with the same 4 tools and no `tool_choice`, so the engine uses its default, `auto`. For 3 of them no tool fits, and a call is wrong | 12 |
+| `json_schema` | 8 `json_fill` items (§8.1) with `response_format: json_schema` | 8 |
+
+**Requests.** Chat template, `temperature` 0, thinking off in every profile. The chats start with a unique line and then reuse their own turns.
+The scenario `chat_multiturn` records the time to first token of each turn (median over the chats), which shows whether the engine reuses the
+conversation. A reply that spent its tokens on thinking is asked for once more with 1024 more tokens. `quick` runs one chat and no other
+check. A slow machine may hold fewer chats, but always whole ones.
+
+**Grading.** Dialog: the answer has the right value and none of the other candidates. Tool calls: exactly one call, the right tool, arguments
+that are valid JSON of the right types with the right values, and no argument that nobody asked for. JSON: valid, exactly the fields of the schema,
+the right values. Each wrong answer gets a reason code, such as `old_value`, `no_call` or `schema_ignored`.
+
+**Engine or model.** After a wrong answer the client asks for the same thing in one plain user message: the notes and the question, the tool list as
+text, or the JSON task without `response_format`. If the plain answer is right, the cause is the `engine`; if it is wrong too, the `model`; without a
+usable plain answer it is `unknown`. Two failures need no plain message, because the engine promised the form: a reply that is not JSON, or JSON that does not
+follow the schema, is always the engine's (unless the token limit cut it off). An HTTP error on a request is a wrong answer (`rejected`). A timeout or a cut connection
+is not counted (`errors`).
+
+**Skipped.** `unsupported` when the engine profile declares no tools or no JSON schema, or when the engine refuses every such request (with a
+`detection_warnings` line). `ctx` when the context is too small, `budget` when no time is left.
+
+**Run document.** `engine_checks` holds the replies only (4 KiB per text), no verdicts. Client and server grade them with the same code. Summaries count
+right answers, wrong ones by cause, and runs; the site shows them per run, and added up per engine and backend.
+
+Suite 1 had five ungraded scenarios here: `chat_multiturn` (6 turns), `rag_long`, `agent_tools`, `summarize` and `json_constrained`.
 
 ### 6.6 Measurement validity (suite 1.3)
 These checks make each number say how far it can be trusted. They add fields; they do not change how existing numbers are computed.
@@ -505,7 +528,7 @@ fast as prose, `engine.drafting.suspected` records both gaps. The run stays with
 The limit comes from the 702 public runs of 2026-12-25, taking only engines that don't draft by themselves and commands without drafting:
 - Three single replies to the same request differed by 1% in the middle run and by 25% or more in 14 of 237 runs (5.9%). A family averages up to
   40 replies, so the first condition should fail less often than that. That is inferred: no public run has timed task replies.
-- JSON against book text (`json_constrained` without grammar, `tg128`) was never 1.1 times as fast in 91 runs, so the second condition gave
+- JSON against book text (suite 1's `json_constrained` without grammar, `tg128`) was never 1.1 times as fast in 91 runs, so the second condition gave
   0 false alarms in 91 (95% confidence: under 4%).
 
 **Why 64 tokens.** Drafted tokens arrive in groups, and the first and last group of a short reply weigh a lot. Measured against a fake engine
@@ -860,6 +883,8 @@ before bundling.
   twice). With 320 shared items of suite 1 a true difference of about 5–7 points is found in 80% of cases; 4 points need about 450–930 items.
 
 ### 8.4 Chat-template checks (suite 1.3)
+The engine checks of §6.5 use the same idea with fixed cases; these pairs are seeded and test one structure each.
+
 Pairs of seeded items isolate template bugs from model weakness. Each pair carries the same meaningless code (generated from the
 run seed) that the model must repeat: the **structured** item delivers it through real chat structure (a system prompt, a prior
 assistant turn, a tool call and tool result), the **plain twin** puts the same data in one user message. Plain passes and structured
@@ -998,7 +1023,7 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    charged to no phase. Within P3b/P4 the staircase rules
    of §6.3/§6.4 replace the 3-consecutive-failure abort: the first failed level/depth ends that sweep
    with `engine_limit` skips, and the run keeps the earlier data. A run that reaches its cap earlier still runs P3b, and nothing else.
-8. **Time left (suite 2.0).** Once P3 has measured both prefill and decode, the client predicts the rest of the run: remaining perf items, scenarios,
+8. **Time left (suite 2.0).** Once P3 has measured both prefill and decode, the client predicts the rest of the run: remaining perf items, engine checks,
    fidelity, tasks (from the real item count, their prompt lengths and the usual reply length), every depth the context allows, and concurrency. Before that it says that the
    time is not known; an assumed rate is never shown. The prediction follows the pace of the finished steps within a phase and is refined after each
    phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
@@ -1149,6 +1174,9 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
   prompt, so models fell into loops, which a drafter guesses far too well. A drafting engine runs `tg128` with six passages instead of three. MAJOR, because the prompts change.
 - **Suite 2.0, kinds of text (§6.7)**: the optional `text_speed` section and `tasks.items[].timing`. Additive: no other number changes. A server that
   does not know the fields rejects the document, so the server is deployed before the client.
+- **Suite 2.0, engine checks (§6.5)**: graded chats, tool calls and JSON output replace the scenarios of suite 1. `rag_long` and `summarize` are gone: the
+  depth sweep measures long prompts. `chat_multiturn` now has 11 short turns, so its times are not comparable with suite 1. The replies are in the new
+  optional section `engine_checks`. A server that does not know it rejects the document, so the server is deployed before the client.
 - **Suite 2.0, depth (§6.3, §6.4, §10, §11)**: `pp512@dN` is replaced by `pp@dN` (whole-prompt prefill, with TTFT) and a derived
   `prefill_interval`; depth prompts are N tokens instead of N + 512; the sweep follows the server's context up to 256k on its own time,
   however slow the machine, and records why it stopped (`depth_stop`); the client shows the time left; memory estimates apply only to unknown contexts and slots; compare mode raises its launch

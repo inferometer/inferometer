@@ -10,6 +10,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/checks"
 	"github.com/inferometer/inferometer/suite/tasks"
 	"github.com/inferometer/inferometer/suite/textspeed"
 )
@@ -75,6 +76,9 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 	}
 	for _, line := range TextSpeedLines(run) {
 		p("  Text kinds: %s", line)
+	}
+	for _, line := range CheckLines(run) {
+		p("  Engine checks: %s", line)
 	}
 	for _, line := range TaskLines(run) {
 		p("  Tasks:     %s", line)
@@ -234,6 +238,30 @@ func ValidityLines(run *schema.Run) []string {
 	}
 	if len(gpus) > 0 {
 		out = append(out, "other compute processes on the GPUs (count only): "+strings.Join(gpus, ", "))
+	}
+	return out
+}
+
+// CheckLines summarizes the graded engine checks, one line per check.
+func CheckLines(run *schema.Run) []string {
+	names := map[string]string{schema.CheckDialog: "chat over several turns", schema.CheckToolCalls: "tool calls", schema.CheckJSONSchema: "JSON output"}
+	var out []string
+	for _, r := range checks.Summary(run) {
+		if r.Skipped != "" {
+			out = append(out, fmt.Sprintf("%s not run (%s)", names[r.ID], r.Skipped))
+			continue
+		}
+		line := fmt.Sprintf("%s %d of %d right", names[r.ID], r.Passed, r.Total)
+		if r.EngineFaults > 0 {
+			line += fmt.Sprintf(", %d wrong because of the engine", r.EngineFaults)
+		}
+		if r.ModelFaults > 0 {
+			line += fmt.Sprintf(", %d wrong because of the model", r.ModelFaults)
+		}
+		if r.Errors > 0 {
+			line += fmt.Sprintf(", %d without an answer", r.Errors)
+		}
+		out = append(out, line)
 	}
 	return out
 }

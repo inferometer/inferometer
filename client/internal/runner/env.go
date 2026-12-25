@@ -221,7 +221,7 @@ func (e *Env) SkipTests(kind string, it Item, reason string) {
 	case "conc":
 		e.Run.Concurrency = append(e.Run.Concurrency, schema.ConcurrencyResult{C: it.Conc, Skipped: &r})
 	case "scenario":
-		e.Run.Scenarios = append(e.Run.Scenarios, schema.ScenarioResult{ID: it.ID, Metrics: map[string]float64{}, Skipped: &r})
+		e.skipCheck(it, reason)
 	default:
 		for _, t := range it.Tests {
 			e.Run.Perf = append(e.Run.Perf, schema.PerfResult{

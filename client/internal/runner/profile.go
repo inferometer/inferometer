@@ -15,7 +15,7 @@ const (
 	P3b = "P3b" // deep-context sweep (after P7, before P4)
 	P3c = "P3c" // speed by kind of text (right after P3)
 	P4  = "P4"  // concurrency
-	P5  = "P5"  // scenarios
+	P5  = "P5"  // graded engine checks: chat, tool calls, JSON
 	P6  = "P6"  // fidelity
 	P7  = "P7"  // tasks
 	P7b = "P7b" // did the speed of the task answers follow the kind of text (right after P7)
@@ -24,7 +24,7 @@ const (
 
 var phaseNames = map[string]string{
 	P0: "detect", P1: "microbench", P2: "warmup", P3: "base perf",
-	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks", P7b: "kinds of text", P8: "exam",
+	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "engine checks", P6: "fidelity", P7: "tasks", P7b: "kinds of text", P8: "exam",
 }
 
 // ProfileDef is the static definition of a profile (BENCHMARK_SPEC §1).
@@ -73,7 +73,7 @@ func Profiles(p schema.Profile) ProfileDef {
 			Reps: map[string]int{"base": 3, "depth": 1},
 		}
 	case schema.ProfileReasoning:
-		// Thinking stays on for perf, scenarios and tasks. The oracle/fidelity phase is deliberately omitted:
+		// Thinking stays on for perf and tasks, not for the engine checks (P5). The oracle/fidelity phase is deliberately omitted:
 		// greedy reference probes must keep thinking off to stay comparable with the other profiles.
 		return ProfileDef{
 			Name: p, Target: 12 * time.Minute, Cap: 16 * time.Minute,

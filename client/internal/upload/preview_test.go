@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/checks"
 )
 
 func TestValidityLinesAndPreview(t *testing.T) {
@@ -188,5 +189,19 @@ func TestScrubAccuracyFreeText(t *testing.T) {
 	}
 	if !strings.HasPrefix(it.Answer, "x // 2 in ") {
 		t.Errorf("answer was rewritten: %q", it.Answer)
+	}
+}
+
+func TestCheckLines(t *testing.T) {
+	skip := schema.SkipUnsupported
+	run := &schema.Run{SuiteVersion: "2.0", EngineChecks: []schema.EngineCheck{{ID: schema.CheckToolCalls, Skipped: &skip}, {ID: schema.CheckDialog}}}
+	for i := range 3 {
+		run.EngineChecks[1].Items = append(run.EngineChecks[1].Items, schema.CheckItem{Index: i, Reply: checks.Right(2, schema.CheckDialog, i)})
+	}
+	right := run.EngineChecks[1].Items[1].Reply
+	run.EngineChecks[1].Items[1] = schema.CheckItem{Index: 1, Reply: schema.CheckReply{Text: "?"}, Plain: &right}
+	want := "Engine checks: chat over several turns 2 of 3 right, 1 wrong because of the engine\n  Engine checks: tool calls not run (unsupported)\n"
+	if pv := Preview(run, -1); !strings.Contains(pv, want) {
+		t.Errorf("missing %q in:\n%s", want, pv)
 	}
 }

@@ -2,53 +2,81 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"sort"
+	"net"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
-	"github.com/inferometer/inferometer/client/internal/prompt"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/checks"
 )
 
-// ScenarioPhase (P5, BENCHMARK_SPEC §6.5). agent_tools needs the engine profile to declare tool support
-// (Caps.Tools) and GenResult.ToolCalls (adapters parse message.tool_calls and its streamed deltas).
+// ScenarioPhase (P5, BENCHMARK_SPEC §6.5) runs the graded engine checks of suite/checks: a chat of several turns, which also gives
+// the time to the first token per turn, tool calls and JSON of a fixed form. The quick profile runs one chat only.
 type ScenarioPhase struct{}
 
 func (ScenarioPhase) ID() string { return P5 }
 
+const (
+	chatScenario = "chat_multiturn" // the scenario entry with the times of the chat; its replies are the dialog check
+	checkSuite   = 2                // the suite major whose cases this client runs
+
+	// Rough sizes for time estimates. The turns of a chat are planned as if the engine read the whole conversation every time.
+	turnPromptTokens, turnGenTokens = 750, 12
+	toolPromptTokens, toolGenTokens = 450, 45
+	jsonPromptTokens, jsonGenTokens = 450, 130
+
+	chatContext = 1500 // tokens of the longest conversation with its last reply
+	// checkAllowance is the extra room for a model that spent the limit on reasoning although thinking is off.
+	checkAllowance = 1024
+)
+
 func scenarioItems(e *Env) []Item {
 	p := e.Planner
-	items := []Item{
-		{ID: "chat_multiturn", Kind: "scenario", Priority: 0, Required: true, Reps: 1, Cost: 6 * p.ReqCost(1200, 150)},
-		{ID: "rag_long", Kind: "scenario", Priority: 1, Reps: 1, PromptTokens: 8192, GenTokens: 64},
-		{ID: "summarize", Kind: "scenario", Priority: 2, Reps: 1, PromptTokens: 4096, GenTokens: 256},
-		{ID: "json_constrained", Kind: "scenario", Priority: 3, Reps: 1, Cost: 2 * p.ReqCost(120, 128)},
-		{ID: "agent_tools", Kind: "scenario", Priority: 4, Reps: 1, Cost: 5 * p.ReqCost(3200, 128)},
-	}
+	chat := Item{ID: chatScenario, Kind: "scenario", Priority: 0, Required: true, Reps: checks.Dialogs, MinReps: 1,
+		PromptTokens: chatContext, Cost: checks.DialogTurns * p.ReqCost(turnPromptTokens, turnGenTokens)}
 	if e.Profile.Name == schema.ProfileQuick {
-		items = items[:1]
+		chat.Reps = 1
+		return []Item{chat}
 	}
-	return items
+	cases := func(id string) time.Duration { return time.Duration(checks.Count(checkSuite, id)) }
+	return []Item{chat,
+		{ID: schema.CheckToolCalls, Kind: "scenario", Priority: 1, Reps: 1, PromptTokens: toolPromptTokens, GenTokens: checks.ToolMaxTokens,
+			Cost: cases(schema.CheckToolCalls) * p.ReqCost(toolPromptTokens, toolGenTokens)},
+		{ID: schema.CheckJSONSchema, Kind: "scenario", Priority: 2, Reps: 1, PromptTokens: 2 * jsonPromptTokens, GenTokens: checks.JSONMaxTokens,
+			Cost: cases(schema.CheckJSONSchema) * p.ReqCost(jsonPromptTokens, jsonGenTokens)},
+	}
 }
 
-// scenarioSplit separates the scenarios this engine can run from those it cannot, with the skip reason by id.
+// scenarioSplit separates the checks this engine can run from those it cannot, with the skip reason by id.
 func scenarioSplit(e *Env) (runnable []Item, skipped map[string]string) {
 	skipped = map[string]string{}
 	caps := e.Adapter.Capabilities()
 	for _, it := range scenarioItems(e) {
 		switch {
-		case it.ID == "agent_tools" && !caps.Tools, it.ID == "json_constrained" && !caps.JSONSchema:
+		case it.ID == schema.CheckToolCalls && !caps.Tools, it.ID == schema.CheckJSONSchema && !caps.JSONSchema:
 			skipped[it.ID] = schema.SkipUnsupported
 			continue
-		case it.PromptTokens > 0 && e.NCtx > 0 && it.PromptTokens+it.GenTokens > e.NCtx:
+		case e.NCtx > 0 && it.PromptTokens+it.GenTokens > e.NCtx:
 			skipped[it.ID] = schema.SkipCtx
 			continue
 		}
 		runnable = append(runnable, it)
 	}
 	return runnable, skipped
+}
+
+// skipCheck records why a check has no replies.
+func (e *Env) skipCheck(it Item, reason string) {
+	id := it.ID
+	if id == chatScenario {
+		e.Run.Scenarios = append(e.Run.Scenarios, schema.ScenarioResult{ID: id, Metrics: map[string]float64{}, Skipped: &reason})
+		id = schema.CheckDialog
+	}
+	e.Run.EngineChecks = append(e.Run.EngineChecks, schema.EngineCheck{ID: id, Items: []schema.CheckItem{}, Skipped: &reason})
 }
 
 func (ScenarioPhase) Run(ctx context.Context, e *Env) error {
@@ -61,218 +89,204 @@ func (ScenarioPhase) Run(ctx context.Context, e *Env) error {
 	started := e.itemsLeft(runnable)
 	done := 0
 	return e.Planner.Schedule(ctx, runnable,
-		func(it Item, _ int) error {
+		func(it Item, reps int) error {
 			done++
 			started(it)
 			e.Emit("item", it.ID, it.ID, done, len(runnable))
-			res, err := e.runScenario(ctx, it)
-			if err != nil {
-				return err
+			if it.ID == chatScenario {
+				return e.runDialogs(ctx, reps)
 			}
-			e.Run.Scenarios = append(e.Run.Scenarios, res)
-			return nil
+			return e.runCases(ctx, it)
 		},
 		func(it Item, reason string) { e.SkipTests("scenario", it, reason) })
 }
 
-func (e *Env) chat(ctx context.Context, msgs []adapters.Message, gen int, extra func(*adapters.GenRequest)) (adapters.GenResult, error) {
-	req := adapters.GenRequest{Messages: msgs, MaxTokens: gen, MinTokens: gen, IgnoreEOS: true, Temperature: 0, TopK: 1}
-	if extra != nil {
-		extra(&req)
+// ask sends one request of a check. A refused or unfinished request is part of the reply; the error is for an engine that cannot
+// be reached and for a run that was stopped.
+func (e *Env) ask(ctx context.Context, req adapters.GenRequest) (schema.CheckReply, adapters.GenResult, error) {
+	seed, off := 1234, false
+	req.TopK, req.Seed = 1, &seed
+	req.ForceThinking = &off // in every profile: the checks are about the engine, and thinking would only use up the limit
+	send := func() (adapters.GenResult, error) {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute+time.Duration(req.MaxTokens)*500*time.Millisecond)
+		defer cancel()
+		return e.Adapter.Complete(rctx, req)
 	}
-	res, err := e.Adapter.Complete(ctx, req)
-	if err == nil && e.Tele != nil {
+	res, err := send()
+	if err == nil && res.FinishReason == "length" && strings.TrimSpace(res.Text) == "" && len(res.ToolCalls) == 0 && res.Reasoning != "" {
+		req.MaxTokens += checkAllowance
+		var more adapters.GenResult
+		if more, err = send(); err == nil {
+			more.T0, more.TFirst = res.T0, res.TFirst // the wait for the first token was the first request's
+			res = more
+		}
+	}
+	var refused *adapters.HTTPError
+	var ne net.Error
+	switch {
+	case ctx.Err() != nil:
+		return schema.CheckReply{}, res, ctx.Err()
+	case errors.As(err, &refused):
+		return schema.CheckReply{Error: schema.CheckErrHTTP}, res, nil
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return schema.CheckReply{Error: schema.CheckErrTimeout}, res, nil
+	case err != nil:
+		return schema.CheckReply{}, res, err
+	case !res.Finished():
+		return schema.CheckReply{Error: schema.CheckErrTruncated}, res, nil
+	}
+	if e.Tele != nil {
 		e.Tele.SetTokens(e.phase, completionTokens(res))
 	}
-	return res, err
+	out := schema.CheckReply{Text: res.Text, Cut: res.FinishReason == "length"}
+	for _, c := range res.ToolCalls {
+		out.Calls = append(out.Calls, schema.CheckCall{Name: c.Function.Name, Arguments: c.Function.Arguments})
+	}
+	if strings.TrimSpace(out.Text) == "" && len(out.Calls) == 0 {
+		out.Text = res.Reasoning // as in the tasks: some engines put the whole reply there (§8.3)
+	}
+	out.Cap()
+	return out, res, nil
 }
 
-func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, error) {
-	out := schema.ScenarioResult{ID: it.ID, Metrics: map[string]float64{}}
-	switch it.ID {
-	case "chat_multiturn":
-		msgs := []adapters.Message{{Role: "system", Content: prompt.SystemPrompt}}
-		var ttfts, tgs []float64
-		for turn := 0; turn < 6; turn++ {
-			text, _, err := e.BuildPrompt(ctx, 100, "prose")
-			if err != nil {
-				return out, err
+func userMessage(text string) []adapters.Message {
+	return []adapters.Message{{Role: "user", Content: text}}
+}
+
+// askPlain sends the plain messages of the replies that need one to tell the engine from the model.
+func (e *Env) askPlain(ctx context.Context, id string, items []schema.CheckItem, maxTokens int, message func(index int) string) error {
+	for i := range items {
+		it := &items[i]
+		if !checks.NeedsPlain(checkSuite, id, it.Index, it.Reply) {
+			continue
+		}
+		if e.Planner.CapReached() {
+			return nil
+		}
+		r, _, err := e.ask(ctx, adapters.GenRequest{Messages: userMessage(message(it.Index)), MaxTokens: maxTokens})
+		if err != nil {
+			return err
+		}
+		it.Plain = &r
+	}
+	return nil
+}
+
+// runDialogs holds n conversations one after the other. The engine may reuse the conversation so far, as in a real chat.
+func (e *Env) runDialogs(ctx context.Context, n int) error {
+	check := schema.EngineCheck{ID: schema.CheckDialog}
+	waits := make([][]float64, checks.DialogTurns) // time to the first token by turn
+	for d := range n {
+		if d > 0 && e.Planner.CapReached() {
+			break
+		}
+		items, ttft, err := e.dialog(ctx, d)
+		if err != nil {
+			if d > 0 && ctx.Err() == nil { // keep the conversations that worked
+				e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, fmt.Sprintf("engine check dialog stopped after %d of %d chats: %v", d, n, err))
+				break
 			}
-			if turn > 0 { // nonce only on the first turn so the prefix is reused
-				text = text[indexAfterNonce(text):]
+			return err
+		}
+		check.Items = append(check.Items, items...)
+		for i, ms := range ttft {
+			waits[i] = append(waits[i], ms)
+		}
+	}
+	if err := e.askPlain(ctx, check.ID, check.Items, checks.AnswerMaxTokens, func(i int) string { return checks.DialogPlain(checkSuite, i) }); err != nil {
+		return err
+	}
+	e.Run.EngineChecks = append(e.Run.EngineChecks, check)
+	var series []float64
+	for _, ms := range waits {
+		if len(ms) == 0 {
+			break
+		}
+		slices.Sort(ms)
+		series = append(series, Percentile(ms, 0.5))
+	}
+	if len(series) > 0 {
+		e.Run.Scenarios = append(e.Run.Scenarios, schema.ScenarioResult{ID: chatScenario, Series: map[string][]float64{"ttft_ms_by_turn": series},
+			Metrics: map[string]float64{"ttft_first_ms": series[0], "ttft_last_ms": series[len(series)-1]}})
+	}
+	return nil
+}
+
+// dialog holds conversation d. A turn that fails ends it: the questions after it have the same failure.
+func (e *Env) dialog(ctx context.Context, d int) (items []schema.CheckItem, ttft []float64, err error) {
+	var msgs []adapters.Message
+	failed := schema.CheckReply{}
+	for i, text := range checks.DialogAt(checkSuite, d).Turns() {
+		question := i - (checks.DialogTurns - checks.DialogQuestions)
+		if i == 0 {
+			text = e.NextNonce() + "\n" + text // only here, so the first turn is new to every cache and the later ones can reuse it
+		}
+		r := failed
+		if failed.Error == "" {
+			limit := checks.NoteMaxTokens
+			if question >= 0 {
+				limit = checks.AnswerMaxTokens
 			}
 			msgs = append(msgs, adapters.Message{Role: "user", Content: text})
-			res, err := e.chat(ctx, msgs, 150, nil)
-			if err != nil {
-				return out, err
+			var res adapters.GenResult
+			if r, res, err = e.ask(ctx, adapters.GenRequest{Messages: msgs, MaxTokens: limit}); err != nil {
+				return nil, nil, err
 			}
-			rep := Measure(res, MeasureOpts{})
-			ttfts = append(ttfts, rep.TTFTms)
-			if _, tg := Reported(rep); tg > 0 {
-				tgs = append(tgs, tg)
+			if r.Error != "" {
+				failed = r
+			} else {
+				ttft = append(ttft, Measure(res, MeasureOpts{}).TTFTms)
 			}
-			reply := res.Text
-			if reply == "" {
-				reply = "Understood."
+			reply := r.Text
+			if strings.TrimSpace(reply) == "" {
+				reply = "OK"
 			}
 			msgs = append(msgs, adapters.Message{Role: "assistant", Content: reply})
 		}
-		out.Series = map[string][]float64{"ttft_ms_by_turn": ttfts}
-		out.Metrics["ttft_first_ms"] = ttfts[0]
-		out.Metrics["ttft_last_ms"] = ttfts[len(ttfts)-1]
-		if len(tgs) > 0 {
-			sort.Float64s(tgs)
-			out.Metrics["tg_median"] = Percentile(tgs, 0.5)
+		if question >= 0 {
+			items = append(items, schema.CheckItem{Index: d*checks.DialogQuestions + question, Reply: r})
 		}
-	case "rag_long", "summarize":
-		res, est, err := e.chatPrompt(ctx, it)
-		if err != nil {
-			return out, err
-		}
-		rep := Measure(res, MeasureOpts{PromptFallback: est})
-		_, tg := Reported(rep)
-		out.Metrics["ttft_ms"], out.Metrics["e2e_ms"] = rep.TTFTms, rep.E2Ems
-		if tg > 0 {
-			out.Metrics["tg"] = tg
-		}
-		out.Metrics["prompt_tokens"] = float64(rep.PromptTokens)
-	case "json_constrained":
-		ask := []adapters.Message{{Role: "user", Content: e.NextNonce() + "\nReturn a JSON object with a string field name and an integer field n describing any fictional person."}}
-		schemaJSON := json.RawMessage(`{"type":"json_schema","json_schema":{"name":"p","schema":{"type":"object","properties":{"name":{"type":"string"},"n":{"type":"integer"}},"required":["name","n"],"additionalProperties":false},"strict":true}}`)
-		plain, err := e.chat(ctx, ask, 128, nil)
-		if err != nil {
-			return out, err
-		}
-		gram, err := e.chat(ctx, ask, 128, func(r *adapters.GenRequest) {
-			r.ResponseFormat = schemaJSON
-			r.MinTokens, r.IgnoreEOS = 0, false
-		})
-		if err != nil {
-			return out, err
-		}
-		_, tp := Reported(Measure(plain, MeasureOpts{}))
-		_, tgm := Reported(Measure(gram, MeasureOpts{}))
-		out.Metrics["tg_plain"] = tp
-		// A grammar-constrained reply that reports no tokens is not a rate of 0 tok/s: publishing 0
-		// would rank as an infinitely slow engine. Omit the metric and record why.
-		if tgm > 0 {
-			out.Metrics["tg_grammar"] = tgm
-		} else {
-			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
-				"scenario json_constrained: grammar decode rate unavailable (engine reported no tokens); tg_grammar omitted")
-		}
-		v := 0.0
-		if json.Valid([]byte(gram.Text)) {
-			v = 1
-		}
-		out.Metrics["valid"] = v
-	case "agent_tools":
-		// BENCHMARK_SPEC §6.5: a 3k-token system prompt plus a tool schema, then 5 sequential tool-call
-		// rounds. A round counts as valid when the engine returns a tool call whose arguments parse as
-		// JSON and carry the required string field. The long system prompt is tool-focused (repeated
-		// usage rules): an unrelated-prose filler let the model answer in text or continue the prose on
-		// some seeds, which measured distraction instead of tool calling.
-		var sb strings.Builder
-		sb.WriteString("You are a weather assistant. Always answer by calling the get_weather tool.")
-		for k := 1; sb.Len() < 11500; k++ {
-			fmt.Fprintf(&sb, "\n\nRule %d: The weather assistant answers only by calling the get_weather tool, "+
-				"passing the city name and optionally the unit (c or f). It never invents forecasts, never replies "+
-				"with prose and never writes code; when the user names a city, call get_weather with that city.", k)
-		}
-		sb.WriteString("\n\nYou are a weather assistant. Always answer by calling the get_weather tool.")
-		sys := e.NextNonce() + "\n" + sb.String()
-		tools := []any{map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        "get_weather",
-				"description": "Get the current weather for a city.",
-				"parameters": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"city": map[string]any{"type": "string", "description": "City name"},
-						"unit": map[string]any{"type": "string", "enum": []string{"c", "f"}},
-					},
-					"required":             []string{"city"},
-					"additionalProperties": false,
-				},
-			},
-		}}
-		msgs := []adapters.Message{
-			{Role: "system", Content: sys},
-			{Role: "user", Content: "What is the weather in Kyoto, Japan? Call the get_weather tool."},
-		}
-		cities := []string{"Kyoto, Japan", "Reykjavik, Iceland", "Nairobi, Kenya", "Valparaiso, Chile", "Hobart, Australia"}
-		var e2es []float64
-		valid, rounds := 0, 0
-		for i, city := range cities {
-			if i > 0 {
-				msgs = append(msgs, adapters.Message{Role: "user", Content: "Now the weather in " + city + "? Call the get_weather tool."})
-			}
-			res, err := e.chat(ctx, msgs, 128, func(r *adapters.GenRequest) { r.Tools = tools })
-			if err != nil {
-				return out, err
-			}
-			e2es = append(e2es, Measure(res, MeasureOpts{}).E2Ems)
-			rounds++
-			if len(res.ToolCalls) == 0 {
-				break // no assistant turn to continue from; the rate records the failure
-			}
-			call := res.ToolCalls[0]
-			var args struct {
-				City string `json:"city"`
-				Unit string `json:"unit"`
-			}
-			if json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && args.City != "" {
-				valid++
-			}
-			if call.ID == "" || call.Function.Name == "" {
-				break
-			}
-			msgs = append(msgs, adapters.Message{Role: "assistant", Content: res.Text, ToolCalls: []adapters.ToolCall{call}})
-			msgs = append(msgs, adapters.Message{
-				Role: "tool", ToolCallID: call.ID,
-				Content: `{"temp_c": 18, "conditions": "clear", "city": "` + city + `"}`,
-			})
-		}
-		out.Series = map[string][]float64{"e2e_ms_by_round": e2es}
-		out.Metrics["rounds"] = float64(rounds)
-		out.Metrics["tool_call_rate"] = float64(valid) / float64(len(cities))
-		if len(e2es) > 0 {
-			sum := 0.0
-			for _, v := range e2es {
-				sum += v
-			}
-			out.Metrics["e2e_ms"] = sum / float64(len(e2es))
-		}
-		if valid < len(cities) {
-			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
-				fmt.Sprintf("scenario agent_tools: %d of %d rounds returned a valid tool call", valid, len(cities)))
-		}
-	default:
-		return out, fmt.Errorf("unknown scenario %q", it.ID)
 	}
-	return out, nil
+	return items, ttft, nil
 }
 
-func indexAfterNonce(s string) int {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			return i + 1
+// runCases runs the tool calls or the JSON cases. An engine that refuses every one of them was not started with the feature.
+func (e *Env) runCases(ctx context.Context, it Item) error {
+	var request func(i int) adapters.GenRequest
+	plain := checks.ToolPlain
+	if it.ID == schema.CheckToolCalls {
+		tools := checks.Tools()
+		request = func(i int) adapters.GenRequest {
+			return adapters.GenRequest{Messages: userMessage(checks.ToolRequest(i)), Tools: tools}
 		}
-	}
-	return 0
-}
-
-func (e *Env) chatPrompt(ctx context.Context, it Item) (adapters.GenResult, int, error) {
-	text, est, err := e.BuildPrompt(ctx, it.PromptTokens, "prose")
-	if err != nil {
-		return adapters.GenResult{}, 0, err
-	}
-	if it.ID == "rag_long" {
-		text += "\n\nQuestion: Who is mentioned most often in the text above?"
 	} else {
-		text = "Summarize the following document.\n\n" + text
+		plain = func(i int) string { return checks.JSONRequest(checkSuite, i) }
+		request = func(i int) adapters.GenRequest {
+			return adapters.GenRequest{Messages: userMessage(plain(i)), ResponseFormat: checks.ResponseFormat(checkSuite, i)}
+		}
 	}
-	res, err := e.chat(ctx, []adapters.Message{{Role: "user", Content: text}}, it.GenTokens, nil)
-	return res, est, err
+	check := schema.EngineCheck{ID: it.ID}
+	refused := 0
+	for i := range checks.Count(checkSuite, it.ID) {
+		req := request(i)
+		req.MaxTokens = it.GenTokens
+		r, _, err := e.ask(ctx, req)
+		if err != nil {
+			return err
+		}
+		if r.Error == schema.CheckErrHTTP {
+			refused++
+		}
+		check.Items = append(check.Items, schema.CheckItem{Index: i, Reply: r})
+	}
+	if refused == len(check.Items) {
+		e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, fmt.Sprintf("engine check %s skipped: the engine refused every request", it.ID))
+		e.SkipTests("scenario", it, schema.SkipUnsupported)
+		return nil
+	}
+	if err := e.askPlain(ctx, it.ID, check.Items, it.GenTokens, plain); err != nil {
+		return err
+	}
+	e.Run.EngineChecks = append(e.Run.EngineChecks, check)
+	return nil
 }

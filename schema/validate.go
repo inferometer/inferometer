@@ -24,6 +24,7 @@ var (
 	ValidSkipReasons = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached, SkipTooShort, SkipThinking}
 	// TextKinds are the kinds of the fixed text-speed test, in the order it runs them.
 	TextKinds           = []string{TextProse, TextCode, TextJSON}
+	ValidEngineChecks   = []string{CheckDialog, CheckToolCalls, CheckJSONSchema}
 	ValidDepthStops     = []string{StopServerContext, StopModelContext, StopRestricted, StopUser, StopUploadDeadline, StopSlowPrefill, StopSafetyCeiling, StopMemory, StopNotReached, StopError}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
@@ -36,6 +37,8 @@ const (
 	maxTaskItems    = 10000 // per family; far above any suite, and the server stores the count as int32
 	maxForbidden    = 64
 	maxForbiddenLen = 128
+	maxCheckItems   = 64 // per engine check; the suite has at most 12
+	maxCheckName    = 128
 	maxModelBytes   = 1 << 50 // 1 PiB; catches a wrong unit, not a large model
 )
 
@@ -253,6 +256,75 @@ func (v *validator) textSpeed(list []TextSpeed) {
 			v.add(f+".contaminated", "requires contamination_check %q", ContamContaminated)
 		}
 		v.reps(f, t.Reps)
+	}
+}
+
+// MaxCheckCalls caps the tool calls kept from one reply; more than one is already wrong.
+const MaxCheckCalls = 8
+
+// engineChecks checks the form of the replies (BENCHMARK_SPEC §6.5). Whether they are right is up to suite/checks.
+func (v *validator) engineChecks(list []EngineCheck) {
+	seen := map[string]bool{}
+	for i, c := range list {
+		f := fmt.Sprintf("engine_checks[%d]", i)
+		if !inStrings(ValidEngineChecks, c.ID) {
+			v.add(f+".id", "must be dialog, tool_calls or json_schema")
+		} else if seen[c.ID] {
+			v.add(f+".id", "%s is listed twice", c.ID)
+		}
+		seen[c.ID] = true
+		v.skip(f+".skipped", c.Skipped)
+		if (c.Skipped == nil) != (len(c.Items) > 0) {
+			v.add(f+".items", "required unless skipped, and empty when skipped")
+		}
+		if len(c.Items) > maxCheckItems {
+			v.add(f+".items", "at most %d", maxCheckItems)
+			continue
+		}
+		index := map[int]bool{}
+		for j, it := range c.Items {
+			g := fmt.Sprintf("%s.items[%d]", f, j)
+			v.nonNeg(g+".index", it.Index, maxCheckItems)
+			if index[it.Index] {
+				v.add(g+".index", "%d is listed twice", it.Index)
+			}
+			index[it.Index] = true
+			v.checkReply(g+".reply", it.Reply)
+			if it.Plain != nil {
+				v.checkReply(g+".plain", *it.Plain)
+			}
+		}
+	}
+}
+
+func (v *validator) checkReply(f string, r CheckReply) {
+	v.capTextAt(f+".text", r.Text, MaxCheckTextBytes)
+	if len(r.Calls) > MaxCheckCalls {
+		v.add(f+".calls", "at most %d", MaxCheckCalls)
+	}
+	for i, c := range r.Calls {
+		v.capTextAt(fmt.Sprintf("%s.calls[%d].name", f, i), c.Name, maxCheckName)
+		v.capTextAt(fmt.Sprintf("%s.calls[%d].arguments", f, i), c.Arguments, MaxCheckTextBytes)
+	}
+	if !inStrings([]string{"", CheckErrHTTP, CheckErrTimeout, CheckErrTruncated}, r.Error) {
+		v.add(f+".error", "must be http, timeout or truncated")
+	} else if r.Error != "" && (r.Text != "" || len(r.Calls) > 0) {
+		v.add(f+".error", "a request that failed has no reply")
+	}
+}
+
+// Cap shortens the texts of a reply to what a run document may hold. A shortened reply counts as cut.
+func (r *CheckReply) Cap() {
+	short := func(s string, n int) string {
+		if len(s) > n {
+			r.Cut = true
+		}
+		return CapUTF8(s, n)
+	}
+	r.Text = short(r.Text, MaxCheckTextBytes)
+	r.Calls = r.Calls[:min(len(r.Calls), MaxCheckCalls)]
+	for i, c := range r.Calls {
+		r.Calls[i] = CheckCall{Name: short(c.Name, maxCheckName), Arguments: short(c.Arguments, MaxCheckTextBytes)}
 	}
 }
 
@@ -648,6 +720,7 @@ func (r *Run) Validate() error {
 	}
 
 	v.textSpeed(r.TextSpeed)
+	v.engineChecks(r.EngineChecks)
 	v.drafting(&r.Engine)
 
 	// Tasks
@@ -916,6 +989,7 @@ func (r *Run) CheckSizes() error {
 			v.capTextAt(fmt.Sprintf("tasks.items[%d].output", i), it.Output, TaskOutputLimit(r.SuiteVersion))
 		}
 	}
+	v.engineChecks(r.EngineChecks)
 	if a := r.Accuracy; a != nil {
 		for i, b := range a.Benches {
 			for j, it := range b.Items {

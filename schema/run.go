@@ -40,6 +40,8 @@ const (
 	// MaxTaskOutputBytes caps a task output from suite 2.0. It holds a whole reply at the largest token budget; a
 	// longer one keeps its end (TaskItem.Clipped).
 	MaxTaskOutputBytes = 16384
+	// MaxCheckTextBytes caps each text of an engine check: a reply, and the arguments of one tool call.
+	MaxCheckTextBytes = 4096
 )
 
 type Mode string
@@ -154,6 +156,9 @@ type Run struct {
 	// TextSpeed is the decode speed of three fixed replies, one per kind of text (suite 2.0, BENCHMARK_SPEC §6.7).
 	// Always in full runs; in standard runs only when the engine drafts. The replies themselves are not recorded.
 	TextSpeed []TextSpeed `json:"text_speed,omitempty"`
+	// EngineChecks are the replies to the graded engine checks (suite 2.0, BENCHMARK_SPEC §6.5). They carry no verdict:
+	// client, server and site all grade them with suite/checks.
+	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
 	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
 	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
@@ -1075,6 +1080,55 @@ type TemplateCheck struct {
 	PlainLeaks      int    `json:"plain_leaks,omitempty"`
 	Errors          int    `json:"errors,omitempty"` // harness errors excluded from N
 }
+
+// ---------- Engine checks (BENCHMARK_SPEC §6.5) ----------
+
+// EngineCheck holds the replies of one check, or why it did not run.
+type EngineCheck struct {
+	ID      string      `json:"id"` // dialog | tool_calls | json_schema
+	Items   []CheckItem `json:"items"`
+	Skipped *string     `json:"skipped"`
+}
+
+// Engine check ids (EngineCheck.ID).
+const (
+	CheckDialog     = "dialog"      // questions after a chat of several turns
+	CheckToolCalls  = "tool_calls"  // the right tool with the right arguments, or no call when no tool fits
+	CheckJSONSchema = "json_schema" // facts put into JSON of a fixed form (response_format)
+)
+
+// CheckItem is one case. Index is its number in suite/checks.
+type CheckItem struct {
+	Index int        `json:"index"`
+	Reply CheckReply `json:"reply"`
+	// Plain is the reply to the same case as one plain text message. It is only asked for when Reply is wrong: a model that
+	// gets it right this way was let down by the engine.
+	Plain *CheckReply `json:"plain,omitempty"`
+}
+
+// CheckReply is what came back for one request.
+type CheckReply struct {
+	Text  string      `json:"text"`
+	Calls []CheckCall `json:"calls,omitempty"`
+	// Cut: the reply stopped on the token limit.
+	Cut bool `json:"cut,omitempty"`
+	// Error is set when there was no complete reply. "http": the engine refused the request, which counts as a wrong
+	// answer. "timeout" and "truncated" (the stream broke off) do not count.
+	Error string `json:"error,omitempty"`
+}
+
+// CheckCall is a tool call as the engine returned it. Arguments should be a JSON object, but may be any text.
+type CheckCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// CheckReply.Error values.
+const (
+	CheckErrHTTP      = "http"
+	CheckErrTimeout   = "timeout"
+	CheckErrTruncated = "truncated"
+)
 
 // ---------- Telemetry (BENCHMARK_SPEC §4) ----------
 

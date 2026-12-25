@@ -72,6 +72,8 @@ type fakeAdapter struct {
 	soloSeen int
 	// empty makes Complete return a result with no text, usage or timings (a broken measurement).
 	empty bool
+	// answer, when set, writes the reply to the requests it knows (nil = the default text).
+	answer func(r adapters.GenRequest) (*schema.CheckReply, error)
 	// coldFor/coldSpeed model clock ramp: requests that start within coldFor of the first request run at
 	// coldSpeed x the steady rate.
 	coldFor   time.Duration
@@ -101,8 +103,6 @@ type fakeAdapter struct {
 	groups       map[time.Time]*rvGroup
 	lastMessages []adapters.Message
 	lastPrompt   string
-	toolRequests int // requests that carried a tool schema
-	toolResults  int // requests that carried a tool-result turn
 }
 
 type rvGroup struct {
@@ -195,15 +195,6 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	call := f.requests
 	f.lastMessages = append([]adapters.Message(nil), r.Messages...)
 	f.lastPrompt = r.Prompt
-	if len(r.Tools) > 0 {
-		f.toolRequests++
-	}
-	for _, m := range r.Messages {
-		if m.Role == "tool" && m.ToolCallID != "" {
-			f.toolResults++
-			break
-		}
-	}
 	if f.promptCalls == nil {
 		f.promptCalls = map[int]int{}
 		f.concCalls = map[int]int{}
@@ -215,6 +206,13 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	f.mu.Unlock()
 	if f.failReq != nil {
 		if err := f.failReq(r); err != nil {
+			return adapters.GenResult{}, err
+		}
+	}
+	var a *schema.CheckReply
+	if f.answer != nil {
+		var err error
+		if a, err = f.answer(r); err != nil {
 			return adapters.GenResult{}, err
 		}
 	}
@@ -286,6 +284,12 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	if n < 1 {
 		n = 1
 	}
+	if a != nil {
+		n = 1 + fakeTokens(a.Text)
+		for _, c := range a.Calls {
+			n += fakeTokens(c.Name + c.Arguments)
+		}
+	}
 	if f.shortBy > 0 && n > 1 {
 		n = max(1, n-f.shortBy)
 	}
@@ -303,15 +307,15 @@ func (f *fakeAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adap
 	if f.native {
 		res.Native = &adapters.NativeTimings{PromptTokens: nPrompt, GenTokens: n, PPTokPerSec: ppEff, TGTokPerSec: tgEff}
 	}
-	if r.ResponseFormat != nil {
-		res.Text = `{"name":"a","n":1}`
-	}
-	if f.tools && len(r.Tools) > 0 {
-		res.Text = ""
-		res.ToolCalls = []adapters.ToolCall{{
-			ID: fmt.Sprintf("call_%d", call), Type: "function",
-			Function: adapters.ToolFunction{Name: "get_weather", Arguments: `{"city":"Kyoto, Japan"}`},
-		}}
+	if a != nil {
+		res.Text, res.FinishReason = a.Text, "stop"
+		if a.Cut {
+			res.FinishReason = "length"
+		}
+		for i, c := range a.Calls {
+			res.ToolCalls = append(res.ToolCalls, adapters.ToolCall{ID: fmt.Sprintf("call_%d_%d", call, i), Type: "function",
+				Function: adapters.ToolFunction{Name: c.Name, Arguments: c.Arguments}})
+		}
 	}
 	f.clk.AdvanceTo(res.TLast)
 	return res, nil
