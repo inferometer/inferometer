@@ -221,11 +221,20 @@ func TestMeasure(t *testing.T) {
 		{name: "unfinished strata pack", fails: true, build: func(t *testing.T, d string) (string, *tableFile, Size) {
 			return write(t, d, "m.strata", strataFile(0, 0, 500)[:4200]), nil, Size{}
 		}},
-		{name: "basalt pack: table, draft head and vision are not weights", build: func(t *testing.T, d string) (string, *tableFile, Size) {
-			meta := `{"gguf_kv":{"qwen4exp.ple.ngram_size":3},"tensors":{"per_layer_token_embd.weight":{"bytes":300},"a":{"bytes":100}}}`
-			p := write(t, d, "m.basalt", basaltFile(section{"gguf", make([]byte, 400)}, section{"mtp/dense", make([]byte, 50)},
+		{name: "basalt pack: only listed tensors and experts are weights", build: func(t *testing.T, d string) (string, *tableFile, Size) {
+			meta := `{"gguf_kv":{"qwen4exp.ple.ngram_size":3},"tensors":{"per_layer_token_embd.weight":{"bytes":300},"blk.0.a":{"bytes":100},
+				"blk.1.a":{"bytes":7},"blk.1.nextn.hnorm.weight":{"bytes":3},"mtp.fc.weight":{"bytes":20},"dspark.a":{"bytes":30}}}`
+			p := write(t, d, "m.basalt", basaltFile(section{"gguf", make([]byte, 460)}, section{"experts", make([]byte, 900)},
+				section{"dense", make([]byte, 80)}, section{"hc8", make([]byte, 40)}, section{"mtp/dense", make([]byte, 50)},
 				section{"vision/mmproj", make([]byte, 60)}, section{"meta", []byte(meta)}))
-			return p, nil, Size{WeightBytes: bytesOf(t, p) - 300 - 110, EngramBytes: 300, FileName: "m.basalt"}
+			return p, nil, Size{WeightBytes: 1000, EngramBytes: 300, FileName: "m.basalt"}
+		}},
+		{name: "basalt pack with only a draft head", fails: true, build: func(t *testing.T, d string) (string, *tableFile, Size) {
+			return write(t, d, "m.basalt", basaltFile(section{"mtp/experts", make([]byte, 50)}, section{"meta", []byte(`{"tensors":{"mtp.a":{"bytes":9}}}`)})), nil, Size{}
+		}},
+		{name: "a draft layer inside the GGUF is not part of the weights", build: func(t *testing.T, d string) (string, *tableFile, Size) {
+			p := write(t, d, "m.gguf", ggufFile(plain, tensor{"blk.0.a", 64}, tensor{"blk.1.a", 32}, tensor{"blk.1.nextn.hnorm.weight", 32}))
+			return p, nil, Size{WeightBytes: bytesOf(t, p) - 4*64, FileName: "m.gguf"}
 		}},
 		{name: "unfinished basalt pack", fails: true, build: func(t *testing.T, d string) (string, *tableFile, Size) {
 			b := basaltFile(section{"gguf", make([]byte, 400)})
@@ -294,7 +303,7 @@ func TestFindSources(t *testing.T) {
 	tab2 := write(t, dir, "ngram-Q4.gguf", ggufFile(nil, tensor{table.name, 10}))
 	draft := write(t, dir, "mtp.gguf", ggufFile(plain, tensor{"x", 5}))
 	mmproj := write(t, dir, "mmproj.gguf", ggufFile(map[string]any{"general.architecture": "clip"}, w))
-	pack := write(t, dir, "m.basalt", basaltFile(section{"gguf", make([]byte, 400)}))
+	pack := write(t, dir, "m.basalt", basaltFile(section{"gguf", make([]byte, 400)}, section{"meta", []byte(`{"tensors":{"a":{"bytes":400}}}`)}))
 	cached := write(t, os.Getenv("HF_HUB_CACHE"), "models--org--name/snapshots/abc/model.safetensors", shard(map[string]int64{"a": 100}))
 	cachedGGUF := write(t, os.Getenv("HF_HUB_CACHE"), "models--unsloth--X-GGUF/snapshots/abc/X.gguf", ggufFile(plain, w))
 	for _, r := range []string{"r1", "r2"} {
@@ -315,7 +324,7 @@ func TestFindSources(t *testing.T) {
 		{"relative path from the process", Request{Cmdline: "./llama-server -m ./m.gguf", Engine: "llama.cpp", Cwd: dir}, m},
 		{"rustingstrata", Request{Cmdline: "rustingstrata serve --model " + model + " --gpu --ctx 4096", Engine: "rustingstrata"}, m},
 		{"engine without a catalog entry", Request{Cmdline: "tegel serve --model " + pack + " --port 1", Engine: "tegel"},
-			Size{WeightBytes: bytesOf(t, pack), FileName: "m.basalt"}},
+			Size{WeightBytes: 400, FileName: "m.basalt"}},
 		{"strata: native trunk, separate table, draft head and projector", Request{Engine: "strata",
 			Cmdline: "strata --pack " + dir + " --native " + split + " --native-dense-gguf " + split + " --ple-gguf " + tab + " --mtp " + draft + " --mmproj " + mmproj},
 			Size{WeightBytes: bytesOf(t, split), EngramBytes: bytesOf(t, tab), FileName: "q-00001-of-00002.gguf"}},
