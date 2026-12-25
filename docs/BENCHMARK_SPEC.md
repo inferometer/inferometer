@@ -445,7 +445,7 @@ JSON grammar. Every answer is graded. The cases are fixed and the same for every
 |---|---|---|
 | `dialog` | 4 chats of 11 turns. The user gives 8 notes and changes some of them; the replies are 16 tokens at most. Then come 3 questions: a changed fact, a sum, an unchanged fact | 12 |
 | `tool_calls` | 12 single requests with the same 4 tools and no `tool_choice`, so the engine uses its default, `auto`. For 3 of them no tool fits, and a call is wrong | 12 |
-| `json_schema` | 8 `json_fill` items (§8.1) with `response_format: json_schema` | 8 |
+| `json_schema` | 8 `json_fill` items (§8.1) of levels 1 and 2 with `response_format: json_schema` | 8 |
 
 **Requests.** Chat template, `temperature` 0, thinking off in every profile. The chats start with a unique line and then reuse their own turns.
 The scenario `chat_multiturn` records the time to first token of each turn (median over the chats), which shows whether the engine reuses the
@@ -457,8 +457,9 @@ that are valid JSON of the right types with the right values, and no argument th
 the right values. Each wrong answer gets a reason code, such as `old_value`, `no_call` or `schema_ignored`.
 
 **Engine or model.** After a wrong answer the client asks for the same thing in one plain user message: the notes and the question, the tool list as
-text, or the JSON task without `response_format`. If the plain answer is right, the cause is the `engine`; if it is wrong too, the `model`; without a
-usable plain answer it is `unknown`. Two failures need no plain message, because the engine promised the form: a reply that is not JSON, or JSON that does not
+text, or the JSON task without `response_format`. If the plain answer is wrong too, the cause is the `model`. If it is right, the cause is the `engine`
+only when the reply shows it: a refused request, an empty reply, broken or wrongly typed arguments, a call that stands in the text, or two wrong answers in one chat.
+Everything else is `unknown`, because a model also slips by chance. Two failures need no plain message, because the engine promised the form: a reply that is not JSON, or JSON that does not
 follow the schema, is always the engine's (unless the token limit cut it off). An HTTP error on a request is a wrong answer (`rejected`). A timeout or a cut connection
 is not counted (`errors`).
 

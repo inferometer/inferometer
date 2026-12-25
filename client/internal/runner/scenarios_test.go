@@ -122,7 +122,7 @@ func TestChecksTellEngineFromModel(t *testing.T) {
 					a, _ := right(r)
 					return &schema.CheckReply{Text: strings.Replace(a.Text, `"name":"`, `"name":"X`, 1)}, nil
 				}
-				return &schema.CheckReply{Text: "get_weather Sunday"}, nil
+				return &schema.CheckReply{Text: "get_weather convert_currency create_event search_orders Sunday"}, nil // calls that no parser took out
 			}
 		})
 		// Three tool cases want no call, and any text is right there.
@@ -131,6 +131,8 @@ func TestChecksTellEngineFromModel(t *testing.T) {
 			engine, model := n, 0
 			if modelIsWeak {
 				engine, model = 0, n
+			} else if id == schema.CheckJSONSchema {
+				engine = 0 // the form is right, so nothing points to the engine
 			}
 			if r.Total-r.Passed != n || r.EngineFaults != engine || r.ModelFaults != model {
 				t.Errorf("%s: %+v, want %d wrong", name, r, n)

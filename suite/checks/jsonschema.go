@@ -9,7 +9,7 @@ import (
 	"github.com/inferometer/inferometer/suite/tasks"
 )
 
-// The JSON cases are the first items of the json_fill tasks, two per difficulty.
+// The JSON cases are the first items of the json_fill tasks of the two easy levels: the check is about the form, not about mental arithmetic.
 const (
 	jsonItems  = 8
 	jsonFamily = "json_fill"
@@ -51,7 +51,7 @@ func form(prompt string) (fs []field, end int) {
 }
 
 func jsonItem(suiteMajor, i int) tasks.Item {
-	it, _ := tasks.ItemAt(suiteMajor, jsonFamily, i)
+	it, _ := tasks.ItemAt(suiteMajor, jsonFamily, i/2*4+i%2) // the levels take turns: 1 2 3 4 1 2 ...
 	return it
 }
 

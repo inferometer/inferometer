@@ -245,7 +245,7 @@ func TestJSONCases(t *testing.T) {
 			t.Errorf("item %d: plain replies are graded like the task", i)
 		}
 	}
-	if fmt.Sprint(per) != "map[1:2 2:2 3:2 4:2]" {
+	if fmt.Sprint(per) != "map[1:4 2:4]" {
 		t.Errorf("items per difficulty: %v", per)
 	}
 }
@@ -282,12 +282,22 @@ func TestSummary(t *testing.T) {
 	}
 	right, bad := text(`{"tool":"get_weather","arguments":{"city":"Kyoto","unit":"c"}}`), text("Sunny.")
 	refused := schema.CheckReply{Error: schema.CheckErrHTTP}
+	none, sum := text(`{"tool": null}`), Right(2, schema.CheckDialog, 4)
 	for _, x := range []struct {
 		name, id string
 		change   func(*schema.EngineCheck)
 		want     Result
 	}{
-		{"plain message right", schema.CheckToolCalls, put(0, bad, &right), Result{Passed: 11, Total: 12, EngineFaults: 1, Failures: []Failure{{0, ReasonNoCall, CauseEngine}}}},
+		{"plain message right, nothing points to the engine", schema.CheckToolCalls, put(0, bad, &right), Result{Passed: 11, Total: 12, Failures: []Failure{{0, ReasonNoCall, CauseUnknown}}}},
+		{"the call stands in the text", schema.CheckToolCalls, put(0, text(`<tool_call>{"name":"get_weather"}</tool_call>`), &right), Result{Passed: 11, Total: 12, EngineFaults: 1, Failures: []Failure{{0, ReasonNoCall, CauseEngine}}}},
+		{"empty reply", schema.CheckToolCalls, put(9, text(""), &none), Result{Passed: 11, Total: 12, EngineFaults: 1, Failures: []Failure{{9, ReasonEmpty, CauseEngine}}}},
+		{"one slip in a chat", schema.CheckDialog, put(4, text("20"), &sum), Result{Passed: 11, Total: 12, Failures: []Failure{{4, ReasonWrong, CauseUnknown}}}},
+		{"a chat got lost", schema.CheckDialog, func(c *schema.EngineCheck) {
+			for _, i := range []int{3, 4} {
+				ok := Right(2, schema.CheckDialog, i)
+				c.Items[i].Reply, c.Items[i].Plain = text("I do not know."), &ok
+			}
+		}, Result{Passed: 10, Total: 12, EngineFaults: 2, Failures: []Failure{{3, ReasonWrong, CauseEngine}, {4, ReasonWrong, CauseEngine}}}},
 		{"plain message wrong", schema.CheckToolCalls, put(0, bad, &bad), Result{Passed: 11, Total: 12, ModelFaults: 1, Failures: []Failure{{0, ReasonNoCall, CauseModel}}}},
 		{"no plain message", schema.CheckToolCalls, put(0, bad, nil), Result{Passed: 11, Total: 12, Failures: []Failure{{0, ReasonNoCall, CauseUnknown}}}},
 		{"plain message failed", schema.CheckToolCalls, put(0, bad, &refused), Result{Passed: 11, Total: 12, Failures: []Failure{{0, ReasonNoCall, CauseUnknown}}}},

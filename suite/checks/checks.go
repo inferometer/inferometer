@@ -1,7 +1,7 @@
 // Package checks holds the graded engine checks of suite 2.0 (BENCHMARK_SPEC §6.5): a chat over several turns, tool calls and
 // JSON of a fixed form. Each case uses a feature of the engine (chat template, reuse of the conversation, tool parser, JSON
-// grammar). When a reply is wrong, the client asks for the same thing in one plain message: a model that gets that right was let
-// down by the engine.
+// grammar). When a reply is wrong, the client asks for the same thing in one plain message. A model that gets that wrong too is the
+// cause. A right plain answer alone does not convict the engine, because a model also slips by chance: see engineBroke.
 //
 // The cases are fixed and the same for everyone. A run document holds only replies; client and server grade them here.
 package checks
@@ -58,9 +58,9 @@ const (
 
 // Causes of a wrong reply.
 const (
-	CauseEngine  = "engine"  // the model gets the plain message right, or the engine broke the form it promised
+	CauseEngine  = "engine"  // the reply shows it: see engineBroke and brokeForm
 	CauseModel   = "model"   // the plain message is wrong too
-	CauseUnknown = "unknown" // there is no usable reply to the plain message
+	CauseUnknown = "unknown" // the plain message is right or has no usable reply, and nothing points to the engine
 )
 
 // Grade returns why a reply is wrong, or "" when it is right. plain says that it answers the plain message.
@@ -89,6 +89,20 @@ func counts(r schema.CheckReply) bool { return r.Error == "" || r.Error == schem
 // brokeForm reports a failure that no model can cause: the engine promised JSON of this form.
 func brokeForm(why string) bool {
 	return why == ReasonNotJSON || strings.HasPrefix(why, ReasonSchemaIgnored)
+}
+
+// engineBroke reports whether a wrong reply points to the engine, given that the model got the plain message right: the request was
+// refused, nothing came back, the arguments of a call are broken, or the call stands in the text because the tool parser missed it.
+// A wrong value does not: Gemma 4 once added up 20 instead of 16 in a chat and got it right the next time, with the same engine.
+func engineBroke(id string, index int, r schema.CheckReply, why string) bool {
+	why, _, _ = strings.Cut(why, ":")
+	switch why {
+	case ReasonRejected, ReasonEmpty, ReasonArgsNotJSON, ReasonWrongType:
+		return true
+	case ReasonNoCall:
+		return id == schema.CheckToolCalls && strings.Contains(r.Text, toolCases[index].want.tool)
+	}
+	return false
 }
 
 // NeedsPlain reports whether the plain message has to be sent to tell the engine from the model.
@@ -148,6 +162,13 @@ func grade(suite int, c schema.EngineCheck) Result {
 	if !whole {
 		return res
 	}
+	lost := map[int]int{} // by dialog: wrong answers that the model knows from the plain message
+	for _, it := range items {
+		if c.ID == schema.CheckDialog && it.Plain != nil && counts(it.Reply) &&
+			Grade(suite, c.ID, it.Index, it.Reply, false) != "" && Grade(suite, c.ID, it.Index, *it.Plain, true) == "" {
+			lost[it.Index/DialogQuestions]++
+		}
+	}
 	for _, it := range items {
 		if !counts(it.Reply) {
 			res.Errors++
@@ -164,10 +185,10 @@ func grade(suite int, c schema.EngineCheck) Result {
 		case brokeForm(why):
 			f.Cause = CauseEngine
 		case it.Plain == nil || it.Plain.Error != "":
-		case Grade(suite, c.ID, it.Index, *it.Plain, true) == "":
-			f.Cause = CauseEngine
-		default:
+		case Grade(suite, c.ID, it.Index, *it.Plain, true) != "":
 			f.Cause = CauseModel
+		case engineBroke(c.ID, it.Index, it.Reply, why), lost[it.Index/DialogQuestions] > 1: // two of three: the conversation got lost
+			f.Cause = CauseEngine
 		}
 		switch f.Cause {
 		case CauseEngine:

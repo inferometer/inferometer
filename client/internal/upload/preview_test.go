@@ -199,7 +199,7 @@ func TestCheckLines(t *testing.T) {
 		run.EngineChecks[1].Items = append(run.EngineChecks[1].Items, schema.CheckItem{Index: i, Reply: checks.Right(2, schema.CheckDialog, i)})
 	}
 	right := run.EngineChecks[1].Items[1].Reply
-	run.EngineChecks[1].Items[1] = schema.CheckItem{Index: 1, Reply: schema.CheckReply{Text: "?"}, Plain: &right}
+	run.EngineChecks[1].Items[1] = schema.CheckItem{Index: 1, Reply: schema.CheckReply{}, Plain: &right} // an empty reply points to the engine
 	want := "Engine checks: chat over several turns 2 of 3 right, 1 wrong because of the engine\n  Engine checks: tool calls not run (unsupported)\n"
 	if pv := Preview(run, -1); !strings.Contains(pv, want) {
 		t.Errorf("missing %q in:\n%s", want, pv)
