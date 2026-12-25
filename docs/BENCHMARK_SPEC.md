@@ -132,8 +132,9 @@ Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves 
 - **Exact size of the model files** (`evidence.size`), when the engine runs on this machine and its files can be found.
   `weight_bytes` is the main weights: every part of a split GGUF, a `.strata` or `.basalt` pack, or the safetensors shards
   that the index lists. `engram_bytes` is the engram table (n-gram, per-layer embedding), as its own file or inside the
-  main one; the GGUF header and tensor names decide, never a list of models. Separate draft heads and vision projectors are left
-  out. The files are found through the path the engine reports, the model `compare` launched, `--engine-cmd` (or the process
+  main one; the GGUF header and tensor names decide, never a list of models. Draft heads, whether separate or built into
+  the same file, vision projectors, and second copies of weights that a pack keeps in another layout are left out, so the same
+  quant has the same size in every engine. The files are found through the path the engine reports, the model `compare` launched, `--engine-cmd` (or the process
   command line, only with `--inspect-process`), or the local Hugging Face cache for a repo id the engine reports. For Ollama the
   size from its API is the fallback (`source: "ollama"`). Only headers are read. The size is never estimated: with a missing part,
   an unfinished download, an unknown container or a remote engine the field is absent. `file_name` is then the exact base name;
