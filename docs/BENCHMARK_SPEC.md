@@ -94,9 +94,13 @@ Probe endpoints (verify each against the current engine version when implementin
 | Generic OpenAI-compatible | `GET /v1/models` | client-side only | none | everything still works via calibration |
 
 Captured: engine name, version string + commit if exposed, **backend** (CUDA/ROCm/Vulkan/Metal/SYCL/CPU, from
-`--engine-backend`, the engine API's build_info/runtime, the launch command, or the `ggml-<backend>` library names
-next to a local serving executable; left empty with a detection warning when none of them identifies it, so the run
-is never ranked as a separate "unknown backend" engine build), **wrapper chain** (for example
+`--engine-backend`, the engine API's build_info/runtime, the `ggml-<backend>` library names next to a local serving
+executable, the launch command, or the user's own answer. The library names, like everything else about the engine's
+process, are read only after a yes to the client's question, with `--inspect-process`, or for an engine that `compare`
+started. After a no the client offers the known backends as a choice, recorded as `backend_source: "user"`. With `--yes`
+or without a terminal it neither looks nor asks. When nothing identifies the backend, the field stays empty with a
+detection warning, the client says before the test that the run will not be ranked, and the run is never ranked as a
+separate "unknown backend" engine build), **wrapper chain** (for example
 `ollama 0.x → llama.cpp <commit>`), context size, parallel slots, and model metadata.
 
 **Engine self-report (`benchinfo`, suite 1.8).** An engine may serve `GET /.well-known/benchinfo` or
@@ -135,7 +139,7 @@ Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves 
   main one; the GGUF header and tensor names decide, never a list of models. Draft heads, whether separate or built into
   the same file, vision projectors, and second copies of weights that a pack keeps in another layout are left out, so the same
   quant has the same size in every engine. The files are found through the path the engine reports, the model `compare` launched, `--engine-cmd` (or the process
-  command line, only with `--inspect-process`), or the local Hugging Face cache for a repo id the engine reports. For Ollama the
+  command line, only with the user's permission), or the local Hugging Face cache for a repo id the engine reports. For Ollama the
   size from its API is the fallback (`source: "ollama"`). Only headers are read. The size is never estimated: with a missing part,
   an unfinished download, an unknown container or a remote engine the field is absent. `file_name` is then the exact base name;
   no path is recorded.

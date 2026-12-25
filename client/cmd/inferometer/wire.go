@@ -172,7 +172,7 @@ func upstreamRepo(engine string) string {
 }
 
 // enginePID is the local engine process (0 if unknown), set by run for telemetry RSS/CPU. Compare mode
-// knows it from the process it launched; a plain run learns it only with --inspect-process.
+// knows it from the process it launched; a plain run learns it only with the user's permission.
 var enginePID int32
 
 // engineRoots are the engine processes whose compute work is not "other GPU work". They are set when

@@ -136,8 +136,10 @@ type runOpts struct {
 	// launchedEnv is the engine's launch environment (compare mode), used for env-configured limits.
 	launchedEnv    []string
 	inspectProcess bool
-	engineBackend  string
-	server         string
+	// noTerminal: nobody can answer a question. Set by runBenchmark.
+	noTerminal    bool
+	engineBackend string
+	server        string
 	// Sweep restrictions (suite 1.6): recorded in provenance and enforced by the runner.
 	maxConcurrency  int
 	concurrency     []int
@@ -191,8 +193,8 @@ func init() {
 	deprecatedFlag(cmd, "engine-ref", "engine-commit")
 	f.StringVar(&o.engineLocal, "engine-local", "auto", "is the engine running on this machine? yes | no | auto (default: yes when the endpoint host is this machine; use no for a tunnel to a remote engine)")
 	f.StringVar(&o.hardwareFile, "hardware", "", "`file`: hardware JSON written by detect --json on the engine host (for remote engines)")
-	f.BoolVar(&o.inspectProcess, "inspect-process", false, "identify a local engine from its serving process and git checkout, and measure the model files its command names (opt-in; read-only)")
-	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (auto: engine API, ggml libraries with --inspect-process, launch command)")
+	f.BoolVar(&o.inspectProcess, "inspect-process", false, "look up a local engine's process: its backend, its git checkout, and the size of the model files its command names (opt-in; read-only)")
+	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu (default: from the engine API or the launch command, or from the local process if you allow --inspect-process)")
 	f.StringVar(&o.engineName, "engine-name", "", "override the detected engine name (e.g. polystrata when the API reports strata)")
 	f.StringVar(&o.server, "server", "", "Inferometer server base URL for --upload (default: https://api.inferometer.fyi)")
 	f.StringVar(&apiKey, "engine-api-key", "", "bearer API key for the engine endpoint (or env INFEROMETER_ENGINE_API_KEY / INFEROMETER_API_KEY); never uploaded")
@@ -269,11 +271,45 @@ func ask(r *bufio.Reader, w io.Writer, label, def string) string {
 	} else {
 		fmt.Fprintf(w, "%s: ", label)
 	}
-	line, _ := r.ReadString('\n')
-	if line = strings.TrimSpace(line); line != "" {
+	line, _ := readAnswer(r)
+	if line != "" {
 		return line
 	}
 	return def
+}
+
+// readAnswer reads one line. ended means that no more answers will come: a closed terminal, or the end of a pipe.
+func readAnswer(r *bufio.Reader) (line string, ended bool) {
+	line, err := r.ReadString('\n')
+	return strings.TrimSpace(line), err != nil
+}
+
+const maxWrongAnswers = 3
+
+// askValid asks again after a wrong answer, and gives up with "" after a few of them or when the input ends. check
+// returns what is wrong with an answer, or "". A loop around ask would never end on a closed terminal.
+func askValid(r *bufio.Reader, w io.Writer, label, def string, check func(string) string) string {
+	for range maxWrongAnswers {
+		if def != "" {
+			fmt.Fprintf(w, "%s [%s]: ", label, def)
+		} else {
+			fmt.Fprintf(w, "%s: ", label)
+		}
+		v, ended := readAnswer(r)
+		if v == "" {
+			v = def
+		}
+		problem := check(v)
+		if problem == "" {
+			return v
+		}
+		fmt.Fprintf(w, "  %s\n", problem)
+		if ended {
+			break
+		}
+	}
+	fmt.Fprintln(w, "  no usable answer: left empty")
+	return ""
 }
 
 // parseDepths accepts tokens like "0", "4096", "4k", "16k", "256k" and returns the distinct values in
@@ -454,6 +490,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	cmdCwd := "" // where the paths in engineCmd start, when it was read from a process
 	engineName := o.engineName
 	in := bufio.NewReader(stdin)
+	o.noTerminal = !canAnswer(stdin)
 	local := decideLocal(in, w, o)
 	if prec, ok := applyLocalModelPrecision(local, a, &id); ok {
 		fmt.Fprintf(w, "Model precision: %s (%s)\n", prec.Quant, precisionSourceLabel(prec.Source))
@@ -468,14 +505,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	haveTree := false
 	enginePID, engineRoots = o.launchedPID, nil // never carry a previous engine (compare mode) into this run
 	libsBackend := ""
-	inspect := local && wantInspect(in, w, o)
-	backendKnown := normalizeBackend(o.engineBackend) != "" || normalizeBackend(eng.Backend) != "" || o.manifestBackend != ""
-	if local && (inspect || !backendKnown) {
-		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); haveTree {
-			// Backend inference belongs to the default path, not to the opt-in: only the library *names* next to
-			// the serving executable are read (llama.cpp's API does not report its backend), and only when nothing
-			// else says the backend. Engine identity and the git checkout stay behind --inspect-process.
-			libsBackend, _ = procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID)
+	backendKnown := o.manifestBackend != "" || normalizeBackend(o.engineBackend) != "" || normalizeBackend(eng.Backend) != "" || procinfo.BackendFromCmd(o.engineCmd) != ""
+	inspect := local && wantInspect(in, w, o, backendKnown)
+	// The client may always look at an engine that it started itself.
+	if inspect || local && o.launchedPID != 0 && !backendKnown {
+		if tree, haveTree = processForEndpoint(ctx, o.endpoint); haveTree {
+			libsBackend, _ = backendFromLibs(tree.Engine().Exe, tree.Engine().PID)
 		} else if inspect {
 			fmt.Fprintln(w, "note: no local process found listening on that port")
 		}
@@ -530,10 +565,15 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		// compare launched this exact manifest build: its declared backend is authoritative, not a probe guess.
 		backend, backendSource = normalizeBackend(o.manifestBackend), schema.BackendSourceManifest
 	}
-	if !o.yes {
+	if !o.yes && backend != "" {
 		if ans := normalizeBackend(ask(in, w, "  backend", backend)); ans != "" && ans != backend {
 			backend, backendSource = ans, schema.BackendSourceUser
 		}
+	} else if !o.yes && !o.noTerminal {
+		backend, backendSource = askBackend(in, w, "this run is then not ranked")
+	}
+	if backend == "" {
+		noteUnknownBackend(w, o, local, "this run will not be ranked")
 	}
 
 	phases.RunModelCode = allowModelCode(in, w, o)
@@ -652,10 +692,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		run.Engine.BackendSource = schema.BackendSourceProbe
 	}
 	// Fail soft: leave the field empty rather than guessing. An empty backend used to become its own "llama.cpp/"
-	// group and be ranked as a different engine build, so say plainly that it is unknown.
+	// group and be ranked as a different engine build. The user has read this before the test; the run records it.
 	if msg := backendUnknownWarning(run.Engine.Backend); msg != "" {
 		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, msg)
-		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
 	// Ollama measures residency in Probe; every other engine's rule needs the final backend and launch flags.
 	if run.Engine.GPULayersFrac == nil {
@@ -792,16 +831,12 @@ func askSource(in *bufio.Reader, w io.Writer, run *schema.Run, o runOpts, g proc
 	}
 	if !o.yes {
 		fmt.Fprintln(w, "Engine source (helps tell forks and branches apart; Enter keeps the value, '-' clears it):")
-		for {
-			repo = ask(in, w, "  repository URL (your fork, if any)", repo)
-			if repo == "-" {
-				repo = ""
+		repo = clearable(askValid(in, w, "  repository URL (your fork, if any)", repo, func(s string) string {
+			if s = clearable(s); s == "" {
+				return ""
 			}
-			if repo == "" || checkRepo(repo) == "" {
-				break
-			}
-			fmt.Fprintf(w, "  %s\n", checkRepo(repo))
-		}
+			return checkRepo(s)
+		}))
 		branch = clearable(ask(in, w, "  branch", branch))
 		tag = clearable(ask(in, w, "  tag / version", tag))
 		commit = clearable(ask(in, w, "  commit", commit))
@@ -950,19 +985,6 @@ func attachTelemetry(run *schema.Run, sum *schema.TelemetrySummary) {
 	run.TelemetrySummary = sum
 }
 
-// wantInspect asks before reading the process list / git checkout (opt-in, never with --yes alone).
-func wantInspect(in *bufio.Reader, w io.Writer, o runOpts) bool {
-	if o.inspectProcess {
-		return true
-	}
-	if o.yes {
-		return false
-	}
-	ans := strings.ToLower(ask(in, w,
-		"Identify the engine from the local process serving this port and its git checkout? Reads the process list, runs `git` in the engine's folder and reads the size of the model files its command names; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n", "n"))
-	return strings.HasPrefix(ans, "y")
-}
-
 // allowModelCode asks before the coding tasks run Python that the model wrote. --yes is not an answer to this question.
 func allowModelCode(in *bufio.Reader, w io.Writer, o runOpts) bool {
 	if schema.Profile(o.profile) != schema.ProfileFull {
@@ -1046,13 +1068,13 @@ func normalizeBackend(s string) string {
 }
 
 // backendUnknownWarning is the detection warning a run carries when nothing identified its compute backend:
-// the engine API stayed silent and no ggml-<backend> library, launch command or --engine-backend did either.
+// the engine API stayed silent, and neither the user, the launch command nor a permitted look at the engine's process did.
 // An empty backend must not silently become a "llama.cpp/" ranking group, so the run says so instead.
 func backendUnknownWarning(backend string) string {
 	if backend != "" {
 		return ""
 	}
-	return "engine backend unknown: the engine API did not report it and no ggml-<backend> library next to the server, launch command or --engine-backend identified it; pass --engine-backend cuda|rocm|vulkan|metal|sycl|cpu (or --inspect-process) to rank this run against its own build"
+	return "engine backend unknown: the engine API did not report it and nothing else named it, so this run is not ranked; pass --engine-backend " + strings.Join(knownBackends, "|") + ", or --inspect-process to look it up in the local engine process"
 }
 
 // gpuCheckFor returns the other-GPU-work check for a local engine on locally detected hardware, else nil
