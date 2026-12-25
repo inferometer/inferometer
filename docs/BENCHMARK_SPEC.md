@@ -610,7 +610,7 @@ The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty
 | `arith_word` | 4–10 step word problems about 2–3 people with transfers, relational steps and irrelevant facts | numeric exact match |
 | `kv_retrieve` | Key→code pairs in about 2k, 4k, 8k or 12k tokens of filler, with look-alike keys and corrected codes; ask for 3–5 keys | exact match per key (sensitive to long context and KV-cache quant) |
 | `constraints` | 2–5 IFEval-style verifiable instructions at once, of which 1, 1, 2 and 3 need counting (words, bullets or paragraphs, uses of one word); the others are casing, forbidden words, start and end | rule checkers |
-| `json_fill` | Generated schema + facts about two people → produce JSON with derived, sorted, summed and null fields | schema validation + field equality |
+| `json_fill` | Generated schema + facts about two people → produce JSON with derived (age, latest of two moves), sorted, summed and null fields | schema validation + field equality |
 | `strings` | Reverse, Caesar shift, count letters, sort 7–16 words, find the nth of 8–32 words | exact match (sensitive to tokenization and quantization) |
 | `calendar` | Date arithmetic, weekday questions | exact match |
 | `logic_grid` | 2–4 houses with a unique solution. The prompt states every fact the solver uses, including the house order | exact match |
@@ -760,7 +760,7 @@ before bundling.
   items in any family (8 in suite 1) the verdict is `not_enough_items`. Many pairs tested together give some false differences: about 1 in 20.
 - **Majors never mix.** Suite 1 and suite 2 have different items. No score, median, interval or difference uses both; `ComparePaired` returns an error.
 - **Difficulty is not calibrated yet.** Families should land at about 40–85% on common models. So far the settings of `trace`, `constraints` and
-  `strings` rest on public suite 1 replies (15 model and quant pairs, 9B to 122B): there `trace` was near 0–60% because long programs hit the token limit,
+  `strings` rest on public suite 1 replies (15 model and quant pairs, 15B parameters and larger): there `trace` was near 0–60% because long programs hit the token limit,
   `logic_grid` near 0–50%, `arith_word` and `json_fill` near 95%. The suite 2 items themselves have not been measured. Before the release, run
   `client/tools/taskcal` on models of about 4B, 9B and 30B, each with a high and a low quant. A change to an item after the release needs a new major.
 - **What a difference needs.** Between two quants or engines of one model, 9–19% of the suite 1 items had a different result (0–1% when the same engine ran

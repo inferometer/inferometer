@@ -321,12 +321,33 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 				got[k] = who
 			case "age":
 				if y := regexp.MustCompile(`reached in (\d+)`).FindStringSubmatch(m[2]); y != nil {
-					got[k] = atoi(y[1]) - atoi(find(`WHO was born in (\d+)`)[1])
+					born := 0
+					if x := find(`WHO was born in (\d+)`); x != nil {
+						born = atoi(x[1])
+					} else {
+						x := find(`WHO was born (\d+) years (before|after) (\w+)`)
+						other := regexp.MustCompile(`(?m)^(?:- )?`+x[3]+` was born in (\d+)\.$`).FindStringSubmatch(factText)
+						born = atoi(other[1]) + atoi(x[1])
+						if x[2] == "before" {
+							born = atoi(other[1]) - atoi(x[1])
+						}
+					}
+					got[k] = atoi(y[1]) - born
 				} else {
 					got[k] = atoi(find(`WHO is (\d+) years old`)[1])
 				}
 			case "city":
-				got[k] = find(`WHO lives in (\w+)`)[1]
+				if x := find(`WHO lives in (\w+)`); x != nil {
+					got[k] = x[1]
+					break
+				}
+				last := 0
+				for _, x := range regexp.MustCompile(`(?m)^(?:- )?`+who+` moved to (\w+) in (\d+)\.$`).FindAllStringSubmatch(factText, -1) {
+					must(t, atoi(x[2]) != last, "index %d: two moves in one year", i)
+					if atoi(x[2]) > last {
+						last, got[k] = atoi(x[2]), x[1]
+					}
+				}
 			case "job":
 				got[k] = find(`By trade, WHO works as a (\w+)`)[1]
 			case "languages":

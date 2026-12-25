@@ -659,7 +659,8 @@ func (kvRetrieve) GenerateV2(seed uint64, difficulty int) Item {
 // ---------- json_fill ----------
 
 // GenerateV2 mixes facts about two people and asks for one of them. From difficulty 2 some values must be
-// derived (age from the birth year, a sum of siblings, a sorted list) and one key has no fact and must be null.
+// derived (age from a year of birth, the city from the latest of two moves, a sum of siblings, a sorted list) and one
+// key has no fact and must be null. From difficulty 3 the year of birth follows from the other person's.
 func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 	d := clampDiff(difficulty)
 	r := NewRNG(seed)
@@ -672,18 +673,42 @@ func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 	fs = append(fs, jfField{"name", "string", jsonStr(name), ""})
 	year := r.Range(2015, 2026)
 	born := year - r.Range(19, 74)
+	rivalBorn := year - r.Range(19, 74)
+	for rivalBorn == born {
+		rivalBorn = year - r.Range(19, 74)
+	}
 	if d == 1 {
 		fs = append(fs, jfField{"age", "integer", strconv.Itoa(year - born), fmt.Sprintf("%s is %d years old.", name, year-born)})
 	} else {
-		fs = append(fs, jfField{"age", fmt.Sprintf("integer, the age reached in %d", year), strconv.Itoa(year - born), fmt.Sprintf("%s was born in %d.", name, born)})
+		fact := fmt.Sprintf("%s was born in %d.", name, born)
+		if d >= 3 { // two steps: the other person's year of birth is stated
+			gap, side := rivalBorn-born, "before"
+			if gap < 0 {
+				gap, side = -gap, "after"
+			}
+			fact = fmt.Sprintf("%s was born %d years %s %s.", name, gap, side, rival)
+		}
+		fs = append(fs, jfField{"age", fmt.Sprintf("integer, the age reached in %d", year), strconv.Itoa(year - born), fact})
 	}
-	fs = append(fs, jfField{"city", "string", jsonStr(city), fmt.Sprintf("%s lives in %s.", name, city)})
+	var moved []string
+	if d == 1 {
+		fs = append(fs, jfField{"city", "string", jsonStr(city), fmt.Sprintf("%s lives in %s.", name, city)})
+	} else { // the latest move counts, wherever it stands in the list
+		old := pick(r, jfCities)
+		for old == city {
+			old = pick(r, jfCities)
+		}
+		y := year - r.Range(1, 4)
+		fs = append(fs, jfField{"city", fmt.Sprintf("string, the home city in %d", year), jsonStr(city), fmt.Sprintf("%s moved to %s in %d.", name, city, y)})
+		moved = append(moved, fmt.Sprintf("%s moved to %s in %d.", name, old, y-r.Range(1, 9)))
+	}
 	fs = append(fs, jfField{"job", "string", jsonStr(job), fmt.Sprintf("By trade, %s works as a %s.", name, job)})
 	facts := []string{
 		fmt.Sprintf("%s lives in %s.", rival, city2),
 		fmt.Sprintf("By trade, %s works as a %s.", rival, job2),
-		fmt.Sprintf("%s was born in %d.", rival, year-r.Range(19, 74)),
+		fmt.Sprintf("%s was born in %d.", rival, rivalBorn),
 	}
+	facts = append(facts, moved...)
 	if d >= 2 {
 		langs := append([]string(nil), jfLangs...)
 		shuffle(r, langs)
