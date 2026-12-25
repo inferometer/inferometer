@@ -470,7 +470,7 @@ func TestCompareKeepsGoingAfterSweepCrash(t *testing.T) {
 
 	oldA, oldH, oldT, oldP := manifestAdapter, hardwareProbe, newTelemetry, extraPhases
 	defer func() { manifestAdapter, hardwareProbe, newTelemetry, extraPhases = oldA, oldH, oldT, oldP }()
-	hardwareProbe, newTelemetry = nil, nil
+	hardwareProbe, newTelemetry = func(context.Context) schema.Hardware { return schema.Hardware{CPU: schema.CPU{Model: "test cpu"}} }, nil
 	extraPhases = func() map[string]runner.Phase {
 		return map[string]runner.Phase{runner.P6: cmdMarkerPhase{runner.P6}, runner.P7: cmdMarkerPhase{runner.P7}}
 	}
@@ -528,7 +528,7 @@ func TestCompareKeepsGoingAfterSweepCrash(t *testing.T) {
 		t.Fatalf("engine A c=4 = %+v", a4)
 	}
 	if b.Failure != nil || !b.Complete || len(b.Perf) == 0 {
-		t.Fatalf("engine B did not run: failure=%+v complete=%v perf=%d", b.Failure, b.Complete, len(b.Perf))
+		t.Fatalf("engine B did not run: failure=%+v complete=%v perf=%d warnings=%q", b.Failure, b.Complete, len(b.Perf), b.Hardware.DetectionWarnings)
 	}
 	var b8 *schema.ConcurrencyResult
 	for i := range b.Concurrency {

@@ -402,7 +402,7 @@ func (a *ollama) Complete(ctx context.Context, req GenRequest) (GenResult, error
 	}
 	var text, thinking strings.Builder
 	reasoning := 0
-	br := bufio.NewReaderSize(resp.Body, 64<<10)
+	br := bufio.NewReaderSize(limitStream(resp.Body, maxStreamBytes), 64<<10)
 	for {
 		line, rerr := br.ReadBytes('\n')
 		if l := strings.TrimSpace(string(line)); l != "" {
@@ -449,6 +449,10 @@ func (a *ollama) Complete(ctx context.Context, req GenRequest) (GenResult, error
 				res.PromptTokens = ch.PromptEvalCount
 				res.CompletionTokens = ch.EvalCount
 				res.Native = ollamaTimings(ch)
+			}
+			if err := checkChunks(len(res.Chunks), req.MaxTokens); err != nil {
+				res.Text = text.String()
+				return res, err
 			}
 		}
 		if rerr != nil {

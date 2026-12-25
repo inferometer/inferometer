@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"net"
 	"os"
@@ -184,7 +185,7 @@ func TestDecideLocalUsesTheEndpointHost(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var w strings.Builder
-			if got := decideLocal(&w, runOpts{endpoint: tc.endpoint, engineLocal: tc.override}); got != tc.want {
+			if got := decideLocal(noInput(), &w, runOpts{endpoint: tc.endpoint, engineLocal: tc.override}); got != tc.want {
 				t.Errorf("decideLocal(%s, --engine-local=%s) = %v, want %v (%s)", tc.endpoint, tc.override, got, tc.want, w.String())
 			}
 		})
@@ -203,7 +204,7 @@ func TestDecideLocalOwnInterfaceAddress(t *testing.T) {
 		}
 		var w strings.Builder
 		endpoint := "http://" + ipn.IP.String() + ":8080"
-		if !decideLocal(&w, runOpts{endpoint: endpoint, engineLocal: "auto"}) {
+		if !decideLocal(noInput(), &w, runOpts{endpoint: endpoint, engineLocal: "auto"}) {
 			t.Errorf("own interface address %s must be local (%s)", ipn.IP, w.String())
 		}
 		return
@@ -302,5 +303,32 @@ func TestApplyNgramQuant(t *testing.T) {
 	applyNgramQuant(e, "   ")
 	if got := e.Flags["ngram_quant"]; got != "bf16" {
 		t.Fatalf("empty value overwrote the field: %v", got)
+	}
+}
+
+func noInput() *bufio.Reader { return bufio.NewReader(strings.NewReader("")) }
+
+// An SSH tunnel looks like a local engine. The README promises a question, so there must be one, and only when it matters.
+func TestAsksAboutTunnels(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		o            runOpts
+		local, asked bool
+	}{
+		{"local engine", "\n", runOpts{}, true, true},
+		{"tunnel", "n\n", runOpts{}, false, true},
+		{"the flag already says it", "", runOpts{engineLocal: "no"}, false, false},
+		{"--yes", "", runOpts{yes: true}, true, false},
+		{"started by compare", "", runOpts{launchedPID: 7}, true, false},
+		{"another machine", "", runOpts{endpoint: "http://192.0.2.1:8080"}, false, false},
+	} {
+		if c.o.endpoint == "" {
+			c.o.endpoint = "http://127.0.0.1:8080"
+		}
+		var w strings.Builder
+		got := decideLocal(bufio.NewReader(strings.NewReader(c.answer)), &w, c.o)
+		if asked := strings.Contains(w.String(), "SSH tunnel or port forward"); got != c.local || asked != c.asked {
+			t.Errorf("%s: local=%v asked=%v; want %v %v", c.name, got, asked, c.local, c.asked)
+		}
 	}
 }

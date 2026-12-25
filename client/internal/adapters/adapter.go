@@ -116,6 +116,8 @@ type GenResult struct {
 	PromptTokens     int // from usage (engine-reported)
 	CompletionTokens int
 	ReasoningTokens  int
+	// CountIssue says why CompletionTokens cannot be trusted for a decode speed ("" = it can). Set by the runner.
+	CountIssue string
 
 	T0     time.Time   // request sent
 	TFirst time.Time   // first content token chunk received

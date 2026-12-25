@@ -317,7 +317,7 @@ const depthDecayBand = 1.15
 // run says so: three repeats of a real speed are worth more than an empty headline. Drafting is exempt, because its
 // speed follows how predictable the text is, not how deep the context is.
 func (e *Env) recheckDepthZero(ctx context.Context) {
-	if e.Run.Engine.SpecDecoding {
+	if e.drafting() {
 		return
 	}
 	oldIdx, d0 := -1, schema.PerfResult{}
@@ -369,6 +369,12 @@ func (e *Env) recheckDepthZero(ctx context.Context) {
 	if err != nil {
 		noteSlowDepthZero(e, d0.TG.Median, maxDeep, fmt.Sprintf("could not be measured again: %v", err))
 	}
+}
+
+// drafting reports whether the engine drafts tokens, by its own report or by its launch command.
+func (e *Env) drafting() bool {
+	on, _ := e.Run.Engine.Flags["spec_decoding"].(bool)
+	return on || e.Run.Engine.SpecDecoding
 }
 
 // noteSlowDepthZero records that an empty context decoded slower than a deeper one. The result stays.
@@ -452,7 +458,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		if err != nil {
 			return err
 		}
-		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind}
+		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind, Requested: it.GenTokens}
 		send := e.Send
 		if it.Kind == "pair" {
 			send = e.sendDeep
@@ -517,6 +523,16 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		return out, smp, nil, err
 	}
 
+	// A reply that ended too early is not a decode sample. Another prompt may get a longer one.
+	for i := 0; i < perfExtraReps && e.sweepEnd == nil && wantsMoreDecode(out, it, reps); i++ {
+		if e.Planner.Elapsed()+e.Planner.RepCost(it) > e.Planner.cap() || run(1) != nil {
+			if ctx.Err() != nil {
+				return out, smp, nil, ctx.Err()
+			}
+			break // what was measured stands
+		}
+	}
+
 	// Depth-0 cold-start rule: the first rep is measured before the engine has fully settled even after
 	// P2. If it is more than ~5% below the second, drop it and take one more. If the cap leaves no room
 	// for the replacement, do not publish the cold sample.
@@ -555,6 +571,13 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 	}
 	out, smp = dropOneOutlier(out, smp, it)
 	return out, smp, wildReasons(out, it, ""), nil
+}
+
+// wantsMoreDecode reports whether an item still lacks usable decode rates. A deep prompt is read again only when it
+// gave none at all, because each read can take minutes.
+func wantsMoreDecode(out []schema.Rep, it Item, reps int) bool {
+	n := len(positiveRates(out, "tg"))
+	return it.Kind == "tg" && n < reps || it.Kind == "pair" && n == 0
 }
 
 // itemMetrics lists the rates an item publishes.
@@ -708,6 +731,10 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, unstable map
 	}
 	add := func(pr schema.PerfResult, wantPP, wantTG bool) {
 		annotateRequested(&pr, reps, it.GenTokens)
+		if h := pr.IgnoreEOSHonored; wantTG && pr.TG != nil && h != nil && *h < 1 {
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings,
+				fmt.Sprintf("perf %s: replies ended early (%s of %d tokens); the speed is from fewer tokens", pr.Test, genCounts(reps), it.GenTokens))
+		}
 		if it.Depth > 0 {
 			pr.DepthActual = pr.PromptTokens
 		}
@@ -769,6 +796,14 @@ func (e *Env) recordPerf(it Item, reps []schema.Rep, smp []Samples, unstable map
 		add(AggregateSamples(it.Tests[0], it.Depth, 1, reps, smp, true, false), true, false)
 		add(AggregateSamples(it.Tests[1], it.Depth, 1, reps, smp, false, true), false, true)
 	}
+}
+
+func genCounts(reps []schema.Rep) string {
+	n := make([]int, len(reps))
+	for i, r := range reps {
+		n[i] = r.GenTokens
+	}
+	return joinInts(n)
 }
 
 // ConcItems builds P4 items (BENCHMARK_SPEC §6.4).
@@ -866,6 +901,13 @@ func (ConcPhase) Run(ctx context.Context, e *Env) error {
 		done++
 		e.Emit("item", it.ID, fmt.Sprintf("c=%d", it.Conc), done, len(items))
 		err := e.runConc(ctx, it.Conc)
+		if errors.Is(err, errNoDecode) { // the engine served the level, but its replies cannot be timed
+			e.SkipTests("conc", it, schema.SkipError)
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
+				Decision: schema.PlanFailed, Reason: schema.SkipError, Detail: err.Error()})
+			e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, fmt.Sprintf("concurrency %d: %v; not published", it.Conc, err))
+			continue
+		}
 		if err == nil {
 			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc, Decision: schema.PlanRun})
 			continue
@@ -967,6 +1009,9 @@ func (e *Env) runConc(ctx context.Context, c int) error {
 	return nil
 }
 
+// errNoDecode marks a concurrency level whose replies were too short, or miscounted, to give a decode speed.
+var errNoDecode = errors.New("most replies give no decode speed")
+
 // measureConc runs one concurrency level: c simultaneous streams, released together, each with its own
 // 512-token prompt generating 256 tokens.
 func (e *Env) measureConc(ctx context.Context, c int) (schema.ConcurrencyResult, error) {
@@ -1003,7 +1048,7 @@ func (e *Env) measureConc(ctx context.Context, c int) (schema.ConcurrencyResult,
 				outs[i].err = err
 				return
 			}
-			outs[i].rep = Measure(r, MeasureOpts{PromptFallback: ests[i]})
+			outs[i].rep = Measure(r, MeasureOpts{PromptFallback: ests[i], Kind: "tg", Requested: 256})
 			outs[i].t0, outs[i].tlast = r.T0, r.TLast
 			if outs[i].tlast.IsZero() {
 				outs[i].tlast = r.TFirst
@@ -1041,9 +1086,13 @@ func (e *Env) measureConc(ctx context.Context, c int) (schema.ConcurrencyResult,
 				decEnd = o.tlast
 			}
 		}
-		_, tg := Reported(o.rep)
-		tgs = append(tgs, tg)
+		if _, tg := Reported(o.rep); tg > 0 {
+			tgs = append(tgs, tg)
+		}
 		ttfts = append(ttfts, o.rep.TTFTms)
+	}
+	if len(tgs)*2 < c {
+		return res, fmt.Errorf("%w (%d of %d usable)", errNoDecode, len(tgs), c)
 	}
 	wall := last.Sub(first).Seconds()
 	// Aggregate throughput over the decode window, not the burst wall: the wall includes prefill, so at one
