@@ -76,6 +76,14 @@ func (c *Catalog) Validate() error {
 		}
 	}
 
+	for i, g := range c.GPUs {
+		for _, p := range g.SharedPCIIDs {
+			if o := pcis[p]; o == "" || o == g.Slug {
+				add("gpu[%d] %q: shared pci id %s must be in pci_ids of another card", i, g.Name, p)
+			}
+		}
+	}
+
 	cslugs := map[string]bool{}
 	for i, p := range c.CPUs {
 		w := fmt.Sprintf("cpu[%d] %q", i, p.Name)
