@@ -160,7 +160,7 @@ Speculative decoding **must** be declared, because the plausibility checks treat
 | RAM latency (full only) | Random pointer chase over 256 MiB | `ram_latency_ns` |
 | VRAM bandwidth | `ibgpu` helper: Vulkan compute shader doing copy/read over a device-local buffer of min(1 GiB, 25% free VRAM). Metal on macOS (unified memory, reported as `gpu_mem_gbs`). | `vram_read_gbs`, `vram_copy_gbs` |
 | PCIe / host link | `ibgpu`: pinned host-visible buffer ↔ device-local via the transfer queue, 256 MiB, both directions | `h2d_gbs`, `d2h_gbs` |
-| GPU FP16 throughput (full only) | `ibgpu`: FMA-heavy shader | `fp16_tflops_measured` |
+| GPU FP16 throughput (planned; no client measures it yet) | `ibgpu`: FMA-heavy shader | `fp16_tflops_measured` |
 
 If `ibgpu` is missing or fails, the GPU fields are null and spec values from `data/gpus.yaml` are used for derived
 metrics, with a `bw_source: spec` flag. Microbenchmarks run **before** the engine is stressed. They also run while the engine
@@ -187,8 +187,8 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
 
 ## 5. Prompt construction and token calibration
 
-- **Corpus**: about 3 MB of public-domain English prose (Project Gutenberg, license headers removed) plus about 0.5 MB of permissively licensed code,
-  embedded in the binary with `go:embed`, zstd-compressed. Selection is deterministic from (suite_version, item id).
+- **Corpus**: 2.0 MB of generated English-like prose and 0.2 MB of generated code (`suite/corpus/gen`),
+  embedded in the binary with `go:embed`, gzip-compressed. Selection is deterministic from (suite_version, item id).
 - **Exact token targets**: if the adapter can `Tokenize`, binary-search the character count to hit the target ±1%.
   Otherwise **calibrate**: send 2 probe requests (about 1k and 4k chars, `max_tokens:1`), read `usage.prompt_tokens`, fit
   chars/token, then build prompts and record the *actual* `prompt_tokens` the engine reports. Metrics always use reported tokens.
@@ -375,7 +375,7 @@ publishing a stalled rep as the median.
 
 ### 6.4 Concurrency sweep (P4)
 `c ∈ {1, 2, 4, 8}` (full adds 16 and 32). Each of the c streams gets a 512-token unique prompt and generates 256. Launches are staggered by 0.
-Metrics: aggregate tg throughput (Σ tokens / wall), per-stream tg p50, TTFT p50/p99. Skip values of c above the engine's reported
+Metrics: aggregate tg throughput (Σ decoded tokens / the time from the first to the last token of the level, so prefill is not counted), per-stream tg p50, TTFT p50/p99. Skip values of c above the engine's reported
 slots and record `skipped: slots`. Each level records `peak_in_flight`: the most streams the engine was
 serving at once (a stream counts from its first byte received until its last, not from the moment it was sent, so an engine that
 serializes requests shows a peak below c), and the engine's running-requests gauge where `/metrics` or `/slots` exposes it (suite 1.3). A level whose
@@ -705,8 +705,8 @@ before bundling.
 - **Harness errors are not wrong answers (suite 1.3).** HTTP errors, timeouts and truncated streams are excluded from the
   denominator and counted per family as `errors`. A family with no scorable item reports `accuracy: null` ("withheld"), never 0.
 - **Two-sided grading (suite 1.3).** An item can list forbidden strings next to the expected answer; it passes only when the
-  answer matches and none of them appears. Every item forbids the model's own chat-template control tokens (read from the engine's
-  `/props` or GGUF header; a leaked `<|im_end|>` means a broken template).
+  answer matches and none of them appears. Every item forbids the model's own chat-template control tokens (a fixed list of
+  common ones; reading them from the engine is not wired up yet; a leaked `<|im_end|>` means a broken template).
 - **Trace whitespace (suite 1.9).** The `trace` family's answer is a sequence of printed lines. From suite 1.9 the client and
   server compare it with whitespace treated as insignificant (`5 | [1, 2, 3]` equals `5|[1,2, 3]`), while numbers and the
   separators that keep `5 | [1, 23]` distinct from `5 | [12, 3]` are preserved. Suite 1.8 and earlier keep the strict
@@ -827,7 +827,7 @@ Python execution: HumanEval and the 10 custom code tasks run candidate Python th
 with `-I` in a fresh temporary directory per program, a 10 s timeout and bounded stdout/stderr capture (first 400
 characters, error tail recorded). This is timeout-bounded but **not** a security sandbox (no network/filesystem
 isolation; same user privileges), so run the client only on a machine where executing model-authored code is
-acceptable. If no interpreter is found, `humaneval` is skipped (`summary.accuracy: null`, `skipped: "unsupported"`,
+acceptable. If no working interpreter is found, `humaneval` is skipped (`summary.accuracy: null`, `skipped: "unsupported"`,
 skip/warning recorded) without sending requests, and the 10 custom code tasks are recorded as `errored` with
 `error_kind: "unsupported"`; all other benches still run.
 

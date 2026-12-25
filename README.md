@@ -58,8 +58,8 @@ shown separately instead of being mixed into upstream.
 - Model answers are uploaded as the model wrote them, because the server grades them again. Only your API key, home
   directory and host name are removed from them.
 - `run`, `upload` and `pelican` show the same preview and ask before they upload, unless you pass `--yes`.
-- `inferometer delete <id>` fully deletes a run within 24 h. After that, deletion strips everything identifying, and the anonymous
-  numbers stay in the aggregates, marked as withdrawn.
+- `inferometer delete <id>` deletes a run you uploaded, at any time: the run, its model answers and its telemetry. The public totals
+  follow within minutes. Database backups are kept for 30 days.
 
 ### Remote engines
 If the engine runs on another machine (a server, cloud GPU, or SSH tunnel), say so when asked, or pass `--engine-local no`.
@@ -68,8 +68,9 @@ This machine's hardware is then **not** attached. Run `inferometer detect --json
 
 ### Process inspection is opt-in
 For a local engine, the client can identify the engine (for example, PolyStrata reports itself as "strata" over HTTP) and its
-fork, branch and tag by looking at the process serving the port and the git checkout it runs from. It only does this if you say
-yes or pass `--inspect-process`. It is read-only, and everything it finds appears in the upload preview.
+fork, branch and tag by looking at the command line of the process serving the port and the git checkout it runs from. It only does
+this if you say yes or pass `--inspect-process`. Without that, it still looks up which program serves the port, and which libraries
+lie next to it, to find the backend (CUDA, Vulkan, …). It is read-only, and everything it finds appears in the upload preview.
 
 ## Verifying releases
 Builds are reproducible, and `checksums.txt` is signed with Sigstore by the release workflow:

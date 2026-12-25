@@ -1490,12 +1490,13 @@ retain their authors' copyright and the Apache License 2.0 text reproduced above
 
 ## Engines (not distributed in this archive)
 
-Inferometer downloads engines at run time from their upstream releases; they are not part of this archive and are
+Inferometer downloads some engines at run time from their upstream releases and measures others that you already run; none are part of this archive and are
 governed by their own licenses. The catalog currently covers:
 
 | Engine | License | Source |
 |---|---|---|
 | llama.cpp | MIT | https://github.com/ggml-org/llama.cpp |
+| llama.cpp (Prism fork) | MIT | https://github.com/PrismML-Eng/llama.cpp |
 | ik_llama.cpp | MIT | https://github.com/ikawrakow/ik_llama.cpp |
 | Ollama | MIT | https://github.com/ollama/ollama |
 | llamafile | Apache-2.0 (with LLVM exceptions) | https://github.com/Mozilla-Ocho/llamafile |
@@ -1505,6 +1506,11 @@ governed by their own licenses. The catalog currently covers:
 | Text Generation Inference | Apache-2.0 | https://github.com/huggingface/text-generation-inference |
 | TabbyAPI / ExLlamaV2 | **AGPL-3.0** | https://github.com/theroyallab/tabbyAPI |
 | MLX-LM | MIT | https://github.com/ml-explore/mlx-lm |
+| LM Studio | proprietary app (its `lms` tool is MIT) | https://github.com/lmstudio-ai/lms |
+| Merlin | Apache-2.0 | https://github.com/halt95/merlin-engine |
+| Ninfer | Apache-2.0 | https://github.com/Neroued/ninfer |
+| Basalt | MIT | https://github.com/jesdga95/basalt |
+| PXA | MIT | https://github.com/poisonxa16/pxa |
 | Strata | MIT | https://github.com/Niko1221/Strata |
 | PolyStrata | MIT | https://github.com/simplexai-labs/PolyStrata |
 | RustingStrata | RustingStrata License 1.0 (attribution required) | https://github.com/RustingStudio/RustingStrata |
