@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -254,7 +255,7 @@ func init() {
 		Short: "Delete a submission you uploaded from this machine",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := &upload.Client{Server: server}
+			c := &upload.Client{Server: deleteServer(server, args[0])}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
 			defer cancel()
 			if err := c.Delete(ctx, args[0]); err != nil {
@@ -264,8 +265,20 @@ func init() {
 			return nil
 		},
 	}
-	del.Flags().StringVar(&server, "server", "", "server base URL (default: the one used at upload time)")
+	del.Flags().StringVar(&server, "server", "", "server base URL (default: the one used at upload time, else https://api.inferometer.fyi)")
 	rootCmd.AddCommand(del)
+}
+
+// deleteServer is the server to delete id from: the flag, else "" when the upload is on record (upload.Delete then uses
+// the recorded server), else the default server, where a signature of this install's key replaces the lost token.
+func deleteServer(flag, id string) string {
+	if flag != "" {
+		return flag
+	}
+	if u, ok, err := install.Lookup(id); err == nil && ok && u.Server != "" {
+		return ""
+	}
+	return serverURL("")
 }
 
 func fileExists(p string) bool {
