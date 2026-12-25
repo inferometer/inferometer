@@ -82,7 +82,7 @@ func adapterFactory(want string) (adapters.Factory, bool) {
 func defaultDetectAdapter(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
 	// The endpoint may need the engine API key for /health and /v1/models too, so detection and
 	// probing use the authenticated client; with no key it is a plain client.
-	hc := engineHTTPClient()
+	hc := engineHTTPClient(endpoint)
 	if f, ok := adapterFactory(want); ok {
 		return f(endpoint, model, hc), nil
 	}
@@ -377,7 +377,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	// benchinfo first: an engine that describes itself is more reliable than /props, filenames
 	// and launch-command heuristics. The endpoint is optional and fail-soft; all existing
 	// probes stay in place when it is absent, unsupported or malformed.
-	doc, benchWarnings := benchinfo.Fetch(ctx, engineHTTPClient(), o.endpoint)
+	doc, benchWarnings := benchinfo.Fetch(ctx, engineHTTPClient(o.endpoint), o.endpoint)
 	if doc != nil {
 		fmt.Fprintf(w, "benchinfo: engine metadata from the endpoint (v%s)\n", doc.Version)
 		a = benchinfo.Wrap(a, doc)
@@ -395,7 +395,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	// reports it in /metrics; --quant-detail fills or corrects anything the endpoint does not know.
 	var qv *schema.QuantDetail
 	if quantdetail.StrataEngines[a.Name()] {
-		qv = quantdetail.FromMetrics(ctx, engineHTTPClient(), o.endpoint)
+		qv = quantdetail.FromMetrics(ctx, engineHTTPClient(o.endpoint), o.endpoint)
 	}
 	if parts := benchinfo.QuantDetail(doc); parts != nil {
 		qv = quantdetail.Merge(qv, parts)

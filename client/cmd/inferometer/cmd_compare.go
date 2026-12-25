@@ -327,7 +327,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			if !ok {
 				return fmt.Errorf("no catalog adapter for engine %q", j.e.Engine)
 			}
-			a := f(l.Endpoint, l.Model, engineHTTPClient())
+			a := f(l.Endpoint, l.Model, engineHTTPClient(l.Endpoint))
 			if o.refKind == "file" {
 				// the run's model evidence must carry the file hash so kld.SelectPack picks the file pack
 				a = &hashedAdapter{Adapter: a, sha: o.refFileSHA}

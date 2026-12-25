@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -59,4 +61,36 @@ func TestGPUWorkCheckUsesLaunchedPID(t *testing.T) {
 			t.Fatalf("other compute processes = %v, want 0", hw.GPUs[0].OtherComputeProcesses)
 		}
 	})
+}
+
+// An engine that redirects to another host must not make the client hand over its API key.
+func TestEngineKeyStaysWithTheEndpoint(t *testing.T) {
+	got := map[string]string{}
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got["other"] = r.Header.Get("Authorization") }))
+	defer other.Close()
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got["engine"+r.URL.Path] = r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/same":
+			http.Redirect(w, r, "/v1/models", http.StatusTemporaryRedirect)
+		case "/away":
+			http.Redirect(w, r, other.URL+"/v1/models", http.StatusTemporaryRedirect)
+		}
+	}))
+	defer engine.Close()
+	defer func(k string) { apiKey = k }(apiKey)
+	apiKey = "engine-key"
+	for _, p := range []string{"/same", "/away"} {
+		resp, err := engineHTTPClient(engine.URL).Get(engine.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if got["engine/same"] != "Bearer engine-key" || got["engine/v1/models"] != "Bearer engine-key" {
+		t.Errorf("the endpoint did not get the key: %v", got)
+	}
+	if v, asked := got["other"]; !asked || v != "" {
+		t.Errorf("the other host got %q (asked: %v)", v, asked)
+	}
 }
