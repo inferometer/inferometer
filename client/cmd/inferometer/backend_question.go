@@ -22,10 +22,16 @@ var (
 var knownBackends = []string{"cuda", "rocm", "vulkan", "metal", "sycl", "cpu"}
 
 const (
-	inspectQuestion = "Identify the engine from the local process serving this port and its git checkout? Reads the process list, runs `git` in the engine's folder and reads the size of the model files its command names; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n"
+	inspectQuestion = "To record which engine and version this is, Inferometer can look at the program behind this port.\n" +
+		"It reads the process list, the git version in the engine's folder, and the model file sizes. It also checks whether other programs use the GPU. You see everything before an upload.\n" +
+		"May it do that? y/n"
 	// The same permission, asked for the reason that matters most when nothing has named the backend.
-	inspectForBackendQuestion = "May Inferometer look up the program behind this port (its start command, the file names and git version in its folder, and the size of its model files), so that it can tell which backend, such as CUDA or Vulkan, you are testing and whether other programs use the GPU? y/N"
-	pelicanBackendQuestion    = "May Inferometer look up the program behind this port and the file names in its folder, so that it can tell which backend, such as CUDA or Vulkan, drew the picture? y/N"
+	inspectForBackendQuestion = "The engine doesn't say which backend it uses, for example CUDA or Vulkan. Inferometer can look at the program behind this port to find out.\n" +
+		"It reads the start command, the file names and git version in its folder, and the model file sizes. It also checks whether other programs use the GPU.\n" +
+		"May Inferometer look it up? y/N"
+	pelicanBackendQuestion = "The engine doesn't say which backend it uses, for example CUDA or Vulkan. Inferometer can look at the program behind this port to find out.\n" +
+		"It reads the start command and the file names in its folder.\n" +
+		"May Inferometer look it up? y/N"
 )
 
 // canAnswer reports whether somebody can answer a question on stdin. A reader that is no file is a test.

@@ -80,7 +80,7 @@ func newSession(t *testing.T, libs string, answers map[string]string) *session {
 }
 
 const (
-	lookPrompt   = "May Inferometer look up the program behind this port"
+	lookPrompt   = "May Inferometer look it up?"
 	choicePrompt = "backend: cuda, rocm, vulkan, metal, sycl, cpu"
 )
 
@@ -136,7 +136,7 @@ func TestBackendIsLookedUpOnlyAfterAYes(t *testing.T) {
 			if asked := strings.Contains(out, lookPrompt); asked != c.asked {
 				t.Errorf("asked = %v, want %v\n%s", asked, c.asked, out)
 			}
-			if n := strings.Count(out, lookPrompt) + strings.Count(out, "Identify the engine from the local process"); n > 1 {
+			if n := strings.Count(out, lookPrompt) + strings.Count(out, "May it do that?"); n > 1 {
 				t.Errorf("%d questions about the same permission", n)
 			}
 			start, _, found := strings.Cut(out, "[P0 detect] start")
