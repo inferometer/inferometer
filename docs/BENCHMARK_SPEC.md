@@ -258,6 +258,13 @@ Using streaming (`stream:true`, `stream_options.include_usage:true`):
   `detection_warnings` line). Engine-global "last request" endpoints (koboldcpp `/api/extra/perf`) are used only
   when both their prompt and completion token counters match the request; if that cannot be verified, no native
   value is used.
+- **Token counts that cannot be true**: an engine's count above `max_tokens` is not used for a speed, and neither is its native
+  decode rate. The client counts what arrived: from the stream when it had exactly `max_tokens` chunks, else with the engine's
+  tokenizer. If neither works, the request yields no decode speed and `detection_warnings` says why.
+- **Replies that end early**: a decode request that returns less than a quarter of the tokens asked for (32 of 128) yields no
+  decode speed. The client tries up to 2 more prompts; if none is long enough, the test is skipped with reason `error`. Longer
+  replies below the full length count, and `detection_warnings` lists their token counts. A concurrency level where most replies
+  are that short is not published.
 - Reported `pp`/`tg` = native if available, else client. Both are stored, along with `timing_source`.
 
 ### 6.2 Warmup (P2)

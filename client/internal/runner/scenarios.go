@@ -108,8 +108,9 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 			}
 			rep := Measure(res, MeasureOpts{})
 			ttfts = append(ttfts, rep.TTFTms)
-			_, tg := Reported(rep)
-			tgs = append(tgs, tg)
+			if _, tg := Reported(rep); tg > 0 {
+				tgs = append(tgs, tg)
+			}
 			reply := res.Text
 			if reply == "" {
 				reply = "Understood."
@@ -119,8 +120,10 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 		out.Series = map[string][]float64{"ttft_ms_by_turn": ttfts}
 		out.Metrics["ttft_first_ms"] = ttfts[0]
 		out.Metrics["ttft_last_ms"] = ttfts[len(ttfts)-1]
-		sort.Float64s(tgs)
-		out.Metrics["tg_median"] = Percentile(tgs, 0.5)
+		if len(tgs) > 0 {
+			sort.Float64s(tgs)
+			out.Metrics["tg_median"] = Percentile(tgs, 0.5)
+		}
 	case "rag_long", "summarize":
 		res, est, err := e.chatPrompt(ctx, it)
 		if err != nil {
@@ -128,7 +131,10 @@ func (e *Env) runScenario(ctx context.Context, it Item) (schema.ScenarioResult, 
 		}
 		rep := Measure(res, MeasureOpts{PromptFallback: est})
 		_, tg := Reported(rep)
-		out.Metrics["ttft_ms"], out.Metrics["e2e_ms"], out.Metrics["tg"] = rep.TTFTms, rep.E2Ems, tg
+		out.Metrics["ttft_ms"], out.Metrics["e2e_ms"] = rep.TTFTms, rep.E2Ems
+		if tg > 0 {
+			out.Metrics["tg"] = tg
+		}
 		out.Metrics["prompt_tokens"] = float64(rep.PromptTokens)
 	case "json_constrained":
 		ask := []adapters.Message{{Role: "user", Content: e.NextNonce() + "\nReturn a JSON object with a string field name and an integer field n describing any fictional person."}}
