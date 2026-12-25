@@ -78,46 +78,46 @@ arith_word 36 73284f2efd68468e1746e299
 arith_word 37 c145bdeabda088ce99d34877
 arith_word 38 4dc673bbf9cdb73b70a0db43
 arith_word 39 ba716d6c79eee106746b8c22
-doc_qa 0 522ad58557e3cebd065130c9 Which badge does Tobin Brandsma carry? -> NB-2295
-doc_qa 1 91dee0bbfa81e61b0f748799 Which badge does the person who runs the Pellimar annex carry? -> JT-2760
-doc_qa 2 ea65c30049a64536b03db8a3 Which badge does the person who runs the place where the Feldrin ledger is stored carry? -> JT-2760
-doc_qa 3 6b5d519a4234a6fa03aeb238 Which badge does the person who runs the place where the Tessaly loom is stored carry? -> NB-2295
-doc_qa 4 ddd8a4c3aac71d975c835e84 Who runs the place where the Morrowby loom is stored? -> Tobin Brandsma
-doc_qa 5 6117011d7dcad7c8e901ac05 Which badge does the person who runs the place where the Wyndrake lens is stored carry? -> NB-2295
-doc_qa 6 b9b52153c22966e890040b2f What is the total weight in kilograms of all items that are stored in the Ashlund vault? -> 116
-doc_qa 7 84d10fabb183efab35106f21 Who runs the place where the Wyndrake lens is stored? -> Tobin Brandsma
-doc_qa 8 d8ec7e839b4e76a12ec82f0a Who runs the place where the Corvane ledger is stored? -> Ilse Ferrand
-doc_qa 9 7926409d0a05d1cac928f80c Which badge does the person who runs the place where the Corvane ledger is stored carry? -> KX-4958
-doc_qa 10 800a354b47f43c7bc7290a96 How many kilograms does the Kestrow ledger weigh? -> 15
-doc_qa 11 e285e086d79d7a74961f3021 Who runs the place where the Osterby seal is stored? -> Radek Brandsma
-doc_qa 12 fed44155f21113a44896e678 Which badge does the person who runs the Tessaly vault carry? -> HW-7072
-doc_qa 13 a83d527d3d2f0f4c0e5b382e What is the total weight in kilograms of all items that are stored in the Corvane annex? -> 44
-doc_qa 14 f3e65ba9e5874c670bfcc02f Who runs the place where the Varnholt chart is stored? -> Odile Halloway
-doc_qa 15 b76d6044aaf6454470e17c8a Which badge does the person who runs the place where the Feldrin urn is stored carry? -> VT-6236
-doc_qa 16 5a6b02f1e7c0c27641aae730 What is the total weight in kilograms of all items that are stored in the Ilvane lodge? -> 119
-doc_qa 17 b9ceda36fc51cc6117064aab Who runs the place where the Sandrik urn is stored? -> Signe Lindqvist
-doc_qa 18 bcd8bad5965837572bdf61f4 Which badge does the person who runs the place where the Brenmoor urn is stored carry? -> KH-7958
-doc_qa 19 21dc9b2d5b240e75a8599647 Which badge does the person who runs the place where the Sandrik seal is stored carry? -> VT-6236
-doc_qa 20 6893c4922dc7373ea30dca25 Where is the Wyndrake seal stored? -> the Halvik depot
-doc_qa 21 09e34911ceeb211ce2bfd2c7 Which badge does the person who runs the Tessaly annex carry? -> BS-2939
-doc_qa 22 743e74da26b8193b973c6af4 Which badge does the person who runs the place where the Corvane lens is stored carry? -> JF-0122
-doc_qa 23 6cd9f6aa0d97e0d247d5370d Which badge does the person who runs the place where the Wyndrake seal is stored carry? -> KS-7878
-doc_qa 24 2e3a3ca5ca672ad377108039 Which badge does the person who runs the Osterby vault carry? -> JF-0122
-doc_qa 25 1a619781448cd64dd9ffa9b1 Which badge does the person who runs the Halvik depot carry? -> KS-7878
-doc_qa 26 b3a932d354e520ad4552019f What is the total weight in kilograms of all items that are stored in the Halvik depot? -> 121
-doc_qa 27 96f07cff1fa3d9f067d739d6 Who runs the place where the Dunmarrow chart is stored? -> Signe Ferrand
-doc_qa 28 d278fef1080faccf948e54cb Which badge does the person who runs the place where the Feldrin chart is stored carry? -> CR-5529
-doc_qa 29 fb3d3fd7ada682d98c5c1a28 What is the total weight in kilograms of all items that are stored in the Tessaly annex? -> 96
-doc_qa 30 9870868ef06a80a7a6f0ba5f Which badge does Corin Lindqvist carry? -> HX-6229
-doc_qa 31 d0b9a2f4eb4cbef6d4cd2ff2 Which badge does the person who runs the Wyndrake annex carry? -> XS-8060
-doc_qa 32 5288d24af37681398fe500e1 Who runs the place where the Ashlund lens is stored? -> Tobin Zamora
-doc_qa 33 7890e4b9cdb92c61ef150ad0 Which badge does the person who runs the place where the Wyndrake urn is stored carry? -> RZ-4008
-doc_qa 34 c0b42ae43c6018d2ca56cfa6 Who runs the place where the Brenmoor urn is stored? -> Radek Tolliver
-doc_qa 35 2beccf772ffa77f3a037a652 Which badge does the person who runs the Sandrik depot carry? -> TS-9863
-doc_qa 36 cc9faf38e7f1229f6f7da198 Which badge does the person who runs the place where the Halvik seal is stored carry? -> HX-6229
-doc_qa 37 3f862f9dde6ada4ae466c285 Who runs the place where the Ilvane chart is stored? -> Corin Lindqvist
-doc_qa 38 3cc9c26caf4a9c5da75c9d27 Which badge does the person who runs the place where the Corvane chart is stored carry? -> HX-6229
-doc_qa 39 3cdff770f68ba5f5af859d7a What is the total weight in kilograms of all items that are stored in the Feldrin annex? -> 133
+doc_qa 0 e860715d04fdb57e8bc2c6a2 Which badge does Tobin Brandsma carry? -> NB-2295
+doc_qa 1 c4129057682171ffd9eb37a4 Which badge does the person who runs the Pellimar annex carry? -> JT-2760
+doc_qa 2 a77f4546ed3d2464bec66973 Which badge does the person who runs the place where the Feldrin ledger is stored carry? -> JT-2760
+doc_qa 3 a7b360e45ccecea8b34cc65b Which badge does the person who runs the place where the Tessaly loom is stored carry? -> NB-2295
+doc_qa 4 e5759383cad430b494481cda Who runs the place where the Morrowby loom is stored? -> Tobin Brandsma
+doc_qa 5 4436050fcc79836d3bd898ac Which badge does the person who runs the place where the Wyndrake lens is stored carry? -> NB-2295
+doc_qa 6 2f7d2d6eadd0f70464a0071d What is the total weight in kilograms of all items that are stored in the Ashlund vault? -> 116
+doc_qa 7 05792caef662b154c0298431 Who runs the place where the Wyndrake lens is stored? -> Tobin Brandsma
+doc_qa 8 1855eece797f4430f8f82ccb Who runs the place where the Corvane ledger is stored? -> Ilse Ferrand
+doc_qa 9 74136ef646937b42357ddee1 Which badge does the person who runs the place where the Corvane ledger is stored carry? -> KX-4958
+doc_qa 10 97f6d0f87bf5822243ddba33 How many kilograms does the Kestrow ledger weigh? -> 15
+doc_qa 11 371235d3f0e8cedc7b70fd31 Who runs the place where the Osterby seal is stored? -> Radek Brandsma
+doc_qa 12 602ce36400bde243fdb15777 Which badge does the person who runs the Tessaly vault carry? -> HW-7072
+doc_qa 13 08ca61b4c74908ad7bf4ada2 What is the total weight in kilograms of all items that are stored in the Corvane annex? -> 44
+doc_qa 14 9a684041facf83c64e64db7a Who runs the place where the Varnholt chart is stored? -> Odile Halloway
+doc_qa 15 f5486c9985589b190b07c686 Which badge does the person who runs the place where the Feldrin urn is stored carry? -> VT-6236
+doc_qa 16 1b5fd463f091fff6e507a21c What is the total weight in kilograms of all items that are stored in the Ilvane lodge? -> 119
+doc_qa 17 d2574193346510892e2ef0b8 Who runs the place where the Sandrik urn is stored? -> Signe Lindqvist
+doc_qa 18 d0d15c004be65c1fe6926afc Which badge does the person who runs the place where the Brenmoor urn is stored carry? -> KH-7958
+doc_qa 19 d58ae8e563bde25e1e8a4800 Which badge does the person who runs the place where the Sandrik seal is stored carry? -> VT-6236
+doc_qa 20 47127e9e70ab38f3a72fe9a1 Where is the Wyndrake seal stored? -> the Halvik depot
+doc_qa 21 4aa32a4c9accc5a003fcc0a5 Which badge does the person who runs the Tessaly annex carry? -> BS-2939
+doc_qa 22 208c3903cd1a2968ad443324 Which badge does the person who runs the place where the Corvane lens is stored carry? -> JF-0122
+doc_qa 23 8d76946337de4445514d5e29 Which badge does the person who runs the place where the Wyndrake seal is stored carry? -> KS-7878
+doc_qa 24 ec4c4aeaf2aff4647230b733 Which badge does the person who runs the Osterby vault carry? -> JF-0122
+doc_qa 25 f71fa9811c61eeb5c38f20fd Which badge does the person who runs the Halvik depot carry? -> KS-7878
+doc_qa 26 c97c1a368069b2c454b47d03 What is the total weight in kilograms of all items that are stored in the Halvik depot? -> 121
+doc_qa 27 20e4cc49d18a72eaf4e6db67 Who runs the place where the Dunmarrow chart is stored? -> Signe Ferrand
+doc_qa 28 5bf8cd453876890195407ae4 Which badge does the person who runs the place where the Feldrin chart is stored carry? -> CR-5529
+doc_qa 29 689dc9fccd6b036fb91a7125 What is the total weight in kilograms of all items that are stored in the Tessaly annex? -> 96
+doc_qa 30 865831d1e5dcd295e839165c Which badge does Corin Lindqvist carry? -> HX-6229
+doc_qa 31 a578be363adc2170e69dd33c Which badge does the person who runs the Wyndrake annex carry? -> XS-8060
+doc_qa 32 6538030d287c670a3abdc551 Who runs the place where the Ashlund lens is stored? -> Tobin Zamora
+doc_qa 33 24095e721d02ed4831b8b6db Which badge does the person who runs the place where the Wyndrake urn is stored carry? -> RZ-4008
+doc_qa 34 a3a2b3b50337b4176ccaaa5c Who runs the place where the Brenmoor urn is stored? -> Radek Tolliver
+doc_qa 35 0505120ab14126f8efa3b064 Which badge does the person who runs the Sandrik depot carry? -> TS-9863
+doc_qa 36 04379f9ba2fe3de8e35d3cb9 Which badge does the person who runs the place where the Halvik seal is stored carry? -> HX-6229
+doc_qa 37 73d4a0ef9de2e606128718fc Who runs the place where the Ilvane chart is stored? -> Corin Lindqvist
+doc_qa 38 9f6c95776890d786909ed859 Which badge does the person who runs the place where the Corvane chart is stored carry? -> HX-6229
+doc_qa 39 38faedd25faf38975bd8fd9f What is the total weight in kilograms of all items that are stored in the Feldrin annex? -> 133
 constraints 0 412c2e9a3c1d3615af0c52e9
 constraints 1 72a95601049f5a4af3591b10
 constraints 2 baa9d3d3134e85e44fe71aeb
