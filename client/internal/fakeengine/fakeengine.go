@@ -66,7 +66,7 @@ func New(cfg Config) *Engine {
 		cfg.NCtx = 32768
 	}
 	e := &Engine{cfg: cfg, slots: make(chan struct{}, cfg.Slots), answers: map[string]string{}}
-	for _, f := range tasks.Names() {
+	for _, f := range tasks.Names(2) {
 		for _, it := range tasks.Items(2, f, tasks.FixedPerFamily) {
 			e.answers[it.Prompt] = it.Answer
 		}

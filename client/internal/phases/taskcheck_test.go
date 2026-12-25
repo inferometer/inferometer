@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -154,9 +155,8 @@ type fakeEngine struct {
 	rejectTools    bool   // HTTP 500 when messages contain a tool role
 	failEvery      int    // every Nth task request fails with HTTP 500
 	reasoningOnly  bool   // task replies carry the answer only in reasoning
-	truncateFirst  bool   // first task reply is cut off on the token budget with no Final answer
+	cut            bool   // task replies are cut off by the token limit with no Final answer
 	calls          int
-	taskCalls      map[string]int
 	seen           []adapters.GenRequest
 }
 
@@ -209,40 +209,30 @@ func (f *fakeEngine) Complete(_ context.Context, req adapters.GenRequest) (adapt
 	if f.failEvery > 0 && n%f.failEvery == 0 {
 		return ok, &adapters.HTTPError{Status: 500}
 	}
-	// A task request: answer correctly by asking the generator (the prompt is unique per item).
-	for _, fam := range tasks.Names() {
-		for _, it := range tasks.Items(2, fam, 40) {
-			if it.Prompt == req.Messages[0].Content {
-				if f.truncateFirst {
-					f.mu.Lock()
-					if f.taskCalls == nil {
-						f.taskCalls = map[string]int{}
-					}
-					f.taskCalls[it.Prompt]++
-					first := f.taskCalls[it.Prompt] == 1
-					f.mu.Unlock()
-					if first {
-						ok.Text = "Let me work through this step by step without finishing."
-						ok.FinishReason = "length"
-						ok.CompletionTokens = req.MaxTokens
-						return ok, nil
-					}
-				}
-				txt := "Final answer: " + it.Answer
-				if fam == "constraints" {
-					txt = tasks.ConstraintsReference(it)
-				}
-				if f.reasoningOnly {
-					ok.Reasoning = txt
-				} else {
-					ok.Text = txt
-				}
-				return ok, nil
-			}
+	it, known := itemOf()[req.Messages[0].Content]
+	switch {
+	case !known:
+		return ok, errors.New("unknown prompt")
+	case f.cut:
+		ok.Text, ok.FinishReason, ok.CompletionTokens = "Let me work through this step by step without finishing.", "length", req.MaxTokens
+	case f.reasoningOnly:
+		ok.Reasoning = tasks.Reference(it)
+	default:
+		ok.Text = tasks.Reference(it)
+	}
+	return ok, nil
+}
+
+// itemOf finds an item by its prompt.
+var itemOf = sync.OnceValue(func() map[string]tasks.Item {
+	m := map[string]tasks.Item{}
+	for _, fam := range tasks.Names(2) {
+		for _, it := range tasks.Items(2, fam, tasks.FixedPerFamily) {
+			m[it.Prompt] = it
 		}
 	}
-	return ok, errors.New("unknown prompt")
-}
+	return m
+})
 
 func newEnv(t *testing.T, ad adapters.Adapter, profile schema.Profile) *runner.Env {
 	t.Helper()
@@ -430,7 +420,7 @@ func TestTasksRunIgnoresWallClockCap(t *testing.T) {
 	if !env.Run.Complete {
 		t.Fatal("an untimed task suite marked the run incomplete")
 	}
-	wantItems := maxPerFamily * len(tasks.Names())
+	wantItems := maxPerFamily * len(tasks.Names(2))
 	if env.Run.Tasks == nil || len(env.Run.Tasks.Items) != wantItems {
 		got := 0
 		if env.Run.Tasks != nil {
@@ -454,39 +444,27 @@ func TestTasksRunIgnoresWallClockCap(t *testing.T) {
 	}
 }
 
-func TestTasksRunTruncationRetry(t *testing.T) {
-	eng := &fakeEngine{truncateFirst: true}
+// A cut reply counts as it is and is marked. No item is asked twice.
+func TestTasksRunCutReplies(t *testing.T) {
+	eng := &fakeEngine{cut: true}
 	env := newEnv(t, eng, schema.ProfileStandard)
 	if err := (Tasks{}).Run(context.Background(), env); err != nil {
 		t.Fatal(err)
 	}
-	out := env.Run.Tasks
-	if out == nil || len(out.Items) == 0 {
-		t.Fatal("no task items")
-	}
-	for fam, s := range out.Summary {
-		if s.N == 0 || s.Correct != s.N || s.TruncatedRetry != s.N {
+	for fam, s := range env.Run.Tasks.Summary {
+		if s.N != maxPerFamily || (fam != "constraints" && s.Correct != 0) || // a short text can follow the rules by chance
+			s.Truncated != s.N || s.TruncatedRetry != 0 || s.Errors != 0 {
 			t.Errorf("%s: %+v", fam, s)
 		}
 	}
-	for _, it := range out.Items {
-		if !it.TruncatedRetry || !it.ClientCorrect || it.AnswerChannel != "" || it.Output == "" {
-			t.Errorf("%s/%d: %+v", it.Family, it.Index, it)
-		}
-	}
-	// The second request for each item got the extra answer budget.
-	seen := map[string][]int{}
-	eng.mu.Lock()
+	asked := 0
 	for _, req := range eng.seen {
-		if len(req.Messages) == 1 {
-			seen[req.Messages[0].Content] = append(seen[req.Messages[0].Content], req.MaxTokens)
+		if _, ok := itemOf()[req.Messages[0].Content]; ok {
+			asked++
 		}
 	}
-	eng.mu.Unlock()
-	for prompt, budgets := range seen {
-		if len(budgets) == 2 && budgets[1] != budgets[0]+truncationAllowance {
-			t.Errorf("retry budget for %q = %d, want %d", prompt, budgets[1], budgets[0]+truncationAllowance)
-		}
+	if want := maxPerFamily * len(tasks.Names(2)); asked != want || len(env.Run.Tasks.Items) != want {
+		t.Errorf("%d requests, %d items, want %d", asked, len(env.Run.Tasks.Items), want)
 	}
 }
 
@@ -514,6 +492,8 @@ type poolEngine struct {
 	pmu              sync.Mutex
 	used, over, peak int
 	inFlight         int
+	docs             []int // the items about documents, in the order they came
+	crowded          int   // how many of them were not alone
 }
 
 func (e *poolEngine) Complete(ctx context.Context, req adapters.GenRequest) (adapters.GenResult, error) {
@@ -524,6 +504,15 @@ func (e *poolEngine) Complete(ctx context.Context, req adapters.GenRequest) (ada
 	e.peak = max(e.peak, e.inFlight)
 	if e.used > e.pool {
 		e.over++
+	}
+	if it := itemOf()[req.Messages[0].Content]; it.Family == docFamily {
+		e.docs = append(e.docs, it.Index)
+		if e.inFlight > 1 {
+			e.crowded++
+		}
+		if req.NoCache {
+			e.crowded++
+		}
 	}
 	e.pmu.Unlock()
 	time.Sleep(time.Millisecond)
@@ -550,9 +539,13 @@ func TestTasksRunSchedulesByContext(t *testing.T) {
 		if eng.over != 0 || eng.peak < 4 {
 			t.Errorf("n_ctx %d: %d requests over the pool, peak %d in flight", tc.nctx, eng.over, eng.peak)
 		}
-		kv := env.Run.Tasks.Summary["kv_retrieve"]
-		if kv.Unavailable != tc.unavailable || kv.Errors != tc.unavailable || kv.N != 40-tc.unavailable || kv.Correct != kv.N {
-			t.Errorf("n_ctx %d: %+v", tc.nctx, kv)
+		qa := env.Run.Tasks.Summary["doc_qa"]
+		if qa.Unavailable != tc.unavailable || qa.Errors != tc.unavailable || qa.N != 40-tc.unavailable || qa.Correct != qa.N {
+			t.Errorf("n_ctx %d: %+v", tc.nctx, qa)
+		}
+		// The questions about one document come one after the other and alone, so an engine can keep the document.
+		if eng.crowded > 0 || !slices.IsSorted(eng.docs) || len(eng.docs) != qa.N {
+			t.Errorf("n_ctx %d: document questions in the order %v, %d of them not alone or not cached", tc.nctx, eng.docs, eng.crowded)
 		}
 		if warned := strings.Contains(strings.Join(env.Run.Hardware.DetectionWarnings, "\n"), "do not fit the served context"); warned != (tc.unavailable > 0) {
 			t.Errorf("n_ctx %d: warnings %v", tc.nctx, env.Run.Hardware.DetectionWarnings)
@@ -561,7 +554,7 @@ func TestTasksRunSchedulesByContext(t *testing.T) {
 }
 
 func TestContextErrorIsUnavailable(t *testing.T) {
-	it, _ := tasks.ItemAt(2, "kv_retrieve", 3)
+	it, _ := tasks.ItemAt(2, "doc_qa", 3)
 	for body, want := range map[string]string{
 		`{"error":{"message":"the request exceeds the available context size, try increasing it","n_ctx":4096}}`: errKindUnavailable,
 		`{"message":"This model's maximum context length is 4096 tokens."}`:                                      errKindUnavailable,

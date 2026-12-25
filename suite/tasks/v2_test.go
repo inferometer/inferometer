@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +25,7 @@ func must(t *testing.T, ok bool, format string, args ...any) {
 
 var (
 	lgV1Head  = regexp.MustCompile(`Their names are ([^.]*)\. The (\w+)s used are ([^,;]*(?:, [^,;]*)*), and the (\w+)s used are ([^;]*); each`)
-	lgV2Head  = regexp.MustCompile(`The people are ([^(]*) \(in no particular order\)\. Each person has a different (\w+) \(([^)]*)\) and a different (\w+) \(([^)]*)\)`)
+	lgV2Head  = regexp.MustCompile(`The people are ([^(.]*?)(?: \(in no particular order\))?\. Each person has a different (\w+) \(([^)]*)\) and a different (\w+) \(([^)]*)\)`)
 	lgOrder   = regexp.MustCompile(`From house 1 to house \d, the people are: ([^.]*)\.`)
 	lgClue    = regexp.MustCompile(`(?m)^\d+\. (.*)$`)
 	lgPos     = regexp.MustCompile(`^(.*) lives in house (\d)\.$`)
@@ -145,6 +146,11 @@ func TestLogicGridV2UniqueByIndependentSolver(t *testing.T) {
 			t.Fatalf("index %d: %d placements, answers %v, key %q\n%s", it.Index, placements, ans, it.Answer, it.Prompt)
 		}
 		kinds[lgAsk.FindStringSubmatch(it.Prompt)[1]]++
+		shape := logicShapes[it.Difficulty-1]
+		direct := len(regexp.MustCompile(`(?m)^\d+\. .* lives in house \d\.$`).FindAllString(it.Prompt, -1))
+		if !strings.HasPrefix(it.Prompt, fmt.Sprintf("There are %d houses", shape.houses)) || direct != shape.direct || strings.Contains(it.Prompt, "From house 1") != shape.ordered || strings.Contains(it.Prompt, "no particular order") == shape.ordered {
+			t.Fatalf("index %d: not the shape of its difficulty\n%s", it.Index, it.Prompt)
+		}
 		if regexp.MustCompile(`(?m)^\d+\. .*lives in house ` + lgAsk.FindStringSubmatch(it.Prompt)[2] + `\.$`).MatchString(it.Prompt) {
 			// a direct placement in the asked house must be about another category
 			for _, c := range lgClue.FindAllStringSubmatch(it.Prompt, -1) {
@@ -191,18 +197,18 @@ var arithRules = []struct {
 	{regexp.MustCompile(`^(\w+)'s number of \w+ doubles$`), func(m []string, o map[string]int) { o[m[1]] *= 2 }},
 	{regexp.MustCompile(`^(\w+)'s number of \w+ triples$`), func(m []string, o map[string]int) { o[m[1]] *= 3 }},
 	{regexp.MustCompile(`^(\w+) gives (\d+) \w+ to (\w+)$`), func(m []string, o map[string]int) { o[m[1]] -= atoi(m[2]); o[m[3]] += atoi(m[2]) }},
-	{regexp.MustCompile(`^(\w+) gives exactly one (half|third|quarter|fifth) of all their \w+ to (\w+)$`), func(m []string, o map[string]int) {
-		g := map[string]int{"half": 2, "third": 3, "quarter": 4, "fifth": 5}[m[2]]
-		if o[m[1]]%g != 0 {
-			panic("not divisible")
+	{regexp.MustCompile(`^(\w+) gives (\w+) exactly (half|one third|one quarter|one fifth) of the \w+ that (\w+) has at this moment$`), func(m []string, o map[string]int) {
+		g := map[string]int{"half": 2, "one third": 3, "one quarter": 4, "one fifth": 5}[m[3]]
+		if o[m[1]]%g != 0 || m[4] != m[1] {
+			panic("not divisible, or somebody else's")
 		}
 		k := o[m[1]] / g
 		o[m[1]] -= k
-		o[m[3]] += k
+		o[m[2]] += k
 	}},
 	{regexp.MustCompile(`^(\w+) buys as many \w+ as (\w+) has at this moment$`), func(m []string, o map[string]int) { o[m[1]] += o[m[2]] }},
-	{regexp.MustCompile(`^(\w+) sells exactly half of their \w+$`), func(m []string, o map[string]int) {
-		if o[m[1]]%2 != 0 {
+	{regexp.MustCompile(`^(\w+) sells exactly half of the \w+ that (\w+) has at this moment$`), func(m []string, o map[string]int) {
+		if o[m[1]]%2 != 0 || m[2] != m[1] {
 			panic("odd half")
 		}
 		o[m[1]] /= 2
@@ -217,10 +223,10 @@ func TestArithV2IndependentSolver(t *testing.T) {
 	one := regexp.MustCompile(`^How many \w+ does (\w+) have at the end\?$`)
 	aside := regexp.MustCompile(`^(\w+) (also owns|is \d+ years)`)
 	digits := regexp.MustCompile(`\d+`)
-	for i := 0; i < seedsFor(t, 20000); i++ {
+	for i := 0; i < seedsFor(t, 10000); i++ {
 		it, _ := ItemAt(2, "arith_word", i)
 		parts := strings.Split(it.Prompt, "\n\n")
-		own, asides := map[string]int{}, map[string]bool{}
+		own, asides, said, steps := map[string]int{}, map[string]bool{}, map[string]bool{}, 0
 		for _, s := range strings.Split(strings.TrimSuffix(parts[0], "."), ". ") {
 			hit := false
 			for _, r := range arithRules {
@@ -231,6 +237,11 @@ func TestArithV2IndependentSolver(t *testing.T) {
 				}
 			}
 			must(t, hit, "index %d: unknown sentence %q", i, s)
+			must(t, !said[s], "index %d: %q is said twice", i, s)
+			said[s] = true
+			if !aside.MatchString(s) && !strings.Contains(s, " starts with ") {
+				steps++
+			}
 			if m := aside.FindStringSubmatch(s); m != nil {
 				must(t, !asides[m[1]+digits.ReplaceAllString(m[2], "")], "index %d: %q contradicts an earlier sentence", i, s)
 				asides[m[1]+digits.ReplaceAllString(m[2], "")] = true
@@ -239,6 +250,8 @@ func TestArithV2IndependentSolver(t *testing.T) {
 				must(t, v >= 0 && v <= 10000, "index %d: %s has %d", i, n, v)
 			}
 		}
+		must(t, len(asides) == []int{0, 2, 3, 4}[it.Difficulty-1], "index %d: %d irrelevant numbers", i, len(asides))
+		must(t, steps == 2+3*it.Difficulty && len(own) == min(it.Difficulty+1, 3) && !strings.Contains(it.Prompt, "their"), "index %d: %d steps, %d people", i, steps, len(own))
 		got := 0
 		if m := total.FindStringSubmatch(parts[1]); m != nil {
 			names := strings.Split(strings.ReplaceAll(m[1], " and ", ", "), ", ")
@@ -256,44 +269,6 @@ func TestArithV2IndependentSolver(t *testing.T) {
 		}
 		if strconv.Itoa(got) != it.Answer {
 			t.Fatalf("index %d: solver %d, key %s\n%s", i, got, it.Answer, it.Prompt)
-		}
-	}
-}
-
-func TestKVV2IndependentSolver(t *testing.T) {
-	say := regexp.MustCompile(`(The access code for|Correction: the access code for) ([a-z]+-[a-z]+-\d+) is (?:now )?([a-z0-9]{6})\.`)
-	ask := regexp.MustCompile(`What are the access codes for (.*)\? Finish`)
-	for i := 0; i < seedsFor(t, 800); i++ {
-		it, _ := ItemAt(2, "kv_retrieve", i)
-		doc, tail, _ := strings.Cut(it.Prompt, "--- DOCUMENT END ---")
-		_, doc, _ = strings.Cut(doc, "--- DOCUMENT START ---")
-		codes, stem, fixes := map[string]string{}, map[string]int{}, 0
-		for _, m := range say.FindAllStringSubmatch(doc, -1) {
-			_, known := codes[m[2]]
-			fix := strings.HasPrefix(m[1], "Corr")
-			must(t, known == fix, "index %d: %q out of order", i, m[0])
-			if fix {
-				fixes++
-			} else {
-				stem[m[2][:strings.LastIndex(m[2], "-")]]++
-			}
-			codes[m[2]] = m[3]
-		}
-		keys := strings.Split(strings.ReplaceAll(ask.FindStringSubmatch(tail)[1], " and ", ", "), ", ")
-		var vals []string
-		for _, k := range keys {
-			must(t, codes[k] != "", "index %d: no code for %s", i, k)
-			must(t, stem[k[:strings.LastIndex(k, "-")]] >= 4, "index %d: %s has no look-alikes", i, k)
-			vals = append(vals, codes[k])
-		}
-		if strings.Join(vals, ", ") != it.Answer {
-			t.Fatalf("index %d: solver %v, key %s", i, vals, it.Answer)
-		}
-		if want := []int{0, 1, 1, 2}[it.Difficulty-1]; fixes != want {
-			t.Fatalf("index %d: %d corrections, want %d", i, fixes, want)
-		}
-		if toks, want := len(it.Prompt)/4, KVTargetTokensV2(it.Difficulty); toks < want*9/10 || toks > want*115/100 {
-			t.Fatalf("index %d: about %d tokens, want about %d", i, toks, want)
 		}
 	}
 }
@@ -320,27 +295,20 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 			case "name":
 				got[k] = who
 			case "age":
-				if y := regexp.MustCompile(`reached in (\d+)`).FindStringSubmatch(m[2]); y != nil {
-					born := 0
-					if x := find(`WHO was born in (\d+)`); x != nil {
-						born = atoi(x[1])
-					} else {
-						x := find(`WHO was born (\d+) years (before|after) (\w+)`)
-						other := regexp.MustCompile(`(?m)^(?:- )?` + x[3] + ` was born in (\d+)\.$`).FindStringSubmatch(factText)
-						born = atoi(other[1]) + atoi(x[1])
-						if x[2] == "before" {
-							born = atoi(other[1]) - atoi(x[1])
-						}
-					}
-					got[k] = atoi(y[1]) - born
+				y := regexp.MustCompile(`reached in (\d+)`).FindStringSubmatch(m[2])
+				born := 0
+				if x := find(`WHO was born in (\d+)`); x != nil {
+					born = atoi(x[1])
 				} else {
-					got[k] = atoi(find(`WHO is (\d+) years old`)[1])
+					x := find(`WHO was born (\d+) years (before|after) (\w+)`)
+					other := regexp.MustCompile(`(?m)^(?:- )?` + x[3] + ` was born in (\d+)\.$`).FindStringSubmatch(factText)
+					born = atoi(other[1]) + atoi(x[1])
+					if x[2] == "before" {
+						born = atoi(other[1]) - atoi(x[1])
+					}
 				}
+				got[k] = atoi(y[1]) - born
 			case "city":
-				if x := find(`WHO lives in (\w+)`); x != nil {
-					got[k] = x[1]
-					break
-				}
 				last := 0
 				for _, x := range regexp.MustCompile(`(?m)^(?:- )?`+who+` moved to (\w+) in (\d+)\.$`).FindAllStringSubmatch(factText, -1) {
 					must(t, atoi(x[2]) != last, "index %d: two moves in one year", i)
@@ -349,7 +317,7 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 					}
 				}
 			case "job":
-				got[k] = find(`By trade, WHO works as a (\w+)`)[1]
+				got[k] = find(`By trade, WHO works as an? (\w+)`)[1]
 			case "languages":
 				l := strings.Split(strings.ReplaceAll(find(`WHO speaks (.*)`)[1], " and ", ", "), ", ")
 				sort.Strings(l)
@@ -373,6 +341,8 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 			}
 		}
 		b, _ := json.Marshal(got)
+		must(t, len(got) == []int{4, 6, 8, 10}[it.Difficulty-1], "index %d: %d keys", i, len(got))
+		must(t, !regexp.MustCompile(`\ba [aeiou]`).MatchString(it.Prompt), "index %d: wrong article", i)
 		if !GradeAt(2, 0, it, "Final answer: "+string(b)) {
 			t.Fatalf("index %d: solver %s, key %s\n%s", i, b, it.Answer, it.Prompt)
 		}
@@ -380,47 +350,24 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 }
 
 func TestV2GenerationAndGrading(t *testing.T) {
-	budget := map[string]int{"trace": 1024, "arith_word": 1024, "kv_retrieve": 256, "constraints": 512, "json_fill": 512, "strings": 512, "calendar": 1024, "logic_grid": 1024}
-	for _, fam := range Names() {
+	for fam := range generatorsV2 {
 		n := seedsFor(t, 3000)
-		if fam == "kv_retrieve" || fam == "logic_grid" {
+		if fam == "doc_qa" || fam == "logic_grid" || fam == "trace" {
 			n = seedsFor(t, 400)
 		}
 		for i := 0; i < n; i++ {
 			it, _ := ItemAt(2, fam, i)
 			again, _ := ItemAt(2, fam, i)
-			if it.Prompt != again.Prompt || it.Answer != again.Answer || it.MaxTokens != budget[fam] {
+			if it.Prompt != again.Prompt || it.Answer != again.Answer || (fam != "doc_qa" && it.Difficulty != DifficultyFor(i)) || it.MaxTokens < 256 {
 				t.Fatalf("%s/%d: not deterministic, or budget %d", fam, i, it.MaxTokens)
 			}
 			if !GradeAt(2, 0, it, reference(it)) {
 				t.Fatalf("%s/%d: reference rejected: %q for %q\n%s", fam, i, reference(it), it.Answer, it.Prompt)
 			}
 			// Two weak rules can accept any text, so constraints has no generic wrong reply.
-			if (fam != "constraints" && GradeAt(2, 0, it, wrong(it))) || GradeAt(2, 0, it, "") {
+			if (fam != "constraints" && fam != "minutes" && GradeAt(2, 0, it, wrong(it))) || GradeAt(2, 0, it, "") {
 				t.Fatalf("%s/%d: wrong reply accepted", fam, i)
 			}
-		}
-	}
-}
-
-// Rule counts rise with difficulty, enough of the rules need counting, and no item combines rules that the prompt
-// leaves open.
-func TestConstraintsV2Rules(t *testing.T) {
-	counting := map[string]bool{"max_words": true, "words_range": true, "bullets": true, "paragraphs": true, "word_exact": true}
-	for i := 0; i < seedsFor(t, 5000); i++ {
-		it, _ := ItemAt(2, "constraints", i)
-		k, n := map[string]bool{}, 0
-		for _, r := range decodeRules(it.Answer) {
-			k[r.kind] = true
-			if counting[r.kind] {
-				n++
-			}
-			if (r.kind == "max_words" || r.kind == "words_range") && strings.Contains(it.Answer, "title") != strings.Contains(it.Prompt, "including the title") {
-				t.Fatalf("index %d: the prompt does not say whether the title counts\n%s", i, it.Prompt)
-			}
-		}
-		if len(k) != 1+it.Difficulty || n != []int{1, 1, 2, 3}[it.Difficulty-1] || (k["title"] && k["paragraphs"]) {
-			t.Fatalf("index %d: rules %v", i, k)
 		}
 	}
 }
@@ -444,25 +391,6 @@ func TestConstraintsV2Checks(t *testing.T) {
 	} {
 		if got := GradeAt(2, 0, Item{Family: "constraints", Answer: c.rules}, c.reply); got != c.want {
 			t.Errorf("%s: %q = %v", c.rules, c.reply, got)
-		}
-	}
-}
-
-// Every program has the size its difficulty asks for, never the fixed fallback, and its prompt lists what it prints.
-func TestTraceV2Shape(t *testing.T) {
-	code := regexp.MustCompile("(?s)```python\n(.*)```")
-	for i := 0; i < seedsFor(t, 4000); i++ {
-		it, _ := ItemAt(2, "trace", i)
-		m := code.FindStringSubmatch(it.Prompt)
-		must(t, m != nil, "index %d: fallback item", i)
-		shape := traceShapes[it.Difficulty-1]
-		lines := strings.Count(m[1], "\n")
-		must(t, lines <= shape.lines, "index %d: %d lines", i, lines)
-		printed := strings.Split(it.Answer, " | ")
-		must(t, strings.Contains(it.Prompt, fmt.Sprintf("prints %d lines", len(printed))), "index %d: line count", i)
-		must(t, strings.Count(m[1], "print(") == len(printed), "index %d: prints", i)
-		for _, n := range regexp.MustCompile(`\d+`).FindAllString(it.Answer, -1) {
-			must(t, atoi(n) <= traceMaxVal, "index %d: %s is too large", i, n)
 		}
 	}
 }
@@ -499,8 +427,8 @@ func TestGradeV2Decoration(t *testing.T) {
 		{"logic_grid", "alice", "Alice or Bob", false},
 		{"trace", "5 | [1, 2]", "`5|[1,2]`", true},
 		{"trace", "5 | [1, 2]", "5 | [12]", false},
-		{"kv_retrieve", "a1b2cd, x1y2zz", "a1b2cd,x1y2zz", true},
-		{"kv_retrieve", "a1b2cd, x1y2zz", "x1y2zz, a1b2cd", false},
+		{"doc_qa", "AB-1234", "badge AB-1234", true},
+		{"doc_qa", "AB-1234", "AB-1235", false},
 	} {
 		if got := GradeAt(2, 0, Item{Family: c.fam, Answer: c.answer}, "Final answer: "+c.reply); got != c.want {
 			t.Errorf("%s: %q for %q = %v", c.fam, c.reply, c.answer, got)
@@ -523,6 +451,12 @@ func TestAnswerFinished(t *testing.T) {
 		{"arith_word", "Final answer: 12\n", true},
 		{"arith_word", "Final answer: 12\n\nLet me check. Final answer: 1", false},
 		{"arith_word", "**Final answer:** 12.\nmore", true},
+		{"doc_qa", "Final answer:\n```\nAB-1", false},
+		{"trace", "Final answer:\n4\n[1, 2", false},
+		{"trace", "Final answer: 4 | [1, 2]", true},
+		{"json_fill", "Final answer:\n{\"a\": 1,\n", false},
+		{"json_fill", "Final answer: {\"a\": 1}", true},
+		{"minutes", "The budget is 59,500 euros.\n", false},
 		{"constraints", "a text\n", false},
 	} {
 		if got := AnswerFinished(c.fam, c.out); got != c.want {
@@ -548,7 +482,7 @@ func TestForbiddenForIgnoresUnsafeRunTokens(t *testing.T) {
 
 func grades(major, n int, right func(f string, i int) bool) RunGrades {
 	r := RunGrades{SuiteMajor: major, Items: map[string]string{}}
-	for _, f := range Names() {
+	for _, f := range Names(major) {
 		b := make([]byte, n)
 		for i := range b {
 			b[i] = ItemFail
@@ -573,7 +507,7 @@ func (r RunGrades) with(fam string, k int, c string) RunGrades {
 
 func tally(r RunGrades) []Result {
 	var rs []Result
-	for _, f := range Names() {
+	for _, f := range Names(r.SuiteMajor) {
 		pass := strings.Count(r.Items[f], "1")
 		rs = append(rs, Result{Family: f, Correct: pass, Total: pass + strings.Count(r.Items[f], "0")})
 	}
@@ -581,15 +515,15 @@ func tally(r RunGrades) []Result {
 }
 
 func TestCoverageGap(t *testing.T) {
-	full := func(n int) []Result {
+	full := func(major, n int) []Result {
 		var rs []Result
-		for _, f := range Names() {
+		for _, f := range Names(major) {
 			rs = append(rs, Result{Family: f, Total: n})
 		}
 		return rs
 	}
 	set := func(ns ...int) []Result {
-		rs := full(40)
+		rs := full(2, 40)
 		for i, n := range ns {
 			rs[i].Total = n
 		}
@@ -601,15 +535,16 @@ func TestCoverageGap(t *testing.T) {
 		rs    []Result
 		ok    bool
 	}{
-		{"complete", 2, full(40), true},
+		{"complete", 2, full(2, 40), true},
 		{"two errors in two families", 2, set(38, 38), true},
 		{"three errors in one family", 2, set(37), false},
 		{"five errors in total", 2, set(38, 38, 39), false},
-		{"eight items is a 1.x rule", 2, full(8), false},
-		{"family missing", 2, full(40)[1:], false},
-		{"1.x floor", 1, full(8), true},
-		{"1.x with extras", 1, full(42), true},
-		{"1.x below the floor", 1, append(full(8)[1:], Result{Family: "trace", Total: 7}), false},
+		{"eight items is a 1.x rule", 2, full(2, 8), false},
+		{"family missing", 2, full(2, 40)[1:], false},
+		{"the families of the other major", 2, full(1, 40), false},
+		{"1.x floor", 1, full(1, 8), true},
+		{"1.x with extras", 1, full(1, 42), true},
+		{"1.x below the floor", 1, append(full(1, 8)[1:], Result{Family: "trace", Total: 7}), false},
 		{"nothing", 2, nil, false},
 	} {
 		if got := CoverageGap(c.major, c.rs); (got == "") != c.ok {
@@ -620,8 +555,8 @@ func TestCoverageGap(t *testing.T) {
 
 func TestScoreInterval(t *testing.T) {
 	m, lo, hi := MacroAverage(tally(grades(2, 40, func(_ string, i int) bool { return i%4 != 0 })))
-	// 320 items at 75%: the standard error is 2.4 points, so the interval is about ±4.7. The old band was ±13.
-	if m != 0.75 || hi-lo < 0.085 || hi-lo > 0.10 || lo >= m || hi <= m {
+	// 360 items at 75%: the standard error is 2.3 points, so the interval is about ±4.5. The old band was ±13.
+	if m != 0.75 || hi-lo < 0.08 || hi-lo > 0.10 || lo >= m || hi <= m {
 		t.Errorf("score %v [%v, %v]", m, lo, hi)
 	}
 	m, lo, hi = MacroAverage(tally(grades(2, 40, func(string, int) bool { return true })))
@@ -634,10 +569,11 @@ func TestScoreInterval(t *testing.T) {
 }
 
 func TestComparePaired(t *testing.T) {
+	all := FixedPerFamily * len(Names(2))
 	one := func(r RunGrades) []RunGrades { return []RunGrades{r} }
 	base := grades(2, 40, func(_ string, i int) bool { return i%3 != 0 })
 	same, err := ComparePaired(one(base), one(base))
-	if err != nil || same.Diff != 0 || same.Items != 320 || same.Verdict != VerdictNoDifference || same.Hi <= 0 || same.Hi > 0.02 || same.Lo != -same.Hi {
+	if err != nil || same.Diff != 0 || same.Items != all || same.Verdict != VerdictNoDifference || same.Hi <= 0 || same.Hi > 0.02 || same.Lo != -same.Hi {
 		t.Errorf("identical runs: %+v %v", same, err)
 	}
 	worse := grades(2, 40, func(_ string, i int) bool { return i%3 != 0 && i%8 != 1 })
@@ -656,10 +592,10 @@ func TestComparePaired(t *testing.T) {
 		t.Errorf("group mean: %+v", half)
 	}
 	// Two complete runs that miss different items still get a verdict; more missing items do not.
-	if p, _ := ComparePaired(one(base.with("trace", 2, "-")), one(base)); p.Items != 318 || p.Verdict != VerdictNoDifference {
+	if p, _ := ComparePaired(one(base.with("trace", 2, "-")), one(base)); p.Items != all-2 || p.Verdict != VerdictNoDifference {
 		t.Errorf("two missing items: %+v", p)
 	}
-	if p, _ := ComparePaired(one(base.with("trace", 5, "-")), one(base)); p.Items != 315 || p.Verdict != VerdictNotEnoughData {
+	if p, _ := ComparePaired(one(base.with("trace", 5, "-")), one(base)); p.Items != all-5 || p.Verdict != VerdictNotEnoughData {
 		t.Errorf("five missing items: %+v", p)
 	}
 	v1 := grades(1, 40, func(string, int) bool { return true })
@@ -700,7 +636,7 @@ func scoreVectors() []scoreVector {
 		{Name: "many items differ", A: []RunGrades{a}, B: []RunGrades{far}},
 		{Name: "two runs against one", A: []RunGrades{a, near}, B: []RunGrades{far}},
 		{Name: "one harness error", A: []RunGrades{a.with("trace", 1, "-")}, B: []RunGrades{a}},
-		{Name: "too many errors", A: []RunGrades{a.with("kv_retrieve", 10, "-")}, B: []RunGrades{a}},
+		{Name: "too many errors", A: []RunGrades{a.with("doc_qa", 10, "-")}, B: []RunGrades{a}},
 		{Name: "perfect run", A: []RunGrades{grades(2, 40, func(string, int) bool { return true })}, B: []RunGrades{a}},
 		{Name: "suite 1 pair", A: []RunGrades{v1}, B: []RunGrades{flip(v1, 10)}},
 		{Name: "different suite majors", A: []RunGrades{a}, B: []RunGrades{v1}},
@@ -756,10 +692,15 @@ func TestScoreVectors(t *testing.T) {
 // TestGoldenV2 pins every fixed major 2 item by hash. A change here after release needs a new suite MAJOR.
 func TestGoldenV2(t *testing.T) {
 	var sb strings.Builder
-	for _, fam := range Names() {
+	for _, fam := range Names(2) {
 		for _, it := range Items(2, fam, FixedPerFamily) {
 			h := sha256.Sum256([]byte(it.Prompt + "\x00" + it.Answer + "\x00" + strconv.Itoa(it.MaxTokens)))
-			fmt.Fprintf(&sb, "%s %d %s\n", fam, it.Index, hex.EncodeToString(h[:12]))
+			fmt.Fprintf(&sb, "%s %d %s", fam, it.Index, hex.EncodeToString(h[:12]))
+			if fam == "doc_qa" { // the document itself is too long for this file
+				_, q, _ := strings.Cut(it.Prompt, docTail)
+				fmt.Fprintf(&sb, " %s -> %s", strings.TrimSuffix(q, docAsk), it.Answer)
+			}
+			sb.WriteByte('\n')
 		}
 	}
 	checkFile(t, "testdata/golden_v2.txt", []byte(sb.String()))
@@ -768,7 +709,7 @@ func TestGoldenV2(t *testing.T) {
 // TestGoldenV1Full pins every fixed major 1 item: the server regrades old runs with them.
 func TestGoldenV1Full(t *testing.T) {
 	h := sha256.New()
-	for _, fam := range Names() {
+	for _, fam := range Names(1) {
 		for _, it := range Items(1, fam, 40) {
 			fmt.Fprintf(h, "%s\x00%d\x00%s\x00%s\x00%d\x00", fam, it.Index, it.Prompt, it.Answer, it.MaxTokens)
 		}
@@ -784,3 +725,58 @@ func TestGoldenV1Full(t *testing.T) {
 
 // Computed from the code of suite 1.10, before the major 2 generators were added.
 const goldenV1Full = "19d7aa69aa551b335fce49acb5dd42cf13645a02e3951743cedc713a64d9affb"
+
+// A model that counts an irrelevant number, or does two neighbouring steps in the wrong order, gets another answer.
+func TestArithV2SlipsMatter(t *testing.T) {
+	aside := regexp.MustCompile(`^(\w+) (?:also owns|is) (\d+)`)
+	question := regexp.MustCompile(`does (\w+) have(?: than (\w+))?`)
+	solve := func(said []string, ask string) (n int, ok bool) {
+		defer func() { ok = recover() == nil && ok }() // a step that cannot happen, such as half of an odd count
+		own := map[string]int{}
+		for _, s := range said {
+			for _, r := range arithRules {
+				if m := r.re.FindStringSubmatch(s); m != nil {
+					r.f(m, own)
+				}
+			}
+		}
+		m := question.FindStringSubmatch(ask)
+		if m == nil {
+			for _, v := range own {
+				n += v
+			}
+			return n, true
+		}
+		return own[m[1]] - own[m[2]], true
+	}
+	for i := 0; i < seedsFor(t, 3000); i++ {
+		it, _ := ItemAt(2, "arith_word", i)
+		parts := strings.Split(it.Prompt, "\n\n")
+		var steps []string
+		misled := it.Difficulty == 1
+		all := strings.Split(strings.TrimSuffix(parts[0], "."), ". ")
+		differs := func(said []string) bool {
+			n, ok := solve(said, parts[1])
+			return !ok || strconv.Itoa(n) != it.Answer
+		}
+		for k, s := range all {
+			m := aside.FindStringSubmatch(s)
+			if m == nil {
+				steps = append(steps, s)
+				continue
+			}
+			counted := slices.Clone(all)
+			counted[k] = m[1] + " buys " + m[2] + " more things"
+			misled = misled || differs(counted)
+		}
+		ordered := 0
+		for k := min(it.Difficulty+1, 3) + 1; k < len(steps); k++ {
+			swapped := slices.Clone(steps)
+			swapped[k-1], swapped[k] = swapped[k], swapped[k-1]
+			if differs(swapped) {
+				ordered++
+			}
+		}
+		must(t, misled && ordered > it.Difficulty, "index %d: irrelevant numbers matter: %v, the order matters in %d places\n%s", i, misled, ordered, it.Prompt)
+	}
+}

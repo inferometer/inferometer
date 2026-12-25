@@ -366,6 +366,9 @@ type Tasks struct {
 
 func (Tasks) ID() string { return "P7" }
 
+// docFamily asks ten questions in a row about each of its documents.
+const docFamily = "doc_qa"
+
 // maxPerFamily is the full suite size per family (SPEC §8.3).
 const maxPerFamily = tasks.FixedPerFamily
 
@@ -407,15 +410,15 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 		env.Emit("item", ti.Family, "", done, len(items))
 	}
 
-	// need is the context an item takes: prompt, answer budget and one retry. Without a known context size the pool
-	// is the largest need, so the longest prompts run alone.
+	// need is the context an item takes: prompt, answer budget and the retry of a reply that was all reasoning. Without
+	// a known context size the pool is the largest need, so the longest prompts run alone.
 	need, fits, pool := make([]int, len(items)), make([]bool, len(items)), env.NCtx
 	for i, it := range items {
 		if ctx.Err() != nil {
 			break
 		}
 		base := promptTokens(ctx, env.Adapter, it.Prompt) + it.MaxTokens
-		need[i], fits[i] = base+truncationAllowance, env.NCtx <= 0 || base <= env.NCtx
+		need[i], fits[i] = base+reasoningAllowance, env.NCtx <= 0 || base <= env.NCtx
 		if env.NCtx <= 0 {
 			pool = max(pool, need[i])
 		}
@@ -433,6 +436,9 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 			unavailable++
 			continue
 		}
+		if it.Family == docFamily {
+			need[i] = pool // one at a time and in order, so the engine still has the document of the last question
+		}
 		release, err := gate.acquire(ctx, need[i])
 		if err != nil {
 			break
@@ -442,6 +448,7 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 			defer wg.Done()
 			defer release()
 			seed := 1234
+			// NoCache stays off: this phase measures answers, and ten questions share one long document.
 			req := adapters.GenRequest{
 				Messages:        []adapters.Message{{Role: "user", Content: it.Prompt}},
 				MaxTokens:       it.MaxTokens,
@@ -495,7 +502,7 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 func taskItems(env *runner.Env) []tasks.Item {
 	major := suiteMajor()
 	var items []tasks.Item
-	for _, f := range tasks.Names() {
+	for _, f := range tasks.Names(major) {
 		items = append(items, tasks.Items(major, f, maxPerFamily)...)
 	}
 	// Challenge-seeded extras: indexes beyond the fixed range, chosen by the server's seed so
@@ -507,33 +514,50 @@ func taskItems(env *runner.Env) []tasks.Item {
 }
 
 // taskReplyShare is the tokens generated per item relative to its token limit. The limits are set so that few replies
-// reach them. The value is an estimate from public suite 1 replies (about 115k tokens for the 320 items); replace it
-// with a measured one after the calibration runs (client/tools/taskcal).
+// reach them. The value is an estimate; replace it with a measured one after the calibration runs (client/tools/taskcal).
 const taskReplyShare = 0.5
 
-// taskLoad is the size of the fixed task set; it never changes within a build.
-var taskLoad = sync.OnceValue(func() runner.Load {
-	var l runner.Load
-	for _, f := range tasks.Names() {
+// taskLoads is the size of the fixed task set, which never changes within a build: the questions about documents, which
+// run one at a time, and all others. A document counts once, because the engine normally keeps it for the next question.
+var taskLoads = sync.OnceValue(func() (l struct{ docs, rest runner.Load }) {
+	for _, f := range tasks.Names(suiteMajor()) {
+		to, before := &l.rest, ""
+		if f == docFamily {
+			to = &l.docs
+		}
 		for _, it := range tasks.Items(suiteMajor(), f, maxPerFamily) {
-			l.Prompt += approxTokens(it.Prompt)
-			l.Gen += int(taskReplyShare * float64(it.MaxTokens))
-			l.N++
+			text := it.Prompt
+			if f == docFamily {
+				text = text[samePrefix(before, text):]
+				before = it.Prompt
+			}
+			to.Prompt += approxTokens(text)
+			to.Gen += int(taskReplyShare * float64(it.MaxTokens))
+			to.N++
 		}
 	}
-	if l.N > 0 {
-		l.Prompt, l.Gen = l.Prompt/l.N, l.Gen/l.N
+	for _, x := range []*runner.Load{&l.docs, &l.rest} {
+		if x.N > 0 {
+			x.Prompt, x.Gen = x.Prompt/x.N, x.Gen/x.N
+		}
 	}
 	return l
 })
 
-func taskCost(env *runner.Env, slots int) time.Duration {
-	l := taskLoad()
-	if env.Run.Challenge != nil {
-		l.N += tasks.SeededCount
+func samePrefix(a, b string) (n int) {
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
 	}
-	l.Parallel = slots
-	return env.Planner.LoadTime(l)
+	return n
+}
+
+func taskCost(env *runner.Env, slots int) time.Duration {
+	l := taskLoads()
+	if env.Run.Challenge != nil {
+		l.rest.N += tasks.SeededCount
+	}
+	l.docs.Parallel, l.rest.Parallel = 1, slots
+	return env.Planner.LoadTime(l.docs) + env.Planner.LoadTime(l.rest)
 }
 
 // Estimate implements runner.Estimator.

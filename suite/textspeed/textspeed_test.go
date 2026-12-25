@@ -50,7 +50,7 @@ func TestSummary(t *testing.T) {
 		timed("json_fill", 6, 101, 1000, 4), timed("json_fill", 5, 101, 100, 1), // most replies ran four at once
 		timed("strings", 5, 101, 1000, 2), timed("strings", 5, 101, 500, 1), // a tie: the less crowded ones
 		timed("trace", 4, 101, 1000, 1),         // too few
-		timed("kv_retrieve", 9, 101, 1000, 1),   // long prompts
+		timed("doc_qa", 9, 101, 1000, 1),        // long prompts
 		timed("calendar", 9, 40, 100, 1),        // too short
 		[]schema.TaskItem{{Family: "calendar"}}, // not timed
 	)}}

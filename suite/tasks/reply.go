@@ -51,22 +51,31 @@ func GradeReply(suiteMajor, suiteMinor int, item Item, output string, runTokens 
 	return GradeTwoSidedAt(suiteMajor, suiteMinor, item, output, ForbiddenFor(item, runTokens))
 }
 
-// AnswerFinished reports whether a reply that stopped on the token limit still holds a finished answer: the final
-// answer line is followed by a line break. "Final answer: 12" cut at the limit may be the start of 123. A
-// constraints reply has no answer line, so a cut one is never finished.
+// AnswerFinished reports whether a suite 2 reply that stopped on the token limit still holds a finished answer: the
+// final answer line is followed by a line break. "Final answer: 12" cut at the limit may be the start of 123. The free
+// texts of constraints and minutes have no answer line, so a cut one is never finished.
 func AnswerFinished(family, output string) bool {
-	if family == "constraints" {
+	if family == "constraints" || family == "minutes" {
 		return false
 	}
-	i := strings.LastIndex(asciiLower(output), "final answer")
-	if i < 0 {
+	rest, ok := answerAfter(output)
+	switch {
+	case !ok:
 		return false
+	case family == "json_fill":
+		_, _, _, whole := jsonObject(rest)
+		return whole
+	case family == "trace": // the printed list comes last
+		return strings.Contains(rest, "]")
 	}
-	ans, ok := ExtractFinal(output[i:])
-	if !ok || ans == "" {
-		return false
+	for {
+		line, tail, more := strings.Cut(rest, "\n")
+		if !more {
+			return false
+		}
+		if cleanAnswer(line) != "" && !v2FenceRE.MatchString(line) {
+			return true
+		}
+		rest = tail
 	}
-	tail := output[i:]
-	j := strings.Index(tail, ans)
-	return j >= 0 && strings.Contains(tail[j+len(ans):], "\n")
 }

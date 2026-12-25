@@ -485,7 +485,7 @@ Each reply records the engine's token count, the time from first to last token o
 (llama.cpp's `draft_n` and `draft_n_accepted`), and `in_flight`: the most requests the client had open at once while it ran.
 - Not timed: replies under 64 tokens, with reasoning, without a token count from the engine, or not streamed steadily.
 - Speed of a family = all its `gen_tokens - 1` over all its `decode_ms`, for the `in_flight` value most of its replies had, from 5 replies on.
-  `kv_retrieve` is left out: its prompts have thousands of tokens, which slows decoding whatever the text is.
+  `doc_qa` is left out: its prompts have thousands of tokens, which slows decoding whatever the text is.
 - P7 uses every slot of the engine. With `in_flight` above 1 the replies shared the engine: compare the families of that run with each other, not with `tg128`.
 
 **Is the engine drafting?** One rule (`suite/drafting`), used by the client and the server, so a run has one answer everywhere. The
@@ -682,18 +682,29 @@ Each family is a Go package in `suite/tasks/<family>` exposing
 `Generate(seed uint64, difficulty int) Item{Prompt, Answer, Grader}`. Item seeds come from `(suite_version, family, index)`,
 so everyone on suite v1 gets identical items and comparisons stay fair. The generators are open, but the item space is effectively unlimited, and the
 seed salt rotates with every major suite version. A suite 2 grader still regenerates and grades suite 1 items exactly as before.
-The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty 1–4.
+The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty 1–4 (`doc_qa`: 4, 12, 12, 12).
 
-| Family | Example | Grader |
-|---|---|---|
-| `trace` | Random small imperative program (vars, loops, ifs, lists) in a Python-like syntax; "what is printed?" Difficulty sets the number of executed statements: 3–5, 7–10, 12–20, 24–44; no value above 999 | generator's own interpreter → exact match |
-| `arith_word` | 4–10 step word problems about 2–3 people with transfers, relational steps and irrelevant facts | numeric exact match |
-| `kv_retrieve` | Key→code pairs in about 2k, 4k, 8k or 12k tokens of filler, with look-alike keys and corrected codes; ask for 3–5 keys | exact match per key (sensitive to long context and KV-cache quant) |
-| `constraints` | 2–5 IFEval-style verifiable instructions at once, of which 1, 1, 2 and 3 need counting (words, bullets or paragraphs, uses of one word); the others are casing, forbidden words, start and end | rule checkers |
-| `json_fill` | Generated schema + facts about two people → produce JSON with derived (age, latest of two moves), sorted, summed and null fields | schema validation + field equality |
-| `strings` | Reverse, Caesar shift, count letters, sort 7–16 words, find the nth of 8–32 words | exact match (sensitive to tokenization and quantization) |
-| `calendar` | Date arithmetic, weekday questions | exact match |
-| `logic_grid` | 2–4 houses with a unique solution. The prompt states every fact the solver uses, including the house order | exact match |
+| Family | What is asked | Grader | `max_tokens` |
+|---|---|---|---|
+| `trace` | What does a short Python program print? It has a loop that ends early with `break`, `//` or `%` of a negative number, and one or two lists with indexes, `pop`, `insert` and slices; from difficulty 3 also an `if` inside an `if`. 8–11, 11–13, 14–17 or 18–21 executed statements | every printed line | 2048 |
+| `arith_word` | Word problem of 5, 8, 11 or 14 steps about two people, or three from difficulty 2, with transfers, steps that refer to a current count and 0, 2, 3 or 4 numbers that do not matter | number | 1536 |
+| `doc_qa` | Ten questions on each of four documents of about 2k, 4k, 8k and 12k tokens: real prose with 48 numbered notes. Six notes correct an earlier one. 1 fact; 2 facts; 3 facts or a corrected one; 3 facts with a corrected one, or a sum | the right badge, number, person or place and no other one | 768 |
+| `constraints` | Write a short text that follows 2, 3, 4 or 5 rules, of which 1, 1, 2 or 3 need counting | rule checkers | 512 |
+| `json_fill` | Fill 4, 6, 8 or 10 JSON fields from facts about two people. Difficulty 1 asks for the age and the latest city, 2 adds a sorted list and a field that is null, 3 a sum and an object, 4 a birth year that follows from another one | JSON with equal fields | 512 |
+| `strings` | Reverse, shift letters, count a letter, sort words, copy a line of mixed scripts; two of each per difficulty | exact text | 768 |
+| `calendar` | A date after or before another, days between two dates, a date some working days ahead, the weekday of a date; two of each per difficulty. Spans of 2–30, 31–120, 121–400 or 401–2000 days. The prompt states a weekday where one is needed | date, number or weekday | 1536 |
+| `logic_grid` | Puzzle about 3 or 4 houses with one solution. Difficulty 1 and 4 also state some positions directly | name or word | 2048 |
+| `minutes` | Summary of a meeting transcript in at most 50, 60, 70 or 80 words. It must state 3 to 6 final decisions. Some values were changed or rejected, or belong to another project | every final value is there, no other value is, word limit | 256 |
+
+- **The usual slips change the answer.** A `trace` program is used only if rounding towards zero, ignoring the `break`, a slice that
+  includes its end (from difficulty 2) or leaving out any top-level statement gives another output. An `arith_word` story is used only
+  if leaving out most of its steps, swapping neighbouring steps in several places, or counting a number that does not matter gives another answer.
+- **One answer.** For each family a second solver that reads only the prompt text is checked against the key over thousands of items
+  (`trace`: python3 itself).
+- **`doc_qa` runs one question at a time and in order**, with the engine's prompt cache allowed, so an engine that keeps the last prompt
+  reads each document once. The world of facts has the same size in every document, so the results by document show the effect of length.
+- **`minutes` compares values, not wording**: "48,500", "48.5k" and "forty-eight thousand five hundred" are the same amount, "14 March" and
+  "03/14" the same date. A right value under a wrong label passes. Code cannot judge a free summary; this family does not claim to.
 
 **Logic puzzles before 2.0.** The suite 1 prompt did not say which house holds which position, but its solver assumed it: 33 of the 40
 fixed items have more than one solution when only the prompt is used. Suite 2 tests check uniqueness with a second solver that reads
@@ -741,9 +752,8 @@ never mixed into the novel score: MMLU-Pro (100 items), GSM8K (50), ARC-Challeng
 before bundling.
 
 ### 8.3 Protocol
-- Chat completions, `temperature:0`, prompt ends with "Answer with `Final answer: <answer>`". `max_tokens` per family
-  (64–384; suite 2.0: 1024, but 512 for `strings`, `json_fill` and `constraints` and 256 for `kv_retrieve`. A limit costs no time when the
-  reply ends by itself, while a reply that hits it is generated twice). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
+- Chat completions, `temperature:0`. The prompt asks for a last line `Final answer: <answer>`, except in `constraints` and `minutes`, where the
+  whole reply is the answer. `max_tokens` per family: §8.1 (64–384 in suite 1). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
 - **Engine chat template (suite 1.7).** `chat_template_kwargs.enable_thinking=false` only reaches the model when the engine
   uses the model's own template. KoboldCpp's built-in template ignores the kwargs, so the client adds `--jinja` to a compare
   launch (and the manifest template carries it); without that flag the answer can stay in `reasoning_content` and task
@@ -752,27 +762,30 @@ before bundling.
   answer is, and is marked `clipped`. The client cuts and redacts first and grades the resulting text with `tasks.GradeReply`, the
   function the server uses, so `client_correct` and the server grade are the same. In suite 1 the client graded text that was
   cut or changed afterwards.
-- **Truncated answers (suite 2.0).** A reply that stops on the token limit is finished only if a line break follows its
-  `Final answer:` line ("Final answer: 12" may be the start of 123). An unfinished one is retried as below, also when the
-  answer had started. If it is still unfinished it is graded as it is and marked `truncated`; the family counts these.
-- **Retries and time limits (suite 2.0).** Every attempt has its own limit of 5 min + 0.5 s per `max_tokens`. A retry that fails or times out
-  makes the item a harness error; the unfinished first reply is not scored.
+- **One attempt (suite 2.0).** A reply that stops on the token limit is graded as it is. It is marked `truncated`, and counted per family, unless
+  its answer was finished: a line break follows the `Final answer:` line ("Final answer: 12" may be the start of 123), or the JSON object
+  or the printed lists are closed. Only a reply that spent its whole budget in the reasoning field, with empty content, is asked once more with
+  `max_tokens + 1024` and marked `truncated_retry`. If that request fails, the item is a harness error.
+- **Time limit (suite 2.0).** 5 min + 0.5 s per `max_tokens` for each request.
 - **Context (suite 2.0).** An item runs only if its prompt and `max_tokens` fit the served context (`n_ctx`; prompts are counted
   with the engine's tokenizer when it has one). One that cannot fit is not sent and is recorded as `errored` with `error_kind: "unavailable"`,
   counted in `summary.unavailable`; so is a reply that hits the end of the context. Requests in flight together never need more than one `n_ctx`,
-  because an engine may share it between its slots: long prompts run one at a time, short ones use every slot. A task
+  because an engine may share it between its slots. `doc_qa` questions run one at a time, the others use every slot. A task
   score needs about 16k of served context.
-- **Truncated task answer (suite 1.7).** The per-family `max_tokens` is unchanged. If a task reply stops with
+- **Truncated task answer (suite 1.7 to 1.x only).** If a task reply stops with
   `finish_reason: length`, has non-empty content and no `Final answer:` line, the client retries that item once with
   `max_tokens + 1024` because the engine spent the answer budget on visible step-by-step work. The second result is
   graded when it completes, and the item/family records `truncated_retry` so the retry is auditable. The retry is
   task-only: perf, oracle, canary, fidelity and chat-template requests never retry.
 - Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
 - **Tolerated forms (suite 2.0).** The value must be right; its decoration may vary: a unit after a number, a remark in brackets after the
-  answer, commas between sorted words, upper or lower case in JSON strings. A word count in `constraints` is right if it fits by spaces or by
-  words of letters ("store-bought" is one or two). The prompt says that a title counts as words and that other forms of a counted word
-  ("echoes" for "echo") do not. In public suite 1 replies, 34 of 42 different "wrong" `json_fill` answers were right except for "sales department" or
-  "Sales" instead of "sales", and 33 of 148 `constraints` failures came only from other forms of the counted word.
+  answer, a Unicode minus, commas or "and" between sorted words, printed lines on lines of their own, a code fence around the answer, upper or lower case in
+  JSON strings, accents written as separate characters in a copied line. A word count in `constraints` is right if it fits by spaces or by
+  words of letters ("store-bought" is one or two), and "echo's" counts as "echo". A line without letters is no paragraph, and an end phrase may be followed by
+  punctuation or an emoji. The prompt says that a title counts as words and that other forms of a counted word ("echoes" for "echo") do not.
+- **Not accepted (suite 2.0).** Two candidates on the answer line, a denied marker ("not my final answer: 43"), an answer that a later line takes back
+  with another value ("Wait, it is 44"), a JSON object with the same key twice, a second and different JSON object, an end phrase inside a word
+  ("lathe end" for "the end"), a `constraints` text in a code fence (the prompt says "output only the text").
 - Items run in parallel up to the engine's slot count (they measure accuracy; how fast each reply was written is recorded too, §6.7; from 2.0 also limited by context, see above).
 - Score = accuracy per family plus the macro-average (§8.3b). Every profile that runs P7
   (`standard`, `full`, `reasoning`) runs the full suite: 40 items per family, plus the challenge-seeded extras when
@@ -822,9 +835,9 @@ before bundling.
 `suite/tasks/score.go` in the public repo is the only implementation; the client, the API and the jobs call it.
 `suite/tasks/testdata/score_vectors.json` holds test vectors for ports to other languages.
 
-- **What counts.** The 40 fixed items of each of the 8 families. Challenge-seeded extras do not count.
-- **Completeness.** A score is published only when every family has at least 38 scored items and at most 4 of all 320 are missing. Missing
-  means harness errors and unavailable items. The limit keeps the possible bias small: 4 missing items can move the score by 1.25 points.
+- **What counts.** The 40 fixed items of each of the 9 families (`tasks.Names(2)`; suite 1 has 8, with `kv_retrieve` and without `doc_qa` and `minutes`). Challenge-seeded extras do not count.
+- **Completeness.** A score is published only when every family has at least 38 scored items and at most 4 of all 360 are missing. Missing
+  means harness errors and unavailable items. The limit keeps the possible bias small: 4 missing items can move the score by 1.1 points.
   Wrong and truncated answers are scored items. The profile must be `standard` or `full` (thinking runs are a different measurement).
 - **Score.** The mean over families of `correct / scored`.
 - **Interval.** For family f with c correct of n: `p = (c + 1/4) / (n + 1/2)`, `v = p(1 - p) / (n + 1/2)`. The 95% interval is
@@ -835,16 +848,16 @@ before bundling.
   Both sides answered the same items, so item difficulty cancels out. For each family, over the items scored on both sides,
   with differences `d = a - b` (an item's value is its mean over the runs of the group):
   `m = sum(d) / (n + 1/2)`, `v = ((sum(d²) + 1/4) / (n + 1/2) - m²) / (n + 1/2)`. The 95% interval is `mean(m) ± 1.96 * sqrt(sum(v)) / F`; the reported
-  difference is the mean over families of `sum(d) / n`. Two identical runs give 0 ± 0.9 points.
+  difference is the mean over families of `sum(d) / n`. Two identical runs give 0 ± 0.8 points.
 - **Verdict.** `a_higher` or `b_higher` when the interval excludes 0, else `no_difference_shown`, which does not prove equality. With fewer than 36 shared
   items in any family (8 in suite 1) the verdict is `not_enough_items`. Many pairs tested together give some false differences: about 1 in 20.
 - **Majors never mix.** Suite 1 and suite 2 have different items. No score, median, interval or difference uses both; `ComparePaired` returns an error.
-- **Difficulty is not calibrated yet.** Families should land at about 40–85% on common models. So far the settings of `trace`, `constraints` and
-  `strings` rest on public suite 1 replies (15 model and quant pairs, 15B parameters and larger): there `trace` was near 0–60% because long programs hit the token limit,
-  `logic_grid` near 0–50%, `arith_word` and `json_fill` near 95%. The suite 2 items themselves have not been measured. Before the release, run
-  `client/tools/taskcal` on models of about 4B, 9B and 30B, each with a high and a low quant. A change to an item after the release needs a new major.
+- **Difficulty is not calibrated yet.** An item is useful when some models get it right and others do not. An earlier version of this set was run on
+  three models of about 4B to 9B parameters (69, 76 and 80 points): 190 of its 320 items were right for all three and 36 wrong for all three. The items above were
+  changed because of that and have not been measured. Before the release, run `client/tools/taskcal`, which asks exactly this set, on models of
+  about 4B, 9B and 30B. A change to an item after the release needs a new major.
 - **What a difference needs.** Between two quants or engines of one model, 9–19% of the suite 1 items had a different result (0–1% when the same engine ran
-  twice). With 320 shared items a true difference of about 5–7 points is found in 80% of cases; 4 points need about 450–930 items.
+  twice). With 320 shared items of suite 1 a true difference of about 5–7 points is found in 80% of cases; 4 points need about 450–930 items.
 
 ### 8.4 Chat-template checks (suite 1.3)
 Pairs of seeded items isolate template bugs from model weakness. Each pair carries the same meaningless code (generated from the
@@ -1196,8 +1209,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
   item, answer, id or formula changes; `quick`, `standard` and `reasoning` runs are untouched, and P8 results are
   a separate accuracy section not mixed into the P7 task score. Third-party benchmark data keeps its own upstream
   licenses (see `THIRD_PARTY_NOTICES.md`).
-- **Suite 2.0** makes the task score usable as a headline and for paired comparison (§8.3, §8.3b): new fixed items, a solvable
-  `logic_grid`, the whole reply graded, context-aware scheduling, harness errors kept apart from wrong answers, a complete fixed set for
+- **Suite 2.0** makes the task score usable as a headline and for paired comparison (§8.1, §8.3, §8.3b): new fixed items, nine
+  families (`doc_qa` replaces `kv_retrieve`, `minutes` is new), a solvable `logic_grid`, one attempt per item with new token limits, the whole reply graded, context-aware scheduling, harness errors kept apart from wrong answers, a complete fixed set for
   a published score, and qbench 1.1. This is MAJOR because the task items change: task scores of 1.x and 2.x are never compared, and
   1.x runs keep their grades. Test ids, perf prompts, oracle prompts and canaries do not change with the task suite, so speed and
   fidelity results of 1.x and 2.x stay comparable unless another 2.0 entry says otherwise.

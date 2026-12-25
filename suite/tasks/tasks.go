@@ -4,7 +4,7 @@
 // here must be bit-for-bit reproducible across OS/arch: a local PRNG, no map
 // iteration order dependence, no floating point in answers, no math/rand.
 //
-// Suite major 1 items come from each family's Generate, major 2 items from GenerateV2 (v2.go).
+// Suite major 1 items come from each family's Generate, major 2 items from generatorsV2 (v2.go).
 //
 // Any change to a generator, template, vocabulary or seed salt changes
 // items and therefore requires a suite MAJOR bump (SPEC §12). A grader change that
@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 )
 
 // Item is one generated task instance.
@@ -25,7 +26,7 @@ type Item struct {
 	Difficulty int    `json:"difficulty"`
 	Prompt     string `json:"prompt"`
 	// Answer is the reference answer. For most families it is the expected final
-	// answer text. For "constraints" it is the encoded rule list the grader checks.
+	// answer text. For "constraints" and "minutes" it is the encoded rule list the grader checks.
 	Answer    string `json:"answer"`
 	MaxTokens int    `json:"max_tokens"`
 	// Forbidden are strings that must not appear in the output (two-sided grading, SPEC §8.3). No generator sets
@@ -33,7 +34,7 @@ type Item struct {
 	Forbidden []string `json:"forbidden,omitempty"`
 }
 
-// Family is a seeded generator plus its grader.
+// Family is a seeded generator of suite major 1 plus its grader. Both are frozen: the server regrades stored runs with them.
 type Family interface {
 	Name() string
 	// Generate must be a pure function of (seed, difficulty). difficulty is 1..4.
@@ -42,18 +43,30 @@ type Family interface {
 	Grade(item Item, output string) bool
 }
 
-// Names lists the families in canonical (SPEC §8.1) order.
-var order = []string{"trace", "arith_word", "kv_retrieve", "constraints", "json_fill", "strings", "calendar", "logic_grid"}
+// familiesV1 and familiesV2 are the families of each suite major in canonical (SPEC §8.1) order. The score, the
+// completeness rule, the uploads and the client all follow these lists, so taking a family out (or adding one) before a
+// release is a change of one entry here.
+var (
+	familiesV1 = []string{"trace", "arith_word", "kv_retrieve", "constraints", "json_fill", "strings", "calendar", "logic_grid"}
+	familiesV2 = []string{"trace", "arith_word", "doc_qa", "constraints", "json_fill", "strings", "calendar", "logic_grid", "minutes"}
+)
+
+func families(suiteMajor int) []string {
+	if suiteMajor >= 2 {
+		return familiesV2
+	}
+	return familiesV1
+}
 
 var registry = map[string]Family{}
 
-// Register adds a family (called from init in each family file).
+// Register adds a family of suite major 1 (called from init in each family file).
 func Register(f Family) { registry[f.Name()] = f }
 
-// Names returns family names in canonical order.
-func Names() []string { return append([]string(nil), order...) }
+// Names returns the family names of a suite major in canonical order.
+func Names(suiteMajor int) []string { return append([]string(nil), families(suiteMajor)...) }
 
-// Get looks up a family by name.
+// Get looks up a suite major 1 family by name.
 func Get(name string) (Family, bool) { f, ok := registry[name]; return f, ok }
 
 // SeedFor is the stable item seed: FNV-1a 64 over "inferbench-suite-v<major>|<family>|<index>".
@@ -68,34 +81,21 @@ func SeedFor(suiteMajor int, family string, index int) uint64 {
 	return h
 }
 
-// DifficultyFor is the difficulty (1..4) used for item index i.
+// DifficultyFor is the difficulty (1..4) used for item index i, in every family but doc_qa (docLevels).
 func DifficultyFor(index int) int { return 1 + index%4 }
 
 // Items generates n items (indexes 0..n-1) of a family for a suite major version.
-// It returns nil for an unknown family.
+// It returns nil for a family the suite major does not have.
 func Items(suiteMajor int, family string, n int) []Item {
-	if _, ok := registry[family]; !ok {
-		return nil
-	}
-	out := make([]Item, 0, n)
+	var out []Item
 	for i := 0; i < n; i++ {
-		it, _ := ItemAt(suiteMajor, family, i)
+		it, ok := ItemAt(suiteMajor, family, i)
+		if !ok {
+			return nil
+		}
 		out = append(out, it)
 	}
 	return out
-}
-
-// generatorV2 is implemented by a family whose items changed in suite major 2. Generate stays the major 1
-// generator byte for byte, because the server regenerates major 1 answer keys to regrade stored runs.
-type generatorV2 interface {
-	GenerateV2(seed uint64, difficulty int) Item
-}
-
-func generate(f Family, suiteMajor int, seed uint64, difficulty int) Item {
-	if v, ok := f.(generatorV2); ok && suiteMajor >= 2 {
-		return v.GenerateV2(seed, difficulty)
-	}
-	return f.Generate(seed, difficulty)
 }
 
 // versionedFamily is implemented by a family whose grader changed in a suite MINOR. Callers that replay
@@ -114,17 +114,29 @@ func Grade(item Item, output string) bool {
 	return f.Grade(item, output)
 }
 
+// Reference is a reply to the item that passes, for tests, examples and demo data.
+func Reference(it Item) string {
+	switch it.Family {
+	case "constraints":
+		return ConstraintsReference(it)
+	case "minutes":
+		return minutesReference(it)
+	}
+	return "Final answer: " + it.Answer
+}
+
 // GradeAt grades for a specific suite version. Whitespace-insensitive trace grading starts at suite 1.9;
 // earlier versions keep their original strict comparison so regrading an old submission cannot rewrite
 // its history. Suite major 2 has its own answer matching (gradeV2). Families without a version-dependent
 // grader ignore the minor.
 func GradeAt(suiteMajor, suiteMinor int, item Item, output string) bool {
+	if suiteMajor >= 2 {
+		_, ok := generatorsV2[item.Family]
+		return ok && gradeV2(item, output)
+	}
 	f, ok := registry[item.Family]
 	if !ok {
 		return false
-	}
-	if suiteMajor >= 2 {
-		return gradeV2(item, output)
 	}
 	if v, ok := f.(versionedFamily); ok {
 		return v.GradeAt(suiteMajor, suiteMinor, item, output)
@@ -373,10 +385,11 @@ type Ref struct {
 	Index  int
 }
 
-// SeededRefs picks n distinct (family, index) pairs as a pure function of the challenge seed.
+// SeededRefs picks n distinct (family, index) pairs of a suite major as a pure function of the challenge seed.
 // Client and server both call it, so the server can check and regrade exactly the items the
 // client was asked to answer.
-func SeededRefs(seed uint64, n int) []Ref {
+func SeededRefs(suiteMajor int, seed uint64, n int) []Ref {
+	order := families(suiteMajor)
 	r := NewRNG(seed ^ 0x1bf0c4a3d5e7f921)
 	seen := map[Ref]bool{}
 	var out []Ref
@@ -391,14 +404,41 @@ func SeededRefs(seed uint64, n int) []Ref {
 	return out
 }
 
+// fixedV2 keeps the fixed major 2 items: puzzles and documents take a while to make, and client and server ask for them
+// many times.
+var fixedV2 sync.Map // Ref -> Item
+
 // ItemAt generates the single item at index (pure; same result as Items(...)[index]).
 func ItemAt(suiteMajor int, family string, index int) (Item, bool) {
-	f, ok := registry[family]
-	if !ok || index < 0 {
+	if index < 0 {
 		return Item{}, false
 	}
 	d := DifficultyFor(index)
-	it := generate(f, suiteMajor, SeedFor(suiteMajor, family, index), d)
+	var it Item
+	if suiteMajor >= 2 {
+		gen, ok := generatorsV2[family]
+		if !ok {
+			return Item{}, false
+		}
+		ref := Ref{family, index}
+		if v, ok := fixedV2.Load(ref); ok && suiteMajor == 2 {
+			return v.(Item), true
+		}
+		it = gen(SeedFor(suiteMajor, family, index), index)
+		if family == "doc_qa" {
+			d = docLevels[index%docQuestions]
+		}
+		it.Family, it.Index, it.Difficulty, it.MaxTokens = family, index, d, maxTokensV2[family]
+		if index < FixedPerFamily && suiteMajor == 2 {
+			fixedV2.Store(ref, it)
+		}
+		return it, true
+	}
+	f, ok := registry[family]
+	if !ok {
+		return Item{}, false
+	}
+	it = f.Generate(SeedFor(suiteMajor, family, index), d)
 	it.Family, it.Index, it.Difficulty = family, index, d
 	return it, true
 }
@@ -406,7 +446,7 @@ func ItemAt(suiteMajor int, family string, index int) (Item, bool) {
 // SeededItems generates the n items selected by seed.
 func SeededItems(suiteMajor int, seed uint64, n int) []Item {
 	var out []Item
-	for _, ref := range SeededRefs(seed, n) {
+	for _, ref := range SeededRefs(suiteMajor, seed, n) {
 		if it, ok := ItemAt(suiteMajor, ref.Family, ref.Index); ok {
 			out = append(out, it)
 		}

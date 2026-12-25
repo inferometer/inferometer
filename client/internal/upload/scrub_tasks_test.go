@@ -23,12 +23,12 @@ func TestUploadedTaskGradesMatchTheServer(t *testing.T) {
 	run.SuiteVersion = schema.SuiteVersion
 	run.Tasks = &schema.Tasks{ForbiddenTokens: []string{"<|im_end|>", "alice", "answer"}}
 	want := 0
-	for _, fam := range tasks.Names() {
+	for _, fam := range tasks.Names(2) {
 		for _, it := range tasks.Items(2, fam, tasks.FixedPerFamily) {
 			ti := schema.TaskItem{Family: fam, Index: it.Index, Difficulty: it.Difficulty}
 			switch {
-			case fam == "constraints":
-				ti.Output = tasks.ConstraintsReference(it)
+			case fam == "constraints" || fam == "minutes": // no answer line: the whole reply counts
+				ti.Output = tasks.Reference(it)
 				want++
 			case it.Index%5 == 4:
 				ti.Output = noise[it.Index%len(noise)] + "Final answer: nope"

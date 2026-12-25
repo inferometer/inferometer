@@ -48,21 +48,18 @@ func taskReq(maxTokens int) adapters.GenRequest {
 	return adapters.GenRequest{Messages: []adapters.Message{{Role: "user", Content: "question"}}, MaxTokens: maxTokens}
 }
 
-func TestCompleteTaskRetriesTruncatedAnswer(t *testing.T) {
-	ad := &scriptedAdapter{responses: []adapters.GenResult{
-		{Text: "Let me work through this step by step.", FinishReason: "length"},
-		{Text: "Final answer: 42", FinishReason: "stop"},
-	}}
-	env := newEnv(t, ad, schema.ProfileQuick)
-	got, retried, err := completeTask(context.Background(), env, "arith_word", taskReq(64))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !retried || got.Text != "Final answer: 42" || got.FinishReason != "stop" {
-		t.Fatalf("got %+v retried=%v", got, retried)
-	}
-	if len(ad.calls) != 2 || ad.calls[1].MaxTokens != 64+truncationAllowance {
-		t.Fatalf("calls = %d, second max_tokens = %d", len(ad.calls), ad.calls[len(ad.calls)-1].MaxTokens)
+// From suite 2.0 a cut answer is graded as it is, whatever part of it is missing.
+func TestCompleteTaskDoesNotRetryACutAnswer(t *testing.T) {
+	for _, tc := range []struct{ family, text string }{
+		{"arith_word", "Let me work through this step by step."},
+		{"strings", "Final answer: abc123, de"},
+		{"constraints", "A quiet morning in"},
+	} {
+		ad := &scriptedAdapter{responses: []adapters.GenResult{{Text: tc.text, FinishReason: "length"}}}
+		got, retried, err := completeTask(context.Background(), newEnv(t, ad, schema.ProfileQuick), tc.family, taskReq(64))
+		if err != nil || retried || got.Text != tc.text || len(ad.calls) != 1 || !unfinished(tc.family, got) {
+			t.Errorf("%s: %+v retried=%v err=%v calls=%d", tc.family, got, retried, err, len(ad.calls))
+		}
 	}
 }
 
@@ -80,28 +77,21 @@ func TestCompleteTaskDoesNotRetryAFinalAnswer(t *testing.T) {
 	}
 }
 
-// Suite 1.7 did not retry once "Final answer:" had started, so 142 public kv_retrieve items were scored wrong for a
-// correct answer that the token limit had cut.
-func TestCompleteTaskRetriesUnfinishedAnswer(t *testing.T) {
-	for _, tc := range []struct {
-		name, family string
-		first        adapters.GenResult
-	}{
-		{"answer line cut", "kv_retrieve", adapters.GenResult{Text: "Final answer: abc123, de", FinishReason: "length"}},
-		{"instruction reply cut", "constraints", adapters.GenResult{Text: "A quiet morning in", FinishReason: "length"}},
-		{"budget spent on reasoning", "arith_word", adapters.GenResult{Reasoning: "thinking", FinishReason: "length"}},
-	} {
-		ad := &scriptedAdapter{responses: []adapters.GenResult{tc.first, {Text: "full reply", FinishReason: "stop"}}}
-		got, retried, err := completeTask(context.Background(), newEnv(t, ad, schema.ProfileQuick), tc.family, taskReq(64))
-		if err != nil || !retried || got.Text != "full reply" || len(ad.calls) != 2 || ad.calls[1].MaxTokens != 64+1024 {
-			t.Errorf("%s: %+v retried=%v err=%v calls=%d", tc.name, got, retried, err, len(ad.calls))
+// A reply whose whole budget went into the reasoning field has no answer to grade: one more attempt, never two.
+func TestCompleteTaskRetriesAReplyThatIsAllReasoning(t *testing.T) {
+	first := adapters.GenResult{Reasoning: "thinking", FinishReason: "length"}
+	for _, second := range []adapters.GenResult{{Text: "Final answer: 1", FinishReason: "stop"}, {Text: "work", FinishReason: "length"}, first} {
+		ad := &scriptedAdapter{responses: []adapters.GenResult{first, second}}
+		got, retried, err := completeTask(context.Background(), newEnv(t, ad, schema.ProfileQuick), "arith_word", taskReq(64))
+		if err != nil || !retried || got.Text != second.Text || len(ad.calls) != 2 || ad.calls[1].MaxTokens != 64+reasoningAllowance {
+			t.Errorf("%+v retried=%v err=%v calls=%d", got, retried, err, len(ad.calls))
 		}
 	}
 }
 
 // A failed retry must not fall back to the unfinished first attempt, which would be scored as a wrong answer.
 func TestCompleteTaskFailedRetryIsAnError(t *testing.T) {
-	first := adapters.GenResult{Text: "Let me work", FinishReason: "length"}
+	first := adapters.GenResult{Reasoning: "Let me work", FinishReason: "length"}
 	it, _ := tasks.ItemAt(2, "arith_word", 0)
 	for _, tc := range []struct {
 		err  error
@@ -133,7 +123,7 @@ func (a *deadlineAdapter) Complete(ctx context.Context, req adapters.GenRequest)
 
 func TestCompleteTaskAttemptsHaveTheirOwnLimit(t *testing.T) {
 	ad := &deadlineAdapter{scriptedAdapter: scriptedAdapter{responses: []adapters.GenResult{
-		{Text: "work", FinishReason: "length"}, {Text: "Final answer: 1", FinishReason: "stop"}}}}
+		{Reasoning: "work", FinishReason: "length"}, {Text: "Final answer: 1", FinishReason: "stop"}}}}
 	if _, _, err := completeTask(context.Background(), newEnv(t, ad, schema.ProfileQuick), "arith_word", taskReq(64)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,14 +138,14 @@ func TestCompleteTaskFullContextIsUnavailable(t *testing.T) {
 	ad := &scriptedAdapter{responses: []adapters.GenResult{{Text: "Final answer: ab", FinishReason: "length", PromptTokens: 8150, CompletionTokens: 40}}}
 	env := newEnv(t, ad, schema.ProfileQuick)
 	env.NCtx = 8192
-	_, _, err := completeTask(context.Background(), env, "kv_retrieve", taskReq(256))
-	it, _ := tasks.ItemAt(2, "kv_retrieve", 2)
+	_, _, err := completeTask(context.Background(), env, "doc_qa", taskReq(256))
+	it, _ := tasks.ItemAt(2, "doc_qa", 2)
 	if ti := erroredTask(it, err); ti.ErrorKind != schema.TaskErrUnavailable || len(ad.calls) != 1 {
 		t.Errorf("err=%v item=%+v calls=%d", err, ti, len(ad.calls))
 	}
 }
 
-// The non-task path (perf, oracle, canary, fidelity, template checks) must not take the truncation retry.
+// The non-task path (perf, oracle, canary, fidelity, template checks) must not repeat a cut reply.
 func TestCompleteWithAllowanceDoesNotRetryTruncation(t *testing.T) {
 	ad := &scriptedAdapter{responses: []adapters.GenResult{
 		{Text: "partial step-by-step answer", FinishReason: "length"},
