@@ -44,7 +44,7 @@ const (
 	NativeOverheadFraction = 0.5
 )
 
-// NativeIssue records why one engine-native rate was rejected for a rep.
+// NativeIssue records why one rate was rejected for a rep.
 type NativeIssue struct {
 	Metric string // "pp" or "tg"
 	Reason string
@@ -97,6 +97,21 @@ type MeasureOpts struct {
 	// Kind is the test kind ("pp", "tg", "pair", ...). A "pp" test asks for one token, so a native
 	// tg rate below MinNativeTGtokens is expected and is not cross-checked (BENCHMARK_SPEC §6.1).
 	Kind string
+	// Requested is the number of tokens asked for. A "tg" or "pair" reply far shorter than that gives no decode rate.
+	Requested int
+}
+
+// decodeIssue says why a reply of nGen tokens cannot be used as a decode measurement ("" = it can).
+func (o MeasureOpts) decodeIssue(r adapters.GenResult, nGen int) string {
+	switch {
+	case o.Kind == "pp":
+		return ""
+	case r.CountIssue != "":
+		return "no decode speed: " + r.CountIssue
+	case (o.Kind == "tg" || o.Kind == "pair") && nGen < schema.MinDecodeTokens(o.Requested):
+		return fmt.Sprintf("no decode speed: a reply ended after %d of %d tokens (need >= %d)", nGen, o.Requested, schema.MinDecodeTokens(o.Requested))
+	}
+	return ""
 }
 
 // completionTokens prefers usage, falls back to summed chunk tokens.
@@ -143,7 +158,7 @@ func ChunkGaps(chunks []adapters.ChunkMark) []float64 {
 type Samples struct {
 	ITL      []float64 // per-token gaps (ms)
 	ChunkITL []float64 // inter-chunk gaps (ms)
-	// NativeIssues records native timings rejected for this rep (empty = none rejected).
+	// NativeIssues records why a rate of this rep was rejected: a native timing, or the whole decode rate.
 	NativeIssues []NativeIssue
 }
 
@@ -177,10 +192,14 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 	if ttft > 0 {
 		rep.PPClient = float64(nPrompt) / ttft // always the whole prompt: native rates are checked against it
 	}
-	if dt := last.Sub(r.TFirst).Seconds(); nGen > 1 && dt > 0 {
+	decodeIssue := o.decodeIssue(r, nGen)
+	if dt := last.Sub(r.TFirst).Seconds(); nGen > 1 && dt > 0 && decodeIssue == "" {
 		rep.TGClient = float64(nGen-1) / dt
 	}
 	var smp Samples
+	if decodeIssue != "" {
+		smp.NativeIssues = append(smp.NativeIssues, NativeIssue{Metric: "tg", Reason: decodeIssue})
+	}
 	if gaps := ITL(r.Chunks); len(gaps) > 0 {
 		smp.ITL = append([]float64(nil), gaps...)
 		sort.Float64s(gaps)
@@ -217,7 +236,7 @@ func MeasureSamples(r adapters.GenResult, o MeasureOpts) (schema.Rep, Samples) {
 				rep.PPNative = &pp
 			}
 		}
-		if tg > 0 {
+		if tg > 0 && decodeIssue == "" {
 			// Use the shorter of the two known token counts: a native rate whose own denominator or
 			// the client's observed generation is below the minimum is not a decode measurement.
 			gen := n.GenTokens

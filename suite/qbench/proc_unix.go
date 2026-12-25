@@ -20,3 +20,6 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+// limitProcess does nothing here: limitScript sets the limits inside the process.
+func limitProcess(*exec.Cmd) (release func()) { return func() {} }

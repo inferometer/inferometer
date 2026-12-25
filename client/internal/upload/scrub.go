@@ -16,7 +16,7 @@ type ScrubOptions = redact.Options
 
 // DefaultScrubOptions fills the host name, login name and home directory of this machine.
 func DefaultScrubOptions() ScrubOptions {
-	var o ScrubOptions
+	o := ScrubOptions{HideCacheRepos: true}
 	o.Hostname, _ = os.Hostname()
 	o.HomeDir, _ = os.UserHomeDir()
 	if u, err := user.Current(); err == nil {

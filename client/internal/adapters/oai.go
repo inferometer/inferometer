@@ -198,10 +198,13 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 		now := time.Now()
 		// Tool calls arrive as deltas: id/type/name once, arguments in fragments. Count the first fragment as
 		// TTFT (a tool call is generated output) and merge the fragments per index.
-		applyTool := func(tc oaiToolCall) {
+		applyTool := func(tc oaiToolCall) error {
 			idx := tc.Index
 			if idx < 0 {
 				idx = 0
+			}
+			if idx >= maxToolCalls {
+				return fmt.Errorf("tool call number %d is over the limit of %d", idx, maxToolCalls)
 			}
 			for len(res.ToolCalls) <= idx {
 				res.ToolCalls = append(res.ToolCalls, ToolCall{Type: "function"})
@@ -225,6 +228,7 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 			}
 			res.TLast = now
 			res.Chunks = append(res.Chunks, ChunkMark{At: now, Tokens: 1})
+			return nil
 		}
 		var ch oaiChunk
 		if err := json.Unmarshal([]byte(data), &ch); err != nil {
@@ -267,11 +271,10 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 				content = *c.Text
 			}
 			reasoning := firstNonEmpty(c.Delta.ReasoningContent, c.Delta.Reasoning, c.Message.ReasoningContent, c.Message.Reasoning)
-			for _, tc := range c.Delta.ToolCalls {
-				applyTool(tc)
-			}
-			for _, tc := range c.Message.ToolCalls {
-				applyTool(tc)
+			for _, tc := range append(c.Delta.ToolCalls, c.Message.ToolCalls...) {
+				if err := applyTool(tc); err != nil {
+					return false, err
+				}
 			}
 			tops := parseLogprobs(c.Logprobs)
 			res.Logprobs = append(res.Logprobs, tops...)
@@ -300,7 +303,7 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 				finalAt = now
 			}
 		}
-		return false, nil
+		return false, checkChunks(len(res.Chunks), req.MaxTokens)
 	}
 
 	ct := resp.Header.Get("Content-Type")
@@ -318,7 +321,7 @@ func (b *base) oaiComplete(ctx context.Context, req GenRequest, cfg oaiConfig) (
 		finishOAI(&res, usageReasoning, reasoningChunkTokens, finalAt)
 		return res, err
 	}
-	err = readSSE(resp.Body, func(ev sseEvent) (bool, error) { return handle(ev.Data) })
+	err = readSSE(limitStream(resp.Body, maxStreamBytes), func(ev sseEvent) (bool, error) { return handle(ev.Data) })
 	res.Text, res.Reasoning = text.String(), reasoningText.String()
 	finishOAI(&res, usageReasoning, reasoningChunkTokens, finalAt)
 	if err != nil {
