@@ -44,7 +44,7 @@ func TestMajor1GradingIsFrozen(t *testing.T) {
 		}
 	}
 	for seed := uint64(1); seed < 200; seed++ {
-		fmt.Fprint(h, SeededRefs(seed, SeededCount))
+		fmt.Fprint(h, SeededRefs(1, seed, SeededCount))
 	}
 	if got := fmt.Sprintf("%d of %d %s", passed, total, hex.EncodeToString(h.Sum(nil)[:16])); got != frozenV1Grading {
 		t.Errorf("suite 1 grading changed: %s", got)

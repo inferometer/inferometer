@@ -25,6 +25,8 @@ func reference(it Item) string {
 	switch it.Family {
 	case "constraints":
 		return ConstraintsReference(it)
+	case "minutes":
+		return MinutesReference(it)
 	case "json_fill":
 		return "Here is the object:\n```json\n" + it.Answer + "\n```\nFinal answer: " + it.Answer
 	}
@@ -43,10 +45,10 @@ func wrong(it Item) string {
 }
 
 func TestFamiliesRegistered(t *testing.T) {
-	if len(Names()) != 8 {
+	if len(Names(1)) != 8 {
 		t.Fatal("want 8 families")
 	}
-	for _, n := range Names() {
+	for _, n := range Names(1) {
 		if _, ok := Get(n); !ok {
 			t.Errorf("family %s not registered", n)
 		}
@@ -54,7 +56,7 @@ func TestFamiliesRegistered(t *testing.T) {
 }
 
 func TestDeterminismAndGrading(t *testing.T) {
-	for _, name := range Names() {
+	for _, name := range Names(1) {
 		t.Run(name, func(t *testing.T) {
 			f, _ := Get(name)
 			for seed := uint64(0); seed < 40; seed++ {
@@ -84,7 +86,7 @@ func TestDeterminismAndGrading(t *testing.T) {
 
 func TestFuzzNoPanic(t *testing.T) {
 	n := fuzzN()
-	for _, name := range Names() {
+	for _, name := range Names(1) {
 		f, _ := Get(name)
 		for i := 0; i < n; i++ {
 			it := f.Generate(SeedFor(1, name, i), DifficultyFor(i))
@@ -127,7 +129,7 @@ type goldenEntry struct {
 // that change requires a suite MAJOR bump (SPEC §12); regenerate with `go test -run Golden -update`.
 func TestGolden(t *testing.T) {
 	var got []goldenEntry
-	for _, name := range Names() {
+	for _, name := range Names(1) {
 		for _, it := range Items(1, name, 3) {
 			h := sha256.Sum256([]byte(it.Prompt))
 			head := it.Prompt

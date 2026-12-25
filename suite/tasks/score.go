@@ -13,7 +13,7 @@ const (
 	// FixedPerFamily is the complete fixed set of one family (indexes 0..39). Only fixed items count in the score.
 	FixedPerFamily = 40
 	// MaxErrorsPerFamily and MaxErrorsTotal are the harness errors a suite 2 run may have and still be complete.
-	// If every missing item was really wrong, the score is at most 4/40/8 = 1.25 points too high.
+	// If every missing item was really wrong, the score is at most 4/40/9 = 1.1 points too high.
 	MaxErrorsPerFamily = 2
 	MaxErrorsTotal     = 4
 	z95                = 1.959964
@@ -47,7 +47,7 @@ func CoverageGap(suiteMajor int, rs []Result) string {
 		byFam[r.Family] = r.Total
 	}
 	missing := 0
-	for _, f := range order {
+	for _, f := range families(suiteMajor) {
 		n, ok := byFam[f]
 		if !ok {
 			return "family " + f + " has no score"
@@ -168,7 +168,7 @@ func ComparePaired(a, b []RunGrades) (Paired, error) {
 	var p Paired
 	f, centre, v := 0.0, 0.0, 0.0
 	enough := true
-	for _, fam := range order { // fixed order: floating point sums must not depend on map order
+	for _, fam := range families(major) { // fixed order: floating point sums must not depend on map order
 		pa, pb := itemMeans(a, fam), itemMeans(b, fam)
 		n, sum, sq := 0, 0.0, 0.0
 		for i := 0; i < len(pa) && i < len(pb); i++ {
