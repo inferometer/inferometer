@@ -75,6 +75,8 @@ func TestCommands(t *testing.T) {
 		{"rustingstrata", "rustingstrata serve --model m.gguf", unknown},
 		{"basalt", "basalt serve --model m.basalt --mtp d.basalt", on},
 		{"basalt", "basalt serve --model m.basalt", unknown},
+		{"tegel", "basalt serve --model m.basalt --mtp d.basalt", on},
+		{"tegel", "basalt serve --model m.basalt", unknown},
 		{"merlin", "merlin serve m --spec dflash2", on},
 		{"merlin", "merlin serve m --spec off", off},
 		{"merlin", "merlin serve m", unknown},
