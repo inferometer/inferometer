@@ -119,6 +119,19 @@ func SplitArgs(s string) []string {
 	return out
 }
 
+// JoinArgs is the inverse of SplitArgs: one line, with arguments that contain spaces quoted so that a path stays one
+// value.
+func JoinArgs(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		if strings.ContainsAny(a, " \t") && !strings.Contains(a, `"`) {
+			a = `"` + a + `"`
+		}
+		out[i] = a
+	}
+	return strings.Join(out, " ")
+}
+
 // DockerGPUFlags returns `docker run` flags exposing the GPU of the given vendor.
 func DockerGPUFlags(vendor string) []string {
 	switch vendor {

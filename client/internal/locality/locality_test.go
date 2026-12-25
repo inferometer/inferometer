@@ -83,6 +83,9 @@ func TestHostIsThisMachine(t *testing.T) {
 	if !HostIsThisMachine("http://127.0.0.1:8080") || !HostIsThisMachine("http://localhost:1") {
 		t.Fatal("loopback")
 	}
+	if !HostIsThisMachine("http://0.0.0.0:8080") || !HostIsThisMachine("http://[::]:8080") {
+		t.Fatal("the listen-on-all address is this machine")
+	}
 	if HostIsThisMachine("http://203.0.113.9:8080") {
 		t.Fatal("TEST-NET address must not be local")
 	}

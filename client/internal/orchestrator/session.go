@@ -158,7 +158,7 @@ func (s *Session) Run(ctx context.Context, e *manifest.Engine, v Variant, work f
 	}
 	params := LaunchParams{Model: s.Model, Port: port, Ctx: s.Ctx, ExtraArgs: extra, GPUVendor: s.GPUVendor, Store: store}
 	argv, _ := BuildCommand(inst, params)
-	if err := work(ctx, Launched{Endpoint: endpoint, PID: proc.PID(), Cmdline: strings.Join(argv, " "), Argv: argv,
+	if err := work(ctx, Launched{Endpoint: endpoint, PID: proc.PID(), Cmdline: JoinArgs(argv), Argv: argv,
 		Env: BuildEnv(inst, params), Model: served}); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

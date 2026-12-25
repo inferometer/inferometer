@@ -28,6 +28,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/client/internal/model/precision"
 	"github.com/inferometer/inferometer/client/internal/modelsize"
+	"github.com/inferometer/inferometer/client/internal/orchestrator"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/provenance"
@@ -230,18 +231,6 @@ func sanitizeCmd(s string) string {
 		fs[i] = provenance.ScrubArg(t)
 	}
 	return strings.Join(fs, " ")
-}
-
-// joinArgv joins a process argv into one line, quoting arguments with spaces so that a path stays one value.
-func joinArgv(argv []string) string {
-	out := make([]string, len(argv))
-	for i, a := range argv {
-		if strings.ContainsAny(a, " \t") && !strings.Contains(a, `"`) {
-			a = `"` + a + `"`
-		}
-		out[i] = a
-	}
-	return strings.Join(out, " ")
 }
 
 func ask(r *bufio.Reader, w io.Writer, label, def string) string {
@@ -448,9 +437,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	libsBackend := ""
 	inspect := local && wantInspect(in, w, o)
 	if local {
-		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); haveTree {
-			// Backend inference belongs to the default path, not to the opt-in: only the library *names* next to
-			// the serving executable are read (llama.cpp's API does not report its backend). Engine identity and
+		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint, inspect); haveTree {
+			// Backend inference belongs to the default path, not to the opt-in: only the executable
+			// paths of the serving process and its children, and the library *names* next to them, are read (llama.cpp's API does not report its backend). Engine identity and
 			// the git checkout stay behind --inspect-process.
 			libsBackend, _ = procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID)
 		} else if inspect {
@@ -462,7 +451,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		enginePID = ep.PID
 		engineRoots = []int32{tree.Listener.PID, ep.PID}
 		if engineCmd == "" && len(ep.Cmdline) > 0 {
-			engineCmd = joinArgv(ep.Cmdline)
+			engineCmd = orchestrator.JoinArgs(ep.Cmdline)
 			cmdCwd = procinfo.Cwd(ctx, ep.PID)
 		}
 		if id := procinfo.MatchEngine(tree, processPatterns()); id != "" && engineName == "" && id != a.Name() {
@@ -530,6 +519,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	hw, err = hardwareFor(ctx, local, o, w)
 	if err != nil {
 		return err
+	}
+	var gpusUsed []int
+	if o.gpus != "" { // checked before the benchmark, not after it
+		if gpusUsed, err = parseGPUIndices(o.gpus, len(hw.GPUs)); err != nil {
+			return err
+		}
 	}
 	if len(benchWarnings) > 0 {
 		hw.DetectionWarnings = append(hw.DetectionWarnings, benchWarnings...)
@@ -636,12 +631,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		run.Engine.GPULayersFrac = adapters.GPULayersFrac(run.Engine.Name, run.Engine.Backend,
 			run.Engine.Flags, run.Engine.FlagsExtra, run.Model.Evidence.GGUF)
 	}
-	if o.gpus != "" {
-		idx, err := parseGPUIndices(o.gpus, len(hw.GPUs))
-		if err != nil {
-			return err
-		}
-		run.Engine.GPUsUsed = idx
+	if gpusUsed != nil {
+		run.Engine.GPUsUsed = gpusUsed
 	} else if len(run.Engine.GPUsUsed) == 0 && local {
 		run.Engine.GPUsUsed = benchinfo.GPUsUsed(doc, hw.GPUs)
 	}

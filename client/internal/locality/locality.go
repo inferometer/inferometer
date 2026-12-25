@@ -49,7 +49,8 @@ type Result struct {
 }
 
 // HostIsThisMachine reports whether the endpoint host is loopback or one of this machine's own
-// interface addresses. Hostnames other than localhost are resolved.
+// interface addresses. The unspecified address (0.0.0.0, ::), which engines print when they listen on every interface,
+// also connects to this machine. Hostnames other than localhost are resolved.
 func HostIsThisMachine(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil {
@@ -76,7 +77,7 @@ func HostIsThisMachine(endpoint string) bool {
 		}
 	}
 	for _, ip := range ips {
-		if ip.IsLoopback() || own[ip.String()] {
+		if ip.IsLoopback() || ip.IsUnspecified() || own[ip.String()] {
 			return true
 		}
 	}
