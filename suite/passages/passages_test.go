@@ -6,7 +6,7 @@ import (
 )
 
 func TestPassages(t *testing.T) {
-	if Count() != 8 {
+	if Count() != 16 {
 		t.Fatalf("%d passages", Count())
 	}
 	seen := map[string]bool{}

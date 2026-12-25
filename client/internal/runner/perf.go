@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -209,30 +210,44 @@ const (
 	decodePromptTokens = 500
 	// draftingReps is how many different passages a drafting engine continues. Its speed follows the text, so three are too few.
 	draftingReps = 6
+	// draftingDepthReps is the same at the depths that take little time to read.
+	draftingDepthReps, draftingDepthMax = 3, 16384
 )
 
+// firstPassage is where a depth starts in the list of passages. The decode test with an empty context has the first six, 4k and 16k have
+// three each and the deeper ones one each: no text is continued twice in a run, because a drafter that remembers its replies would copy.
+func firstPassage(depth int) int {
+	if i := slices.Index(DeepLevels, depth); i >= 0 {
+		return draftingReps + []int{0, 3, 6, 7, 8, 9}[i]
+	}
+	return draftingReps // a depth of --depths that the profiles do not have
+}
+
 // forDrafting adapts an item to an engine that drafts: its decode speed differs from text to text, so those differences are
-// not disturbances, and the decode test with an empty context asks for more texts.
+// not disturbances, and it continues more texts.
 func (e *Env) forDrafting(it Item) Item {
 	if !e.Drafting().On() {
 		return it
 	}
 	it.TextVaries = true
-	if it.ID == "tg128" {
+	switch {
+	case it.ID == "tg128":
 		it.Reps = max(it.Reps, draftingReps)
+	case it.Kind == "pair" && it.Depth <= draftingDepthMax:
+		it.Reps = max(it.Reps, draftingDepthReps)
 	}
 	return it
 }
 
-// perfPrompt builds the prompt of rep n of a speed test. Whatever the length of the context, the model continues the same
-// passages, so that decode is measured on the same kind of text everywhere.
+// perfPrompt builds the prompt of rep n of a speed test. Whatever the length of the context, the model continues a passage, so that
+// decode is measured on the same kind of text everywhere.
 func (e *Env) perfPrompt(ctx context.Context, it Item, n int) (string, int, error) {
 	switch it.Kind {
 	case "tg":
 		// No nonce: it would change the reply from run to run, and a cached prompt doesn't change how fast the reply is written.
 		return passages.Text(n), decodePromptTokens, nil
 	case "pair":
-		return e.BuildDecodePrompt(ctx, it.PromptTokens, n)
+		return e.BuildDecodePrompt(ctx, it.PromptTokens, firstPassage(it.Depth)+n)
 	}
 	return e.BuildPrompt(ctx, it.PromptTokens, "prose")
 }

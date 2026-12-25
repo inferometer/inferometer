@@ -30,7 +30,7 @@ func TestDecodeContinuesTheSamePassages(t *testing.T) {
 		if drafting {
 			env.Run.Engine.Drafting = &schema.Drafting{Reported: &drafting}
 		}
-		for _, test := range []string{"tg128", "d4096"} {
+		for _, test := range []string{"tg128", "d4096", "d32768"} {
 			it := perfItem(t, schema.ProfileStandard, test)
 			if err := env.runPerfItem(context.Background(), it, env.forDrafting(it).Reps); err != nil {
 				t.Fatal(err)
@@ -40,8 +40,8 @@ func TestDecodeContinuesTheSamePassages(t *testing.T) {
 	}
 	for _, c := range []struct {
 		drafting bool
-		want     []int // tg128, then the two reps at 4k
-	}{{false, []int{0, 1, 2, 0, 1}}, {true, []int{0, 1, 2, 3, 4, 5, 0, 1}}} {
+		want     []int // tg128, then 4k and 32k: never the same passage twice
+	}{{false, []int{0, 1, 2, 6, 7, 12}}, {true, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 12}}} {
 		for _, id := range []string{"run-a", "run-b"} {
 			got := continued(c.drafting, id)
 			if len(got) != len(c.want) {

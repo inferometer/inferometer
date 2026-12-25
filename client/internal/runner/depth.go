@@ -455,7 +455,7 @@ func (DepthPhase) Run(ctx context.Context, e *Env) error {
 			break
 		}
 		current, rep = i, 0
-		reps := max(1, it.Reps)
+		reps := max(1, e.forDrafting(it).Reps)
 		it.Cost, _ = e.measuredPace().request(it.PromptTokens, it.GenTokens)
 		if e.pastDeadline(e.now().Add(time.Duration(reps) * it.Cost)) {
 			stop(runnable[i:], schema.SkipBudget, schema.StopUploadDeadline,

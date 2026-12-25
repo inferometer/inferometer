@@ -200,7 +200,8 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
 - **Decode passages (suite 2.0)**: `tg128` and the end of every depth prompt are fixed passages of about 500 tokens (`suite/passages`), which the
   model continues as a plain completion, taking the likeliest token each time. So decode is measured on the same kind of text at every context length, and the same
   engine and model write the same text in every run. Neither a passage nor the text around it is in the corpus: with the continuation in its context, a model would copy it.
-  Repetition n of a test uses passage n, because a drafter that learns from earlier replies would draft an identical second one much better.
+  No passage is continued twice in a run, because a drafter that remembers its replies would copy the first one: `tg128` has passages 1 to 6, 4k 7 to 9,
+  16k 10 to 12, and each deeper level one of its own.
   `tg128` runs without the nonce, since a cached prompt doesn't change the decode speed and a nonce changes the reply; prefill of `tg128` is not reported.
 - **Exact token targets**: if the adapter can `Tokenize`, binary-search the character count to hit the target ±1%.
   Otherwise **calibrate**: send 2 probe requests (about 1k and 4k chars, `max_tokens:1`), read `usage.prompt_tokens`, fit
@@ -297,8 +298,8 @@ Test ids follow the `llama-bench` convention, so numbers are familiar:
 | `pp512` | 512 | 1 | 3 (secondary 512-token prefill) |
 | `tg128` | about 500 (a passage, §5) | 128 | 3 (6 with drafting) |
 | quick | 2048 / 512 / about 500 | 1 / 1 / 128 | 3 (base), 1 (depth) |
-| `pp@d4096`, `tg128@d4096` | 4096 | 128 | 2 |
-| `pp@d16384`, `tg128@d16384` | 16384 | 128 | 2 |
+| `pp@d4096`, `tg128@d4096` | 4096 | 128 | 2 (3 with drafting) |
+| `pp@d16384`, `tg128@d16384` | 16384 | 128 | 2 (3 with drafting) |
 | `pp@dN`, `tg128@dN` for N = 32768, 65536, 131072, 262144 | N | 128 | 1 |
 
 **Depth results (suite 2.0).** One request of N prompt tokens and 128 generated tokens gives both tests of a depth. The prompt ends in a decode passage (§5):

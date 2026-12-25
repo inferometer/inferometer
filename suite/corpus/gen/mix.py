@@ -12,7 +12,7 @@ REPORTS = ['R43327', 'R44028', 'R44080', 'R44544', 'R44808', 'R45039', 'R45810',
 # (source, paragraph the passage starts with)
 CHOSEN = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'passages.json'))) if '--candidates' not in sys.argv else []
 PASSAGE = 2150          # bytes
-SKIP = re.compile(r'nigg|negro|savage|heathen|\bjew|\bgyps|\bcoolie|half-breed|darkey|chinam', re.I)
+SKIP = re.compile(r'nigg|negro|savage|heathen|\bjew|\bgyps|\bcoolie|half-breed|darkey|chinam|kaffir|\bcoon|\bsquaw|\bdago|pickaninn', re.I)
 ASCII = str.maketrans({'“': '"', '”': '"', '‘': "'", '’': "'", '—': ' - ', '–': '-', '…': '...', '\u00a0': ' ', '£': 'GBP ', '½': '1/2', '¼': '1/4', '¾': '3/4', '×': 'x', '•': '-'})
 
 
@@ -105,4 +105,5 @@ def main():
     print(f'{len(text)} bytes, {len(set(words))} different words, sha256 {hashlib.sha256(text.encode()).hexdigest()}')
 
 
-main()
+if __name__ == "__main__":
+    main()

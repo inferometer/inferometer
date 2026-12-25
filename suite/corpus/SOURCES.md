@@ -42,6 +42,6 @@ States. Tables, figures, footnotes and headings are removed. The service has not
 - **Little known.** A model that knows a text by heart guesses the next words far too well, and so does its drafter. Measured with Qwen2.5-3B Q4 (perplexity over 2,048
   tokens; higher means harder to guess): the opening of *Pride and Prejudice* 5.9, these novels 11.9 to 15.6.
 - **Old and modern.** Novels alone would be a hundred years old, so about two fifths is English of 2016 to 2026.
-- **Decode passages.** Four from the novels and four from the reports. They were not chosen by how a model continues them: the test measures speed, whatever the text turns out to be.
+- **Decode passages.** Eight from the novels and eight from the reports. They were not chosen by how a model continues them: the test measures speed, whatever the text turns out to be.
 - Paragraphs with racial or ethnic slurs are left out.
 - The passages, and the text after them, are not in the corpus.
