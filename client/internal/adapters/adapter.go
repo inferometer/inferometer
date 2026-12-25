@@ -125,6 +125,8 @@ type GenResult struct {
 	Chunks []ChunkMark // arrival time + tokens in chunk (estimated 1 if unknown)
 
 	Native *NativeTimings
+	// Draft is the engine's own count of drafted and accepted tokens for this request; nil = it reported none.
+	Draft *schema.DraftCounts
 	// CachedTokens is the engine-reported number of prompt tokens served from a cache (llama.cpp timings.cache_n,
 	// usage.prompt_tokens_details.cached_tokens, vLLM prefix-cache counter delta). nil = the engine reports none
 	// ("unverified"); 0 = verified miss.
@@ -243,6 +245,12 @@ type LocalModelPathProvider interface {
 // cannot read itself, and callers must not use it for a remote engine.
 type ModelBytesReporter interface {
 	ReportedModelBytes() int64
+}
+
+// DraftingReporter is optionally implemented by adapters whose engine can say whether it drafts (speculative decoding).
+// nil means that it says nothing. Some engines only count drafted tokens, so the answer can change during a run.
+type DraftingReporter interface {
+	ReportsDrafting(ctx context.Context) *bool
 }
 
 // Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.

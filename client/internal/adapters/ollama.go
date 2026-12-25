@@ -183,6 +183,9 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	// "parameters" block; when present it is the engine's configured concurrency limit.
 	a.slots = ollamaSlots(show.Parameters, show.ModelInfo)
 	ei.Slots = a.slots
+	if d := ollamaDrafts(show.Modelfile, show.Parameters); d != nil && show.Modelfile != "" {
+		ei.SpecDecoding, ei.Drafting = *d, &schema.Drafting{Reported: d}
+	}
 	// Loaded state: size_vram, digest, loaded context.
 	var ps struct {
 		Models []map[string]any `json:"models"`
@@ -513,3 +516,28 @@ func (a *ollama) Load(ctx context.Context) (Load, error) {
 }
 
 var _ LoadReader = (*ollama)(nil)
+
+// ollamaDrafts reads from /api/show whether Ollama drafts with this model (server/routes.go, server/images.go in Ollama 74d2531): a
+// model that comes with a draft model does, unless draft_num_predict is 0. Without one it needs draft_num_predict, and
+// then drafts only if the model has built-in draft layers, which /api/show does not say (nil).
+func ollamaDrafts(modelfile, parameters string) *bool {
+	has, n := false, ""
+	for _, l := range strings.Split(modelfile, "\n") {
+		if f := strings.Fields(l); len(f) > 1 && strings.EqualFold(f[0], "DRAFT") {
+			has = true
+		}
+	}
+	for _, l := range strings.Split(parameters, "\n") {
+		if f := strings.Fields(l); len(f) > 1 && f[0] == "draft_num_predict" {
+			n = f[1]
+		}
+	}
+	yes, no := true, false
+	switch {
+	case n == "0" || n == "" && !has:
+		return &no
+	case has:
+		return &yes
+	}
+	return nil
+}

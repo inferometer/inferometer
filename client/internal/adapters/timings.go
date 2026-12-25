@@ -1,6 +1,10 @@
 package adapters
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/inferometer/inferometer/schema"
+)
 
 // Native timing formats selectable via `timings.format` in an engine profile.
 // Add a format: write a parser here and add it to the enum in data/validate.go.
@@ -58,6 +62,16 @@ type koboldPerf struct {
 	LastEvalTime    float64 `json:"last_eval_time"`    // seconds of generation (total)
 	LastTokenCount  int     `json:"last_token_count"`
 	LastInputCount  int     `json:"last_input_count"`
+	DraftSuccess    int     `json:"last_draft_success"` // drafted tokens that were kept
+	DraftFailed     int     `json:"last_draft_failed"`
+}
+
+// draft returns the draft counts of the last request; nil when nothing was drafted (older versions have no counts).
+func (p koboldPerf) draft() *schema.DraftCounts {
+	if p.DraftSuccess < 0 || p.DraftFailed < 0 || p.DraftSuccess+p.DraftFailed == 0 {
+		return nil
+	}
+	return &schema.DraftCounts{Offered: p.DraftSuccess + p.DraftFailed, Accepted: p.DraftSuccess}
 }
 
 func (p koboldPerf) timings(res GenResult) *NativeTimings {
@@ -94,4 +108,17 @@ func llamaCacheN(raw json.RawMessage) *int {
 		return nil
 	}
 	return t.CacheN
+}
+
+// llamaDraft reads llama.cpp's speculative decoding counts, which it sends only for a request that drafted. The Strata
+// server uses the same names, and sends zeros when nothing was drafted. Counts that contradict each other are dropped.
+func llamaDraft(raw json.RawMessage) *schema.DraftCounts {
+	var t struct {
+		Offered  *int `json:"draft_n"`
+		Accepted *int `json:"draft_n_accepted"`
+	}
+	if json.Unmarshal(raw, &t) != nil || t.Offered == nil || t.Accepted == nil || *t.Accepted < 0 || *t.Accepted > *t.Offered {
+		return nil
+	}
+	return &schema.DraftCounts{Offered: *t.Offered, Accepted: *t.Accepted}
 }

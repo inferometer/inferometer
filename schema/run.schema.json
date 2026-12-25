@@ -408,6 +408,62 @@
         "depth"
       ]
     },
+    "DraftCounts": {
+      "properties": {
+        "offered": {
+          "type": "integer"
+        },
+        "accepted": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "offered",
+        "accepted"
+      ]
+    },
+    "Drafting": {
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "reported": {
+          "type": "boolean"
+        },
+        "counts": {
+          "$ref": "#/$defs/DraftCounts"
+        },
+        "suspected": {
+          "$ref": "#/$defs/DraftingSuspicion"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "state"
+      ]
+    },
+    "DraftingSuspicion": {
+      "properties": {
+        "tasks": {
+          "$ref": "#/$defs/SpeedGap"
+        },
+        "texts": {
+          "$ref": "#/$defs/SpeedGap"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "tasks",
+        "texts"
+      ]
+    },
     "EngineInfo": {
       "properties": {
         "name": {
@@ -463,6 +519,9 @@
         },
         "spec_decoding": {
           "type": "boolean"
+        },
+        "drafting": {
+          "$ref": "#/$defs/Drafting"
         },
         "logprob_semantics": {
           "type": "string"
@@ -1587,6 +1646,29 @@
         "itl_p99_ms"
       ]
     },
+    "ReplyTiming": {
+      "properties": {
+        "gen_tokens": {
+          "type": "integer"
+        },
+        "decode_ms": {
+          "type": "number"
+        },
+        "in_flight": {
+          "type": "integer"
+        },
+        "draft": {
+          "$ref": "#/$defs/DraftCounts"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "gen_tokens",
+        "decode_ms",
+        "in_flight"
+      ]
+    },
     "Restrictions": {
       "properties": {
         "max_concurrency": {
@@ -1716,6 +1798,12 @@
         "accuracy": {
           "$ref": "#/$defs/Accuracy"
         },
+        "text_speed": {
+          "items": {
+            "$ref": "#/$defs/TextSpeed"
+          },
+          "type": "array"
+        },
         "pelican": {
           "$ref": "#/$defs/PelicanResult"
         },
@@ -1805,6 +1893,30 @@
         "reason"
       ]
     },
+    "SpeedGap": {
+      "properties": {
+        "fast": {
+          "type": "string"
+        },
+        "fast_tg": {
+          "type": "number"
+        },
+        "slow": {
+          "type": "string"
+        },
+        "slow_tg": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "fast",
+        "fast_tg",
+        "slow",
+        "slow_tg"
+      ]
+    },
     "Stat": {
       "properties": {
         "median": {
@@ -1859,6 +1971,9 @@
         },
         "reasoning_tokens": {
           "type": "integer"
+        },
+        "timing": {
+          "$ref": "#/$defs/ReplyTiming"
         },
         "errored": {
           "type": "boolean"
@@ -2033,6 +2148,60 @@
         "n",
         "structured_pass",
         "plain_pass"
+      ]
+    },
+    "TextSpeed": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "gen_tokens": {
+          "type": "integer"
+        },
+        "reps": {
+          "items": {
+            "$ref": "#/$defs/Rep"
+          },
+          "type": "array"
+        },
+        "tg": {
+          "$ref": "#/$defs/Stat"
+        },
+        "timing_source": {
+          "type": "string"
+        },
+        "draft": {
+          "$ref": "#/$defs/DraftCounts"
+        },
+        "cached_tokens": {
+          "type": "integer"
+        },
+        "cache_hit": {
+          "type": "boolean"
+        },
+        "contaminated": {
+          "type": "boolean"
+        },
+        "contamination_check": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "prompt_tokens",
+        "gen_tokens",
+        "reps",
+        "tg",
+        "timing_source",
+        "skipped"
       ]
     },
     "TokenLogprob": {

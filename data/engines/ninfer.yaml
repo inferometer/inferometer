@@ -11,14 +11,17 @@ install: null
 binaries: []
 positional_model: false
 bool_style: ""
-flag_map: {}
+flag_map:
+  "--spec": "spec_method"
+  "--draft-tokens": "draft_max"
 negations: {}
 fixed: {}
-value_types: {}
+value_types: {spec_method: "string", draft_max: "int"}
 repeatable: []
 ignore: []
 env_map: {}
-implies: {}
+implies: {spec_method: "spec_decoding"}
+drafting: {default: "off", hidden_by: ["--config"], source: "ninfer 06013e6 src/product/config/schema.cpp, src/serve/metrics.cpp"}
 
 # API profile built from upstream source (apps/serve/main.cpp, src/serve/http_server.cpp, src/serve/openai_common.cpp, src/serve/openai_chat_*.cpp); no real responses captured.
 # Fields still marked "verify" need a running server; everything else is confirmed from source.
@@ -34,7 +37,9 @@ api:
     sources:
       - {name: models, get: /v1/models, required: true}
       - {name: health, get: /health}
+      - {name: metrics, get: /metrics, format: prometheus}
     fields:
+      spec_decoding: [{from: metrics, path: "labels.ninfer_model_info.speculative_backend", definite: true}]
       served_ids: [{from: models, path: "data[*].id"}]
       n_ctx: [{from: models, path: "data[0].max_model_len"}]
   endpoints:

@@ -14,11 +14,6 @@ const (
 	roundingLogprob = 1e-3
 )
 
-// minDecodeTokens is the shortest reply that counts as a decode measurement: a quarter of the tokens asked for
-// (32 of 128). A model may end its reply early where the engine cannot be told to go on; a handful of tokens says
-// nothing about the speed of 128 (BENCHMARK_SPEC §6.1).
-func minDecodeTokens(requested int) int { return (requested + 3) / 4 }
-
 // checkReply drops engine-reported numbers that cannot be true, so that one wrong counter does not become a speed or
 // make the whole run document invalid. A generated-token count above max_tokens is replaced by a count of the text that
 // arrived; when that is not possible the reply is marked, and it yields no decode speed.

@@ -17,14 +17,17 @@ flag_map:   # spellings seen in recorded `basalt serve` commands
   "--model": "model_file"
   "--max-context": "ctx_size"
   "--mtp": "mtp"
+  "--spec": "draft_max"
   "--gpu": "device"
   "--gpu-mode": "split_mode"
 negations: {}
 fixed: {}
-value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string"}
+value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string", draft_max: "int"}
 repeatable: []
 ignore: ["--host", "--port", "--alias"]
 env_map: {}
-implies: {}
+implies: {mtp: "spec_decoding", draft_max: "spec_decoding"}
+# As in Basalt, a drafter is on by default for most models, so no flag means "not known".
+drafting: {default: "depends", source: "tegel 76c179885 README.md, serve/prometheus.py"}
 
 # No `api:` profile yet: nothing here was checked against a running Tegel server, and a guessed one would change how it is measured.

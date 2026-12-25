@@ -12,6 +12,10 @@ plain-language label; `make test` fails without it. The website shows launch set
 out of `engine.flags`; a flag that is in both `ignore` and `flag_map` (such as `--lora`) still shows as a launch setting, without
 its value.
 
+`drafting` says what the engine does without a drafting setting (BENCHMARK_SPEC §6.7): `default: "off"`, or `"depends"` when a model, pack
+or saved setting can bring a drafter. `off_when` lists sets of settings that together turn drafting off, `hidden_by` flags that load
+settings from a file, `source` where it was read. It is about the engine, not about what the model could do elsewhere.
+
 Mark anything not checked against a real server with `# verify`.
 
 ## JSON paths
@@ -48,6 +52,9 @@ Look-alikes: the look-alike engine's profile (e.g. llama.cpp) carries a `deny` r
 ```
 Candidate keys: `from` (source name, or `runtime`), `path`, `value` (constant), `regex`+`group`, `strip_prefix`,
 `basename`, `map: [{match, value}]` (first match; none = no value), `min` (numbers, clamp up), `gt` (number -> bool).
+`spec_decoding` candidates say "drafting" with any value that is not empty, zero, null, `none`, `off` or false. Such a value says "not
+drafting" only with `definite: true`, for a field that tells whether a drafter is loaded; a counter at 0 says nothing.
+A source with `format: prometheus` (GET /metrics) is read as `values.<metric>` and `labels.<metric>.<label>`.
 Fields: `engine_name, version, commit, backend, n_ctx, slots, spec_decoding, model_file` (basename only), `hf_repo`,
 `model_ref` (hf_repo if `org/name`, else file basename), `served_ids` (all candidates collected), `lmstudio_quant`,
 `gguf_arch/gguf_file_type/gguf_context_length`, `raw: {key: [candidates]}`, `raw_copy: [{from, path, keys}]`.

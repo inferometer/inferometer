@@ -12,6 +12,7 @@ binaries: ["python", "python3", "start.py", "main.py", "tabbyapi"]
 positional_model: false
 bool_style: "--flag true|false (argparse typed) or bare switch; verify per release"
 flag_map:
+  "--draft-mode": "spec_type"
   "--model-name": "model_file"
   "--max-seq-len": "ctx_size"
   "--cache-mode": "kv_cache_dtype"
@@ -25,11 +26,13 @@ flag_map:
   "--config": "config_file"
 negations: {}
 fixed: {}
-value_types: {model_file: "path", ctx_size: "int", kv_cache_dtype: "string", tensor_parallel: "bool", gpu_split_auto: "bool", tensor_split: "string", batch: "int", draft_model: "path", max_num_seqs: "int", cache_size: "int", config_file: "path"}
+value_types: {model_file: "path", ctx_size: "int", kv_cache_dtype: "string", tensor_parallel: "bool", gpu_split_auto: "bool", tensor_split: "string", batch: "int", draft_model: "path", max_num_seqs: "int", cache_size: "int", config_file: "path", spec_type: "string"}
 repeatable: []
 ignore: ["--host", "--port", "--api-servers", "--disable-auth", "--model-dir", "--config"]
 env_map: {}
-implies: {draft_model: "spec_decoding"}
+implies: {draft_model: "spec_decoding", spec_type: "spec_decoding"}
+# config.yml is read without a flag and can name a draft model, MTP or n-grams.
+drafting: {default: "depends", off_when: [[spec_type]], hidden_by: ["--config"], source: "theroyallab/tabbyAPI e0a192d config_sample.yml, endpoints/OAI/types/common.py"}
 
 # Declarative client profile (see README.md "api:").
 api:
@@ -44,6 +47,7 @@ api:
     sources:
       - {name: model, get: /v1/model, required: true}
     fields:
+      spec_decoding: [{from: model, path: parameters.draft}]   # the loaded draft model; MTP and n-grams show only in the reply counts
       served_ids: [{from: model, path: id}]
       n_ctx: [{from: model, path: parameters.max_seq_len}]
       slots: [{from: model, path: parameters.max_batch_size}]

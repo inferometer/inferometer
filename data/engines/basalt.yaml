@@ -12,6 +12,7 @@ binaries: []
 positional_model: false
 bool_style: ""
 flag_map:   # spellings seen in submitted `basalt serve` commands
+  "--spec": "draft_max"
   "--model": "model_file"
   "--max-context": "ctx_size"
   "--mtp": "mtp"
@@ -19,11 +20,13 @@ flag_map:   # spellings seen in submitted `basalt serve` commands
   "--gpu-mode": "split_mode"
 negations: {}
 fixed: {}
-value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string"}
+value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string", draft_max: "int"}
 repeatable: []
 ignore: ["--host", "--port", "--alias"]
 env_map: {}
-implies: {}
+implies: {mtp: "spec_decoding", draft_max: "spec_decoding"}
+# "its drafter is on by default unless the table says otherwise"
+drafting: {default: "depends", source: "basalt d7f166a README.md, serve/prometheus.py"}
 
 # API profile built from upstream source (serve/server.py, serve/handler.py, serve/api/*.py, serve/service.py); no real responses captured.
 # Fields still marked "verify" need a running server; everything else is confirmed from source.
@@ -40,7 +43,9 @@ api:
     sources:
       - {name: models, get: /v1/models, required: true}
       - {name: health, get: /health}
+      - {name: metrics, get: /metrics, format: prometheus}
     fields:
+      spec_decoding: [{from: metrics, path: "values.basalt_draft_tokens_total", gt: 0}]
       served_ids: [{from: models, path: "data[*].id"}]
       n_ctx: [{from: models, path: "data[0].meta.n_ctx"}]
   endpoints:

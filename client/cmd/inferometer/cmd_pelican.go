@@ -24,6 +24,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/locality"
 	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/drafting"
 )
 
 const pelicanPrompt = schema.PelicanPrompt
@@ -231,6 +232,13 @@ func runPelican(parent context.Context, in *bufio.Reader, w io.Writer, o pelican
 		overall = float64(tokens) / wall.Seconds()
 	}
 	svg := extractSVG(res.Text)
+	if res.Draft != nil {
+		if eng.Drafting == nil {
+			eng.Drafting = &schema.Drafting{}
+		}
+		eng.Drafting.Counts = res.Draft
+	}
+	drafting.Settle(&eng)
 	valid := svgWellFormed(svg)
 	report := pelicanReport{
 		SchemaVersion: 1, CreatedAt: time.Now().UTC(), Client: client, Hardware: hw, Engine: eng, Model: model, Prompt: pelicanPrompt,

@@ -45,6 +45,7 @@ repeatable: []
 ignore: ["--host", "--port", "--api-key", "--served-model-name", "--chat-template"]
 env_map: {}
 implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding"}
+drafting: {default: "off", hidden_by: ["--config"], source: "sgl-project/sglang bd2e0edd python/sglang/srt/entrypoints/http_server.py server_info"}
 
 # Declarative client profile (see README.md "api:").
 api:
@@ -60,6 +61,7 @@ api:
       - {name: model, get: /get_model_info}
       - {name: models, get: /v1/models}
     fields:
+      spec_decoding: [{from: info, path: speculative_algorithm, definite: true}]   # null without drafting
       version: [{from: info, path: version}]
       # server_args.context_length is None unless --context-length was passed; the effective window the
       # server enforces is model_config.context_len, exposed as /v1/models data[0].max_model_len.
