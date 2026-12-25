@@ -129,7 +129,7 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 	}
 	oracleTime := oracleCost(env)
 	meter := env.Meter(total+canaries, oracleTime, 1)
-	done := 0
+	done, prompts := 0, 0
 	first := map[string]string{} // chat-mode sha by id
 	var errs []string
 	for _, p := range ps {
@@ -161,6 +161,7 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 			errs = append(errs, fmt.Sprintf("%s/chat: %v", p.ID, err))
 		}
 		done++
+		prompts++
 		meter.Step(done)
 		env.Emit("item", p.ID+" chat", "", done, total)
 		if ctx.Err() != nil {
@@ -228,6 +229,12 @@ func (Oracle) Run(ctx context.Context, env *runner.Env) error {
 		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 		slog.Info(msg)
 		return nil
+	}
+	if left := len(ps) - prompts; left > 0 {
+		// The reserve for the concurrency tests was reached. That is planned, so the run stays complete, but a
+		// shortened answer set must not look like a full one.
+		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings,
+			fmt.Sprintf("oracle: %d of %d prompts not run: the remaining time is kept for the concurrency tests", left, len(ps)))
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("oracle: %d requests failed (first: %s)", len(errs), errs[0])

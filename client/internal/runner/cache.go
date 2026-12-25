@@ -48,10 +48,8 @@ func MissingLaunchArgs(cmdline string, want []string) []string {
 		}
 		found := false
 		for j := range have {
-			if have[j] != flag {
-				continue
-			}
-			if !hasVal || (j+1 < len(have) && have[j+1] == val) {
+			if have[j] == flag && (!hasVal || j+1 < len(have) && have[j+1] == val) ||
+				hasVal && have[j] == flag+"="+val {
 				found = true
 				break
 			}

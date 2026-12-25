@@ -142,6 +142,7 @@ loop:
 	for i, id := range def.Phases {
 		// Past the cap only work with its own time still runs: the depth sweep and the untimed accuracy phases.
 		if capped && id != P3b && !untimed(id) {
+			env.skipPhase(id)
 			continue
 		}
 		ph := r.phaseFor(id)
