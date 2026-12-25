@@ -22,7 +22,6 @@ import (
 	"github.com/inferometer/inferometer/client/internal/buildinfo"
 	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/locality"
-	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -36,7 +35,8 @@ type pelicanOpts struct {
 	maxTokens, seed                                int
 	temperature                                    float64
 	disableThinking, jsonOut, upload, ramOffload   bool
-	yes                                            bool
+	yes, inspectProcess                            bool
+	noTerminal                                     bool // nobody can answer a question
 	timeout                                        time.Duration
 }
 
@@ -78,6 +78,7 @@ func pelicanCmd() *cobra.Command {
 			"also submits it as a pelican-mode run and creates its gallery entry, after a preview and a confirmation\n" +
 			"(--yes skips the question).",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			o.noTerminal = !canAnswer(cmd.InOrStdin())
 			return runPelican(cmd.Context(), bufio.NewReader(cmd.InOrStdin()), cmd.OutOrStdout(), o)
 		},
 	}
@@ -86,6 +87,7 @@ func pelicanCmd() *cobra.Command {
 	f.StringVar(&o.model, "model", "", "model id served by the endpoint (optional)")
 	f.StringVar(&o.engineName, "engine-name", "", "engine adapter name when detection is ambiguous")
 	f.StringVar(&o.engineBackend, "engine-backend", "", "compute backend of the engine build: cuda | rocm | vulkan | metal | sycl | cpu")
+	f.BoolVar(&o.inspectProcess, "inspect-process", false, "look up the backend in the local engine process and the file names in its folder (opt-in; read-only)")
 	f.StringVar(&o.hardwareFile, "hardware", "", "hardware JSON from `inferometer detect --json` on the engine host")
 	f.IntVar(&o.maxTokens, "max-tokens", o.maxTokens, "generation cap for the SVG")
 	f.IntVar(&o.seed, "seed", o.seed, "sampling seed (fixed by default so the canary is comparable)")
@@ -131,18 +133,32 @@ func runPelican(parent context.Context, in *bufio.Reader, w io.Writer, o pelican
 	if o.engineName != "" {
 		eng.Name = o.engineName
 	}
-	// Backend detection, in the same order as run: explicit flag, whatever the engine API reported, then the local
-	// server's ggml-<backend> library names. llama.cpp's API does not report a backend,
-	// so a local pelican without this probe would always store an empty one.
-	switch {
-	case normalizeBackend(o.engineBackend) != "":
+	// An upload shows the backend, and llama.cpp's API does not report it. Without an upload nothing needs it.
+	qo := runOpts{inspectProcess: o.inspectProcess, yes: o.yes, noTerminal: o.noTerminal}
+	if normalizeBackend(o.engineBackend) != "" {
 		eng.Backend, eng.BackendSource = normalizeBackend(o.engineBackend), schema.BackendSourceFlag
-	case local && normalizeBackend(eng.Backend) == "":
-		if tree, ok := procinfo.ForEndpoint(ctx, endpoint, false); ok {
-			if b, _ := procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID); b != "" {
-				eng.Backend, eng.BackendSource = b, schema.BackendSourceLibs
+	} else if normalizeBackend(eng.Backend) == "" && (o.upload || o.inspectProcess) {
+		qw := w
+		if o.jsonOut {
+			qw = os.Stderr
+		}
+		if local && mayInspect(in, qw, qo, pelicanBackendQuestion) {
+			if tree, ok := processForEndpoint(ctx, endpoint, false); ok {
+				if b, _ := backendFromLibs(tree.Engine().Exe, tree.Engine().PID); b != "" {
+					eng.Backend, eng.BackendSource = b, schema.BackendSourceLibs
+				}
 			}
 		}
+		if eng.Backend == "" && !o.yes && !o.noTerminal {
+			eng.Backend, eng.BackendSource = askBackend(in, qw, "the picture is then shown without one")
+		}
+		if eng.Backend == "" {
+			noteUnknownBackend(qw, qo, local, "the picture will be shown without one")
+		}
+		// The time spent on the questions does not count against the draw.
+		cancel()
+		ctx, cancel = context.WithTimeout(parent, o.timeout)
+		defer cancel()
 	}
 	if normalizeBackend(eng.Backend) != "" {
 		eng.Backend = normalizeBackend(eng.Backend)
