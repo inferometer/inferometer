@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -484,5 +486,27 @@ func TestPythonRunner(t *testing.T) {
 	ok, out, err = py.Run(context.Background(), "while True:\n    pass\n", 150*time.Millisecond)
 	if ok || err != nil || out != "timeout" {
 		t.Fatalf("system python timeout: ok=%v out=%q err=%v", ok, out, err)
+	}
+}
+
+// A python3 that exists but does not run Python (the Windows Store alias) must not be used.
+func TestSystemPythonSkipsABrokenInterpreter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts")
+	}
+	dir := t.TempDir()
+	script := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	script("python3", "exit 9")
+	if NewSystemPython().Available() {
+		t.Fatal("a python3 that exits with an error counts as available")
+	}
+	script("python", "echo 1")
+	if path, err := NewSystemPython().lookup(); err != nil || filepath.Base(path) != "python" {
+		t.Fatalf("got %q, %v; want the working python", path, err)
 	}
 }

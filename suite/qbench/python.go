@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -47,7 +48,9 @@ func SystemPythonOr(py Python) Python {
 func (p *SystemPython) lookup() (string, error) {
 	p.once.Do(func() {
 		for _, name := range []string{"python3", "python"} {
-			if path, err := exec.LookPath(name); err == nil {
+			// Being on PATH is not enough: Windows has a python3.exe that only opens the Store. Every program would
+			// then fail and count as a wrong answer.
+			if path, err := exec.LookPath(name); err == nil && startsPython(path) {
 				p.path = path
 				return
 			}
@@ -55,6 +58,15 @@ func (p *SystemPython) lookup() (string, error) {
 		p.err = ErrPythonUnavailable
 	})
 	return p.path, p.err
+}
+
+func startsPython(path string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), PythonTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-I", "-c", "print(1)")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "1"
 }
 
 func (p *SystemPython) Available() bool {

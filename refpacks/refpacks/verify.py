@@ -36,8 +36,8 @@ def trunc_kl(ref_top, test_top) -> float:
 def compare(a: dict[str, Any], b: dict[str, Any], only_prompts: list[str] | None = None) -> dict[str, Any]:
     """Position-wise comparison over the shared token prefix of each prompt.
 
-    Once the greedy continuations diverge the contexts differ, so positions after the first
-    divergence are not compared; they are counted in `diverged_prompts`.
+    The first position with different tokens is still compared: both packs predicted it from the same
+    context. The positions after it are not. Prompts that differ are listed in `diverged_prompts`.
     """
     bm = {p["id"]: p for p in b["prompts"]}
     klds: list[float] = []
@@ -58,11 +58,11 @@ def compare(a: dict[str, Any], b: dict[str, Any], only_prompts: list[str] | None
                 same_top1 += 1
             else:
                 ok = False
-            if x["id"] != y["id"]:
-                diverged_here = True
             if not diverged_here:  # KLD only while both were conditioned on the same context
                 n += 1
                 klds.append(trunc_kl(x["top"], y["top"]))
+            if x["id"] != y["id"]:
+                diverged_here = True
         if not ok:
             diverged.append(pa["id"])
         else:
@@ -97,8 +97,9 @@ def inspect(pack: dict[str, Any]) -> str:
 def compare_packs(file_pack: dict[str, Any], base_pack: dict[str, Any]) -> dict[str, Any]:
     """Intrinsic quant error: KL(base || file) per prompt (base = reference, file = test), no engine involved.
 
-    Both are CPU references, but each conditioned its own greedy continuation, so only the shared token prefix
-    of each prompt (before the continuations first differ) is compared; `compared` and `shared_prefix` say how much.
+    Both are CPU references, but each conditioned its own greedy continuation, so only the positions predicted
+    from a shared context are compared: the shared token prefix and the first position that differs, which is often
+    the largest error. `compared` counts them; `shared_prefix` counts the identical tokens.
     """
     if file_pack.get("kind") != "file":
         raise ValueError("first pack must be kind=file")
@@ -108,12 +109,13 @@ def compare_packs(file_pack: dict[str, Any], base_pack: dict[str, Any]) -> dict[
         pb = bm.get(pf["id"])
         if pb is None:
             continue
-        ks = []
+        ks, shared = [], 0
         for x, y in zip(pb["positions"], pf["positions"]):
+            ks.append(trunc_kl(x["top"], y["top"]))
             if x["id"] != y["id"]:
                 break
-            ks.append(trunc_kl(x["top"], y["top"]))
-        per[pf["id"]] = {"shared_prefix": len(ks), "kld_mean": sum(ks) / len(ks) if ks else None}
+            shared += 1
+        per[pf["id"]] = {"shared_prefix": shared, "kld_mean": sum(ks) / len(ks) if ks else None}
         allk += ks
     return {"file_pack": file_pack["pack"], "base_pack": base_pack["pack"], "compared": len(allk),
             "kld_mean": sum(allk) / len(allk) if allk else None, "per_prompt": per}
