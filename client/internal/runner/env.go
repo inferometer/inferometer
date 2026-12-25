@@ -224,5 +224,21 @@ func (e *Env) SkipTests(kind string, it Item, reason string) {
 	}
 }
 
+// skipPhase records the tests of a phase that does not run because the cap was reached (BENCHMARK_SPEC §10 step 6).
+func (e *Env) skipPhase(id string) {
+	switch id {
+	case P4:
+		for _, it := range e.concItems() {
+			e.SkipTests("conc", it, schema.SkipBudget)
+			e.Run.ConcurrencyPlan = append(e.Run.ConcurrencyPlan, schema.ConcurrencyPlan{C: it.Conc,
+				Decision: schema.PlanSkip, Reason: schema.SkipBudget, Detail: "time cap reached"})
+		}
+	case P5:
+		for _, it := range scenarioItems(e) {
+			e.SkipTests("scenario", it, schema.SkipBudget)
+		}
+	}
+}
+
 // ErrNeedCalibration etc. are not needed; keep errors descriptive.
 func wrap(what string, err error) error { return fmt.Errorf("%s: %w", what, err) }

@@ -44,6 +44,19 @@ func (d *detector) profiler(typ string) []map[string]any {
 	return root[typ]
 }
 
+// macVRAMGB reads a system_profiler size such as "4 GB" or "1536 MB".
+func macVRAMGB(s string) float64 {
+	f := strings.Fields(s)
+	if len(f) == 0 {
+		return 0
+	}
+	v := atof(f[0])
+	if len(f) > 1 && strings.EqualFold(f[1], "MB") {
+		v = round2(v / 1024)
+	}
+	return v
+}
+
 func (d *detector) macos() {
 	c := &d.hw.CPU
 	c.Model = d.sysctl("machdep.cpu.brand_string")
@@ -97,7 +110,10 @@ func (d *detector) macos() {
 			gpu.Vendor, gpu.Integrated, gpu.VRAMGB, gpu.Compute = "apple", true, d.hw.RAM.TotalGB, fam
 		} else {
 			gpu.Vendor = strings.ToLower(strings.TrimPrefix(str(g["spdisplays_vendor"]), "sppci_vendor_"))
-			gpu.VRAMGB = atof(strings.Fields(str(g["spdisplays_vram"]) + " 0")[0])
+			gpu.VRAMGB = macVRAMGB(str(g["spdisplays_vram"]))
+			if shared := macVRAMGB(str(g["spdisplays_vram_shared"])); gpu.VRAMGB == 0 && shared > 0 {
+				gpu.VRAMGB, gpu.Integrated = shared, true // an Intel GPU without memory of its own
+			}
 		}
 		d.hw.GPUs = append(d.hw.GPUs, gpu)
 		if fam != "" {

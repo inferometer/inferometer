@@ -85,3 +85,21 @@ func TestCacheBusterConcurrentSends(t *testing.T) {
 		t.Fatalf("cache_buster = %q, want %q", run.CacheBuster, CacheBusterNonce)
 	}
 }
+
+func TestMissingLaunchArgs(t *testing.T) {
+	want := []string{"--conversation-cache-slots", "0", "--prompt-cache", "0", "--jinja"}
+	for _, tc := range []struct {
+		cmd     string
+		missing int
+	}{
+		{"srv --prompt-cache 0 --conversation-cache-slots 0 --jinja", 0},
+		{"srv --prompt-cache=0 --conversation-cache-slots=0 --jinja", 0},
+		{"srv --prompt-cache=8 --conversation-cache-slots=0 --jinja", 2},
+		{"srv --prompt-cache=0 --conversation-cache-slots 0", 1},
+		{"", 5},
+	} {
+		if got := MissingLaunchArgs(tc.cmd, want); len(got) != tc.missing {
+			t.Errorf("%q: missing %q, want %d entries", tc.cmd, got, tc.missing)
+		}
+	}
+}

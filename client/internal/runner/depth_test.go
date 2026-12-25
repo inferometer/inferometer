@@ -182,8 +182,18 @@ func TestDepthRunsAfterTheCap(t *testing.T) {
 		c.Phases[P5] = cappedPhase{}
 	})
 	wantDepths(t, run, 4096)
-	if run.Complete || run.Fidelity != nil || len(run.Concurrency) != 0 {
-		t.Fatalf("complete=%v fidelity=%v conc=%v: only the depth sweep may follow the cap", run.Complete, run.Fidelity, run.Concurrency)
+	if run.Complete || run.Fidelity != nil {
+		t.Fatalf("complete=%v fidelity=%v: only the depth sweep may follow the cap", run.Complete, run.Fidelity)
+	}
+	// The concurrency levels did not run, and the run says so.
+	want := len(Profiles(schema.ProfileStandard).ConcLevels)
+	if len(run.Concurrency) != want || len(run.ConcurrencyPlan) != want {
+		t.Fatalf("%d levels and %d plan entries recorded, want %d", len(run.Concurrency), len(run.ConcurrencyPlan), want)
+	}
+	for _, c := range run.Concurrency {
+		if c.Skipped == nil || *c.Skipped != schema.SkipBudget {
+			t.Fatalf("c=%d: skipped=%v, want budget", c.C, c.Skipped)
+		}
 	}
 }
 

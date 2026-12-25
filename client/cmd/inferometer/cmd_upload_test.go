@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/upload"
 )
 
@@ -155,5 +158,34 @@ func TestPrintUploadedShowsSubmissionAndClaimToken(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output %q missing %q", out, want)
 		}
+	}
+}
+
+// Without a stored claim token the delete is signed with this install's key and goes to the default server.
+func TestDeleteWithoutStoredToken(t *testing.T) {
+	dir := t.TempDir()
+	old := install.ConfigDir
+	install.ConfigDir = func() (string, error) { return dir, nil }
+	defer func() { install.ConfigDir = old }()
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization")
+	}))
+	defer srv.Close()
+	t.Setenv("INFEROMETER_SERVER", srv.URL)
+	rootCmd.SetArgs([]string{"delete", "abc123"})
+	defer rootCmd.SetArgs(nil)
+	if err := rootCmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(auth, "DELETE /v1/submissions/abc123 Sig ") {
+		t.Fatalf("request = %q", auth)
+	}
+	// A recorded upload keeps its own server.
+	if err := install.SaveUpload(install.Upload{ID: "rec", ClaimToken: "tok", Server: "https://other.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := deleteServer("", "rec"); got != "" {
+		t.Fatalf("recorded upload: server %q, want the recorded one", got)
 	}
 }

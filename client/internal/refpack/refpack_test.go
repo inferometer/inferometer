@@ -175,6 +175,9 @@ func TestPrivacyRejectsPaths(t *testing.T) {
 	if err := checkMeta(`{"provenance":{"cpu_model":"CONTOSO\\alice"}}`, "p", "", ""); err == nil {
 		t.Fatal("DOMAIN\\user accepted")
 	}
+	if err := checkMeta(`{"provenance":{"cpu_model":"alice-pc"}}`, "p", "", `CONTOSO\alice`); err == nil {
+		t.Fatal("bare Windows login name accepted")
+	}
 	if err := checkMeta(`{"provenance":{"cpu_model":"Qwen3 on CPU"}}`, "p", "", ""); err != nil {
 		t.Fatalf("plain model name rejected: %v", err)
 	}

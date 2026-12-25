@@ -178,3 +178,9 @@ def test_compare_packs():
     assert r["kld_mean"] > 0 and r["compared"] == 12
     with pytest.raises(ValueError):
         verify.compare_packs(base, base)
+    # the first position that differs was predicted from the same context, so it counts; the later ones do not
+    filep = mk_pack(perturb=0.1, flip=3)
+    filep.update(kind="file", pack="file:ab@1", file_sha256="ab")
+    r = verify.compare_packs(filep, base)
+    assert r["compared"] == 4 + 6 and r["per_prompt"]["o01"]["shared_prefix"] == 3
+    assert verify.compare(base, filep)["positions"] == 4 + 6

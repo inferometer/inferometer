@@ -45,6 +45,7 @@ type quantConfig struct {
 	Bits        int    `json:"bits"`
 	Fmt         string `json:"fmt"`
 	QuantAlgo   string `json:"quant_algo"`
+	LoadIn8bit  bool   `json:"load_in_8bit"` // bitsandbytes
 	// Format is compressed-tensors' packing label, e.g. "pack-quantized".
 	Format string `json:"format"`
 	// ConfigGroups is compressed-tensors' per-group scheme.
@@ -97,6 +98,14 @@ func Detect(dir string) (Result, error) {
 	if cfgErr != nil && !os.IsNotExist(cfgErr) {
 		return Result{}, cfgErr
 	}
+	if firstQuant(cfg) == nil {
+		if qc := sidecarQuant(dir); qc != nil {
+			if cfg == nil {
+				cfg, cfgErr = &config{}, nil
+			}
+			cfg.Quant = qc
+		}
+	}
 	if r, ok := fromConfig(cfg); ok {
 		return r, nil
 	}
@@ -144,6 +153,34 @@ func readConfig(dir string) (*config, error) {
 		return nil, fmt.Errorf("precision: parse config.json: %w", err)
 	}
 	return &c, nil
+}
+
+// sidecarQuant reads the quantization from the files some tools write next to config.json instead of into it. In those
+// folders torch_dtype still names the precision of the original weights. nil = no such file, or no quantized weights.
+func sidecarQuant(dir string) *quantConfig {
+	read := func(name string, v any) bool {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		return json.NewDecoder(io.LimitReader(f, maxConfigBytes)).Decode(v) == nil
+	}
+	var modelopt struct {
+		Quantization struct {
+			QuantAlgo string `json:"quant_algo"`
+		} `json:"quantization"`
+	}
+	if read("hf_quant_config.json", &modelopt) && modelopt.Quantization.QuantAlgo != "" {
+		return &quantConfig{QuantMethod: "modelopt", QuantAlgo: modelopt.Quantization.QuantAlgo}
+	}
+	var gptq struct { // AutoGPTQ
+		Bits int `json:"bits"`
+	}
+	if read("quantize_config.json", &gptq) && gptq.Bits > 0 {
+		return &quantConfig{QuantMethod: "gptq", Bits: gptq.Bits}
+	}
+	return nil
 }
 
 func firstDtype(c *config) string {
@@ -209,7 +246,7 @@ func quantFromQuantConfig(qc *quantConfig) (string, bool) {
 	case "bitsandbytes":
 		// load_in_8bit is unambiguous; 4-bit NF4 has no catalog class, and guessing
 		// "4bit" from a quant method alone would mislabel the weight format.
-		if qc.Bits == 8 {
+		if qc.Bits == 8 || qc.LoadIn8bit {
 			return "INT8", true
 		}
 		return "", false

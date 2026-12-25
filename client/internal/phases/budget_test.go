@@ -207,6 +207,9 @@ func TestOracleStopsAtTailReserve(t *testing.T) {
 	if !env.Run.Complete {
 		t.Fatal("stopping at the planned reserve must not mark the run incomplete")
 	}
+	if w := strings.Join(env.Run.Hardware.DetectionWarnings, "\n"); !strings.Contains(w, "prompts not run") {
+		t.Fatalf("the missing prompts are not reported: %q", w)
+	}
 }
 
 // At the hard cap P6 starts no new request and records why instead of silently producing fidelity with

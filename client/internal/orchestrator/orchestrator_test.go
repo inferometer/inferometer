@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -483,12 +484,15 @@ func TestSessionLaunchExtra(t *testing.T) {
 	}
 	bin := buildFake(t)
 	inst, _ := fakeInst(t, bin, "")
-	s := &Session{Installer: &Installer{SystemBin: map[string]string{"fake": bin}}, Model: "m", Ctx: 1,
+	s := &Session{Installer: &Installer{SystemBin: map[string]string{"fake": bin}}, Model: "/m/my model.gguf", Ctx: 1,
 		ReadyInterval: 20 * time.Millisecond, StopGrace: time.Second,
 		LaunchExtra: func(*manifest.Engine) []string { return []string{"--cache-ram", "0", "--jinja"} }}
 	var cmdline string
 	f, err := s.Run(context.Background(), inst.Engine, Variant{Args: "--flashattention"}, func(ctx context.Context, l Launched) error {
 		cmdline = l.Cmdline
+		if got := SplitArgs(l.Cmdline); !slices.Equal(got, l.Argv) || !slices.Contains(got, "/m/my model.gguf") {
+			t.Errorf("command line %q does not split back into %q", l.Cmdline, l.Argv)
+		}
 		return nil
 	})
 	if err != nil || f != nil {

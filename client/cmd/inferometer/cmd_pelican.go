@@ -144,7 +144,7 @@ func runPelican(parent context.Context, in *bufio.Reader, w io.Writer, o pelican
 			qw = os.Stderr
 		}
 		if local && mayInspect(in, qw, qo, pelicanBackendQuestion) {
-			if tree, ok := processForEndpoint(ctx, endpoint); ok {
+			if tree, ok := processForEndpoint(ctx, endpoint, false); ok {
 				if b, _ := backendFromLibs(tree.Engine().Exe, tree.Engine().PID); b != "" {
 					eng.Backend, eng.BackendSource = b, schema.BackendSourceLibs
 				}
@@ -336,9 +336,13 @@ func uploadPelican(ctx context.Context, in *bufio.Reader, w io.Writer, o pelican
 }
 
 func genRequestPelican(o pelicanOpts, seed int) adapters.GenRequest {
+	topK := 1
+	if o.temperature > 0 {
+		topK = 0 // top_k 1 would keep the draw greedy whatever the temperature
+	}
 	return adapters.GenRequest{
 		Messages:  []adapters.Message{{Role: "user", Content: pelicanPrompt}},
-		MaxTokens: o.maxTokens, Temperature: o.temperature, Seed: &seed, TopK: 1, NoCache: true,
+		MaxTokens: o.maxTokens, Temperature: o.temperature, Seed: &seed, TopK: topK, NoCache: true,
 		DisableThinking: o.disableThinking,
 	}
 }

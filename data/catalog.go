@@ -39,6 +39,9 @@ type GPU struct {
 	IsApple      bool `yaml:"is_apple"`
 	// PCIIDs are lowercase "vendor:device" strings, e.g. "10de:1e84".
 	PCIIDs []string `yaml:"pci_ids"`
+	// SharedPCIIDs are ids this card has in common with the card that lists them in PCIIDs (1002:744c is the RX 7900 XTX,
+	// XT and GRE), so such an id alone does not identify either.
+	SharedPCIIDs []string `yaml:"shared_pci_ids"`
 }
 
 // CPU mirrors cpu_models.

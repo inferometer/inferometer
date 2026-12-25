@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -108,11 +109,11 @@ func summarize(samples []Sample, segs []seg, tokens map[string]int, hz float64) 
 			pt.GPUUtilAvg = append(pt.GPUUtilAvg, mean(utils[i]))
 			pt.GPUUtilP95 = append(pt.GPUUtilP95, percentile(utils[i], 95))
 			pt.VRAMPeakGB = append(pt.VRAMPeakGB, vramPeak[i])
-			pw := 0.0
-			if powN[i] > 0 {
-				pw = powSum[i] / float64(powN[i])
+		}
+		if slices.ContainsFunc(powN, func(n int) bool { return n > 0 }) { // no reading at all is unknown, not 0 W
+			for i := 0; i < nGPU; i++ {
+				pt.PowerAvgW = append(pt.PowerAvgW, powSum[i]/float64(max(1, powN[i])))
 			}
-			pt.PowerAvgW = append(pt.PowerAvgW, pw)
 		}
 		haveTemp := false
 		for _, n := range tempN {

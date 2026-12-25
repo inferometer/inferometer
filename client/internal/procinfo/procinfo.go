@@ -1,4 +1,4 @@
-// Package procinfo identifies the local process serving an endpoint (loopback only) and the
+// Package procinfo identifies the local process serving an endpoint on this machine and the
 // source checkout it was built from. API responses can't always tell engines apart (PolyStrata
 // reports itself as "strata"); the serving process's command line and git checkout can.
 // Everything here is read-only and fail-soft.
@@ -6,7 +6,6 @@ package procinfo
 
 import (
 	"context"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/inferometer/inferometer/client/internal/execx"
+	"github.com/inferometer/inferometer/client/internal/locality"
 )
 
 // Proc is one process in the serving tree.
@@ -49,14 +49,11 @@ func (t Tree) Engine() Proc {
 	return t.Listener
 }
 
-// ForEndpoint returns the process tree listening on endpoint's port if the host is loopback.
-func ForEndpoint(ctx context.Context, endpoint string) (Tree, bool) {
+// ForEndpoint returns the process tree listening on endpoint's port if the host is this machine. Command lines are read
+// only with cmdlines set, which needs the user's consent (--inspect-process).
+func ForEndpoint(ctx context.Context, endpoint string, cmdlines bool) (Tree, bool) {
 	u, err := url.Parse(endpoint)
-	if err != nil {
-		return Tree{}, false
-	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); !(host == "localhost" || (ip != nil && ip.IsLoopback())) {
+	if err != nil || !locality.HostIsThisMachine(endpoint) {
 		return Tree{}, false
 	}
 	port, err := strconv.Atoi(u.Port())
@@ -85,13 +82,13 @@ func ForEndpoint(ctx context.Context, endpoint string) (Tree, bool) {
 	if err != nil {
 		return Tree{}, false
 	}
-	t := Tree{Listener: describe(ctx, p)}
+	t := Tree{Listener: describe(ctx, p, cmdlines)}
 	if kids, err := p.ChildrenWithContext(ctx); err == nil {
 		for _, k := range kids {
-			t.Children = append(t.Children, describe(ctx, k))
+			t.Children = append(t.Children, describe(ctx, k, cmdlines))
 			if gk, err := k.ChildrenWithContext(ctx); err == nil {
 				for _, g := range gk {
-					t.Children = append(t.Children, describe(ctx, g))
+					t.Children = append(t.Children, describe(ctx, g, cmdlines))
 				}
 			}
 		}
@@ -99,10 +96,13 @@ func ForEndpoint(ctx context.Context, endpoint string) (Tree, bool) {
 	return t, true
 }
 
-func describe(ctx context.Context, p *process.Process) Proc {
-	exe, _ := p.ExeWithContext(ctx)
-	cmd, _ := p.CmdlineSliceWithContext(ctx)
-	return Proc{PID: p.Pid, Exe: exe, Cmdline: cmd}
+func describe(ctx context.Context, p *process.Process, cmdline bool) Proc {
+	d := Proc{PID: p.Pid}
+	d.Exe, _ = p.ExeWithContext(ctx)
+	if cmdline {
+		d.Cmdline, _ = p.CmdlineSliceWithContext(ctx)
+	}
+	return d
 }
 
 // Cwd returns the working directory of a process, "" when it cannot be read. Relative paths on its command line start

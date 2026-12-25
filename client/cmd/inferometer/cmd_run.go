@@ -29,6 +29,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/client/internal/model/precision"
 	"github.com/inferometer/inferometer/client/internal/modelsize"
+	"github.com/inferometer/inferometer/client/internal/orchestrator"
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/procinfo"
 	"github.com/inferometer/inferometer/client/internal/provenance"
@@ -252,18 +253,6 @@ func sanitizeCmd(s string) string {
 		fs[i] = provenance.ScrubArg(t)
 	}
 	return strings.Join(fs, " ")
-}
-
-// joinArgv joins a process argv into one line, quoting arguments with spaces so that a path stays one value.
-func joinArgv(argv []string) string {
-	out := make([]string, len(argv))
-	for i, a := range argv {
-		if strings.ContainsAny(a, " \t") && !strings.Contains(a, `"`) {
-			a = `"` + a + `"`
-		}
-		out[i] = a
-	}
-	return strings.Join(out, " ")
 }
 
 func ask(r *bufio.Reader, w io.Writer, label, def string) string {
@@ -510,7 +499,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	inspect := local && wantInspect(in, w, o, backendKnown)
 	// The client may always look at an engine that it started itself.
 	if inspect || local && o.launchedPID != 0 && !backendKnown {
-		if tree, haveTree = processForEndpoint(ctx, o.endpoint); haveTree {
+		if tree, haveTree = processForEndpoint(ctx, o.endpoint, inspect); haveTree {
 			libsBackend, _ = backendFromLibs(tree.Engine().Exe, tree.Engine().PID)
 		} else if inspect {
 			fmt.Fprintln(w, "note: no local process found listening on that port")
@@ -521,7 +510,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		enginePID = ep.PID
 		engineRoots = []int32{tree.Listener.PID, ep.PID}
 		if engineCmd == "" && len(ep.Cmdline) > 0 {
-			engineCmd = joinArgv(ep.Cmdline)
+			engineCmd = orchestrator.JoinArgs(ep.Cmdline)
 			cmdCwd = procinfo.Cwd(ctx, ep.PID)
 		}
 		if id := procinfo.MatchEngine(tree, processPatterns()); id != "" && engineName == "" && id != a.Name() {
@@ -597,6 +586,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	hw, err = hardwareFor(ctx, local, o, w)
 	if err != nil {
 		return err
+	}
+	var gpusUsed []int
+	if o.gpus != "" { // checked before the benchmark, not after it
+		if gpusUsed, err = parseGPUIndices(o.gpus, len(hw.GPUs)); err != nil {
+			return err
+		}
 	}
 	if len(benchWarnings) > 0 {
 		hw.DetectionWarnings = append(hw.DetectionWarnings, benchWarnings...)
@@ -703,12 +698,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		run.Engine.GPULayersFrac = adapters.GPULayersFrac(run.Engine.Name, run.Engine.Backend,
 			run.Engine.Flags, run.Engine.FlagsExtra, run.Model.Evidence.GGUF)
 	}
-	if o.gpus != "" {
-		idx, err := parseGPUIndices(o.gpus, len(hw.GPUs))
-		if err != nil {
-			return err
-		}
-		run.Engine.GPUsUsed = idx
+	if gpusUsed != nil {
+		run.Engine.GPUsUsed = gpusUsed
 	} else if len(run.Engine.GPUsUsed) == 0 && local {
 		run.Engine.GPUsUsed = benchinfo.GPUsUsed(doc, hw.GPUs)
 	}

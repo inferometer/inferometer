@@ -548,3 +548,17 @@ func TestHashedAdapterAddsFileSHA(t *testing.T) {
 		t.Fatalf("%+v", m.Evidence)
 	}
 }
+
+func TestTableFootnoteOnlyWhenUsed(t *testing.T) {
+	const note = "pp2048 was not measured"
+	var w strings.Builder
+	printTable(&w, []compareRow{{label: "a", pp2048: "900.0", pp512: "800.0"}})
+	if strings.Contains(w.String(), note) {
+		t.Errorf("footnote without a starred value:\n%s", w.String())
+	}
+	w.Reset()
+	printTable(&w, []compareRow{{label: "a", pp2048: "900.0"}, {label: "b", pp2048: "800.0*"}})
+	if !strings.Contains(w.String(), note) {
+		t.Errorf("footnote missing:\n%s", w.String())
+	}
+}

@@ -68,7 +68,7 @@ func newSession(t *testing.T, libs string, answers map[string]string) *session {
 		defer s.mu.Unlock()
 		s.lookedUp = append(s.lookedUp, what)
 	}
-	processForEndpoint = func(context.Context, string) (procinfo.Tree, bool) {
+	processForEndpoint = func(context.Context, string, bool) (procinfo.Tree, bool) {
 		seen("process")
 		return procinfo.Tree{Listener: procinfo.Proc{Exe: filepath.Join(t.TempDir(), "engine")}}, true
 	}

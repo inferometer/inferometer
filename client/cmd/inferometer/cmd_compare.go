@@ -645,11 +645,15 @@ func printTable(w io.Writer, rows []compareRow) {
 	fmt.Fprintln(w, "\nComparison (tokens/s)")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "engine\tbackend\tpp2048\tpp512\ttg128\ttg@d4096\tstatus")
+	estimated := false
 	for _, r := range rows {
+		estimated = estimated || strings.HasSuffix(r.pp2048, "*")
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.label, r.backend, r.pp2048, r.pp512, r.tg128, r.tgd, r.st)
 	}
 	tw.Flush()
-	fmt.Fprintln(w, "* pp2048 was not measured by this run; showing the pp512-based estimate.")
+	if estimated {
+		fmt.Fprintln(w, "* pp2048 was not measured by this run; showing the pp512 result.")
+	}
 }
 
 // manifestOnly is the provenance of a run that failed before producing a document: just the manifest entry.

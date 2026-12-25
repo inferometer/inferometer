@@ -2,8 +2,11 @@ package procinfo
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/inferometer/inferometer/client/internal/execx"
@@ -82,5 +85,32 @@ func TestOwnFunc(t *testing.T) {
 		if got := OwnFunc(tc.roots...)(tc.pid); got != tc.want {
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Command lines are read only with consent, and the address engines print for "all interfaces" is this machine.
+func TestForEndpoint(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("listing the sockets of a process needs privileges elsewhere")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+	for _, host := range []string{"127.0.0.1", "0.0.0.0"} {
+		for _, consent := range []bool{false, true} {
+			tr, ok := ForEndpoint(context.Background(), fmt.Sprintf("http://%s:%d", host, port), consent)
+			if !ok || tr.Listener.PID != int32(os.Getpid()) || tr.Listener.Exe == "" {
+				t.Fatalf("%s: ok=%v %+v", host, ok, tr)
+			}
+			if (len(tr.Listener.Cmdline) > 0) != consent {
+				t.Fatalf("%s consent=%v: command line %q", host, consent, tr.Listener.Cmdline)
+			}
+		}
+	}
+	if _, ok := ForEndpoint(context.Background(), fmt.Sprintf("http://203.0.113.9:%d", port), true); ok {
+		t.Fatal("another machine's address must not match a local process")
 	}
 }

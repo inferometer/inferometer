@@ -1,6 +1,6 @@
 # Seed aliases (aliases table): raw strings seen in the wild -> canonical slug/id. Matching is case-insensitive; the server
 # learns more through moderation. quant aliases map to a quant type string in quant_classes.yaml.
-# Note: UD-Q4_K_XL (Unsloth dynamic) is mapped to Q4_K_M only as an approximation; verify. Q2_K_XL -> Q2_K likewise.
+# Note: the Unsloth dynamic quants UD-Q4_K_XL and UD-Q2_K_XL are their own quants; other UD-* names map to the plain quant.
 aliases:
   - {kind: "gpu", alias: "NVIDIA GeForce GTX 1060 6GB", canonical: "geforce-gtx-1060-6gb"}
   - {kind: "gpu", alias: "GTX 1060 6GB", canonical: "geforce-gtx-1060-6gb"}

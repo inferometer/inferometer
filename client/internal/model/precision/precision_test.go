@@ -225,3 +225,34 @@ func TestDetectMissingDir(t *testing.T) {
 		t.Fatal("expected an error for a missing directory")
 	}
 }
+
+// Some tools keep the quantization out of config.json, where torch_dtype still names the original precision.
+func TestDetectSidecarQuantization(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, body, config string
+		want                     string
+	}{
+		{"modelopt fp8", "hf_quant_config.json", `{"producer":{"name":"modelopt"},"quantization":{"quant_algo":"FP8"}}`, `{"torch_dtype":"bfloat16"}`, "FP8"},
+		{"modelopt without config.json", "hf_quant_config.json", `{"quantization":{"quant_algo":"NVFP4"}}`, "", "NVFP4"},
+		{"modelopt scheme without a catalog name", "hf_quant_config.json", `{"quantization":{"quant_algo":"W4A8_AWQ"}}`, `{"torch_dtype":"bfloat16"}`, ""},
+		{"modelopt, only the KV cache", "hf_quant_config.json", `{"quantization":{"quant_algo":null,"kv_cache_quant_algo":"FP8"}}`, `{"torch_dtype":"bfloat16"}`, "BF16"},
+		{"old gptq", "quantize_config.json", `{"bits":4,"group_size":128}`, `{"torch_dtype":"float16"}`, "GPTQ"},
+		{"config.json wins", "quantize_config.json", `{"bits":4}`, `{"quantization_config":{"quant_method":"awq","bits":4}}`, "AWQ"},
+		{"bitsandbytes 8-bit", "unrelated.json", `{}`, `{"torch_dtype":"float16","quantization_config":{"quant_method":"bitsandbytes","load_in_8bit":true}}`, "INT8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeShard(t, dir, "model.safetensors", map[string]string{"model.embed_tokens.weight": "BF16"})
+			if tc.config != "" {
+				writeConfig(t, dir, tc.config)
+			}
+			if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Detect(dir)
+			if err != nil || got.Quant != tc.want {
+				t.Fatalf("got %+v, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

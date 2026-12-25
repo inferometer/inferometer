@@ -63,8 +63,8 @@ shown separately instead of being mixed into upstream.
 - Without your permission, the client doesn't look up the engine's process and doesn't read the names of files next to it
   (see [below](#looking-at-the-engines-process-is-opt-in)).
 - `run`, `upload` and `pelican` show the same preview and ask before they upload, unless you pass `--yes`.
-- `inferometer delete <id>` fully deletes a run within 24 h. After that, deletion strips everything identifying, and the anonymous
-  numbers stay in the aggregates, marked as withdrawn.
+- `inferometer delete <id>` deletes a run you uploaded, at any time: the run, its model answers and its telemetry. The public totals
+  follow within minutes. Database backups are kept for 30 days.
 
 ### Remote engines
 If the engine runs on another machine (a server, cloud GPU, or SSH tunnel), say so when asked, or pass `--engine-local no`.

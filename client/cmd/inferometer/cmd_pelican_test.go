@@ -48,6 +48,9 @@ func TestGenRequestPelican(t *testing.T) {
 	if r.MaxTokens != 123 || r.Seed == nil || *r.Seed != 7 || r.TopK != 1 || !r.NoCache || !r.DisableThinking {
 		t.Fatalf("request = %+v", r)
 	}
+	if r := genRequestPelican(pelicanOpts{temperature: 0.8}, 7); r.TopK != 0 || r.Temperature != 0.8 {
+		t.Fatalf("a sampled draw must not be greedy: %+v", r)
+	}
 }
 
 func TestPelicanRunIsValidCanary(t *testing.T) {

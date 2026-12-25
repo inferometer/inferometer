@@ -306,6 +306,28 @@ func TestApplyNgramQuant(t *testing.T) {
 	}
 }
 
+// A bad --gpus value must stop the command before the benchmark, not after it.
+func TestBadGPUListStopsBeforeTheRun(t *testing.T) {
+	endpoint := withBenchinfoEnv(t, testBenchinfoDoc)
+	started := false
+	stub := extraPhases()
+	extraPhases = func() map[string]runner.Phase { started = true; return stub }
+	out := filepath.Join(t.TempDir(), "run.json")
+	var w strings.Builder
+	o := runOpts{endpoint: endpoint, profile: "quick", yes: true, engineLocal: "yes", out: out, gpus: "1"}
+	err := runBenchmark(context.Background(), strings.NewReader(""), &w, o)
+	if err == nil || !strings.Contains(err.Error(), "--gpus") || started {
+		t.Fatalf("err=%v, benchmark started=%v", err, started)
+	}
+	o.gpus = "0"
+	if err := runBenchmark(context.Background(), strings.NewReader(""), &w, o); err != nil {
+		t.Fatal(err)
+	}
+	if got := readRun(t, out).Engine.GPUsUsed; len(got) != 1 || got[0] != 0 {
+		t.Fatalf("gpus_used = %v", got)
+	}
+}
+
 func noInput() *bufio.Reader { return bufio.NewReader(strings.NewReader("")) }
 
 // An SSH tunnel looks like a local engine. The README promises a question, so there must be one, and only when it matters.

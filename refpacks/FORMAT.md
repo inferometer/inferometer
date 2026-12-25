@@ -62,7 +62,8 @@ the client refuses packs it does not know.
   `kind:"file"`, `file_sha256` set, `pack` = `file:<sha256>@<n>`. The client (`kld.SelectPack`) uses a file pack when its
   `file_sha256` equals the local model file's hash, otherwise the base pack. The file-pack builder is future work (R-01).
 - `python -m refpacks compare-packs FILE.json.zst BASE.json.zst` reports KL(base || file) per prompt over the shared token
-  prefix: the quant's intrinsic error with no engine involved.
+  prefix and the first position that differs (both packs predicted it from the same context): the quant's intrinsic error
+  with no engine involved.
 
 ## Optional chat reference (add-only)
 `"chat": {"thinking": "disabled"|"template-default", "template_sha256", "content_sha256", "prompts": [{"id", "chat_sha256",

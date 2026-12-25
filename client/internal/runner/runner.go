@@ -146,6 +146,7 @@ loop:
 	for i, id := range def.Phases {
 		// Past the cap only work with its own time still runs: kinds of text, the depth sweep and the untimed accuracy phases.
 		if capped && id != P3b && id != P3c && id != P7b && !untimed(id) {
+			env.skipPhase(id)
 			continue
 		}
 		ph := r.phaseFor(id)
