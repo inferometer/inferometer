@@ -234,8 +234,14 @@ func (b *Builder) calibrate(ctx context.Context, a adapters.Adapter, key, kind s
 	if f, ok := b.getFit(key); ok {
 		return f, nil
 	}
+	// The corpus alternates between novels and reports, which differ in letters per token. So a probe is made of pieces from many places:
+	// one place alone put the prompts of an engine without a tokenizer 9% off.
+	const pieces = 8
 	probe := func(chars int) (int, error) {
-		p := piece{nonce: "[calibration]", kind: kind, seed: 12345}.compose(chars)
+		p := "[calibration]\n"
+		for i := range uint64(pieces) {
+			p += corpus.SliceKind(kind, 12345+i, chars/pieces)
+		}
 		req := Request(a, p, 1)
 		req.MinTokens, req.IgnoreEOS = 0, false
 		res, err := a.Complete(ctx, req)

@@ -591,3 +591,49 @@ func TestLaunchFit(t *testing.T) {
 		t.Fatal("unknown geometry must not count as fitting")
 	}
 }
+
+// sparseAdapter has no tokenizer, and the text behind the decode tests has fewer tokens per letter than the calibration text.
+type sparseAdapter struct {
+	*fakeAdapter
+	share float64 // of the tokens the client expects
+	at    int     // the engine cuts longer prompts, 0 = never
+	deep  int     // requests at a depth
+}
+
+func (a *sparseAdapter) Complete(ctx context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
+	res, err := a.fakeAdapter.Complete(ctx, r)
+	if r.MaxTokens == depthGenTokens && res.PromptTokens > 3000 {
+		a.deep++
+		res.PromptTokens = int(a.share * float64(res.PromptTokens))
+	}
+	if a.at > 0 {
+		res.PromptTokens = min(res.PromptTokens, a.at)
+	}
+	return res, err
+}
+
+// Without a tokenizer the client estimates the length. A wrong estimate is corrected with one more request; a prompt that the engine cuts is not.
+func TestDepthCorrectsAWrongEstimate(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		share     float64
+		at, deep  int
+		published bool
+	}{{"estimate 9% off", 0.91, 0, 2, true}, {"engine cuts", 1, 3700, 2, false}, {"far off", 0.5, 0, 1, false}} {
+		f, clk := newFake(3000, 80, 0, 1)
+		f.tokenize = false
+		a := &sparseAdapter{fakeAdapter: f, share: c.share, at: c.at}
+		r := New(Config{Adapter: a, Profile: schema.ProfileQuick, Clock: clk, RunID: "sparse"})
+		run, _ := r.Run(context.Background())
+		p, _ := depthResult(run, 4096)
+		if got := p.Skipped == nil; got != c.published {
+			t.Errorf("%s: published %v, want %v", c.name, got, c.published)
+		}
+		if a.deep != c.deep {
+			t.Errorf("%s: %d requests, want %d", c.name, a.deep, c.deep)
+		}
+		if c.published && math.Abs(float64(p.DepthActual)-4096) > 0.03*4096 {
+			t.Errorf("%s: measured at %d tokens", c.name, p.DepthActual)
+		}
+	}
+}

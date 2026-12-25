@@ -521,7 +521,21 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 			return err
 		}
 		if it.Kind == "pair" {
-			if err := checkReached(it, est, res); err != nil {
+			err := checkReached(it, est, res)
+			if err != nil && e.shortEstimate(est, res) {
+				// Without a tokenizer the prompt itself may have been too short. Ask once more with the length corrected. An engine that
+				// cuts prompts processes no more than before.
+				e.Prompts.Observe(e.Adapter, "prose", len(text), res.PromptTokens)
+				if text, est, err = e.perfPrompt(ctx, it, asked-1); err != nil {
+					return err
+				}
+				if res, _, err = send(ctx, text, est, it.GenTokens); err != nil {
+					return err
+				}
+				opts.PromptFallback = est
+				err = checkReached(it, est, res)
+			}
+			if err != nil {
 				return err
 			}
 			e.Prompts.Observe(e.Adapter, "prose", len(text), res.PromptTokens)

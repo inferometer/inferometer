@@ -29,6 +29,8 @@ const (
 	minDepthShare = 0.93
 	// minReachedShare is the smallest share of the sent prompt the engine must report as processed.
 	minReachedShare = 0.95
+	// maxEstimateError is how far below the estimate the engine's count may be for the estimate to be the likely mistake.
+	maxEstimateError = 0.8
 )
 
 // DepthPerfItems are the deep-context tests. They run after P5/P6/P7 so a depth OOM cannot lose the
@@ -284,6 +286,12 @@ func checkReached(it Item, sent int, res adapters.GenResult) error {
 		return notReachedError{got: res.PromptTokens, sent: sent}
 	}
 	return nil
+}
+
+// shortEstimate reports whether a prompt that came out too short may be a wrong estimate of its length: the engine has no tokenizer to ask,
+// and the count is not far off.
+func (e *Env) shortEstimate(sent int, res adapters.GenResult) bool {
+	return !e.Adapter.Capabilities().Tokenize && float64(res.PromptTokens) >= maxEstimateError*float64(sent)
 }
 
 // hangCeiling is how long a request with the given predicted time may take before it counts as hung.
