@@ -22,7 +22,7 @@ func (calendarFamily) Generate(seed uint64, difficulty int) Item {
 // weekday arithmetic, and gives the reply room for its working.
 func (calendarFamily) GenerateV2(seed uint64, difficulty int) Item {
 	it := genCalendar(seed, difficulty, 2)
-	it.MaxTokens = 384
+	it.MaxTokens = 1024
 	return it
 }
 

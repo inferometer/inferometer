@@ -343,7 +343,7 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 				x := find(`The home address of WHO is (\d+ [\w ]+), postal code (\d+)`)
 				got[k] = map[string]string{"street": x[1], "zip": x[2]}
 			case "manager":
-				x := find(`WHO reports to (\w+), who runs the (\w+) department`)
+				x := find(`WHO has a manager called (\w+) \(department: (\w+)\)`)
 				got[k] = map[string]string{"name": x[1], "department": x[2]}
 			case "has_car":
 				got[k] = find(`WHO bought a car (.*)`)[1] == "and still has it"
@@ -359,7 +359,7 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 }
 
 func TestV2GenerationAndGrading(t *testing.T) {
-	budget := map[string]int{"trace": 768, "arith_word": 512, "kv_retrieve": 256, "constraints": 384, "json_fill": 384, "strings": 256, "calendar": 384, "logic_grid": 1024}
+	budget := map[string]int{"trace": 1024, "arith_word": 1024, "kv_retrieve": 256, "constraints": 512, "json_fill": 512, "strings": 512, "calendar": 1024, "logic_grid": 1024}
 	for _, fam := range Names() {
 		n := seedsFor(t, 3000)
 		if fam == "kv_retrieve" || fam == "logic_grid" {
@@ -382,16 +382,66 @@ func TestV2GenerationAndGrading(t *testing.T) {
 	}
 }
 
-// Rule counts rise with difficulty and no item combines rules that the prompt leaves open.
+// Rule counts rise with difficulty, enough of the rules need counting, and no item combines rules that the prompt
+// leaves open.
 func TestConstraintsV2Rules(t *testing.T) {
+	counting := map[string]bool{"max_words": true, "words_range": true, "bullets": true, "paragraphs": true, "word_exact": true}
 	for i := 0; i < seedsFor(t, 5000); i++ {
 		it, _ := ItemAt(2, "constraints", i)
-		k := map[string]bool{}
+		k, n := map[string]bool{}, 0
 		for _, r := range decodeRules(it.Answer) {
 			k[r.kind] = true
+			if counting[r.kind] {
+				n++
+			}
+			if (r.kind == "max_words" || r.kind == "words_range") && strings.Contains(it.Answer, "title") != strings.Contains(it.Prompt, "including the title") {
+				t.Fatalf("index %d: the prompt does not say whether the title counts\n%s", i, it.Prompt)
+			}
 		}
-		if len(k) != 1+it.Difficulty || (k["title"] && k["paragraphs"]) {
+		if len(k) != 1+it.Difficulty || n != []int{1, 1, 2, 3}[it.Difficulty-1] || (k["title"] && k["paragraphs"]) {
 			t.Fatalf("index %d: rules %v", i, k)
+		}
+	}
+}
+
+func TestConstraintsV2Checks(t *testing.T) {
+	for _, c := range []struct {
+		rules, reply string
+		want         bool
+	}{
+		{"max_words:4", "one two-three four five", true}, // 4 words between spaces, 5 words of letters
+		{"max_words:4", "one two three four five", false},
+		{"words_range:3-4", "one two", false},
+		{"words_range:3-4", "one two three", true},
+		{"words_range:3-4", "one two three four five", false},
+		{"word_exact:echo:2", "Echo and echo, not echoes.", true},
+		{"word_exact:echo:2", "echo echoes", false},
+		{"word_exact:echo:2", "echo echo echo", false},
+		{"title", "**<<Night>>**\ntext", true},
+		{"title", "text <<Night>>", false},
+		{"title", "<<>> text", false},
+	} {
+		if got := GradeAt(2, 0, Item{Family: "constraints", Answer: c.rules}, c.reply); got != c.want {
+			t.Errorf("%s: %q = %v", c.rules, c.reply, got)
+		}
+	}
+}
+
+// Every program has the size its difficulty asks for, never the fixed fallback, and its prompt lists what it prints.
+func TestTraceV2Shape(t *testing.T) {
+	code := regexp.MustCompile("(?s)```python\n(.*)```")
+	for i := 0; i < seedsFor(t, 4000); i++ {
+		it, _ := ItemAt(2, "trace", i)
+		m := code.FindStringSubmatch(it.Prompt)
+		must(t, m != nil, "index %d: fallback item", i)
+		shape := traceShapes[it.Difficulty-1]
+		lines := strings.Count(m[1], "\n")
+		must(t, lines <= shape.lines, "index %d: %d lines", i, lines)
+		printed := strings.Split(it.Answer, " | ")
+		must(t, strings.Contains(it.Prompt, fmt.Sprintf("prints %d lines", len(printed))), "index %d: line count", i)
+		must(t, strings.Count(m[1], "print(") == len(printed), "index %d: prints", i)
+		for _, n := range regexp.MustCompile(`\d+`).FindAllString(it.Answer, -1) {
+			must(t, atoi(n) <= traceMaxVal, "index %d: %s is too large", i, n)
 		}
 	}
 }
@@ -407,6 +457,15 @@ func TestGradeV2Decoration(t *testing.T) {
 		{"calendar", "190", "190 days", true},
 		{"calendar", "190", "191 days", false},
 		{"calendar", "190", "190 or 191", false},
+		{"calendar", "3", "3 days (2026-02-08 − 2026-02-05)", true},
+		{"calendar", "3", "4 days (not 3)", false},
+		{"calendar", "3", "(3)", false},
+		{"strings", "bridge dragon", "bridge, dragon", true},
+		{"strings", "bridge dragon", "dragon, bridge", false},
+		{"strings", "nar", "n, a, r", false},
+		{"json_fill", `{"department":"sales","zip":"12"}`, `{"zip":"12","department":"Sales"}`, true},
+		{"json_fill", `{"department":"sales","zip":"12"}`, `{"zip":"12","department":"sales department"}`, false},
+		{"json_fill", `{"department":"sales","zip":"12"}`, `{"zip":12,"department":"sales"}`, false},
 		{"calendar", "2020-01-02", "2020-01-03", false},
 		{"arith_word", "42", `$\boxed{42}$`, true},
 		{"arith_word", "42", `\(42\)`, true},

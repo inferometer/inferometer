@@ -190,14 +190,17 @@ func (jsonFill) Grade(it Item, out string) bool {
 	if !ok {
 		return false
 	}
-	// Prefer the text after the last "Final answer:" marker, else the whole output
-	// (which covers fenced code blocks: the first object inside is found by scanning).
-	text := out
+	got, ok := jsonReply(out)
+	return ok && jsonEqual(want, got)
+}
+
+// jsonReply is the object a reply gives: the first one after the last "Final answer:" marker, else the first one in
+// the whole reply (which covers fenced code blocks).
+func jsonReply(out string) (map[string]any, bool) {
 	if i := strings.LastIndex(asciiLower(out), "final answer"); i >= 0 {
 		if got, ok := firstJSONObject(out[i:]); ok {
-			return jsonEqual(want, got)
+			return got, true
 		}
 	}
-	got, ok := firstJSONObject(text)
-	return ok && jsonEqual(want, got)
+	return firstJSONObject(out)
 }

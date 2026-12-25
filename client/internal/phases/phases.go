@@ -493,9 +493,10 @@ func taskItems(env *runner.Env) []tasks.Item {
 	return items
 }
 
-// taskReplyShare is the tokens generated per item relative to its token limit. It is above 1 because about half of the
-// items are asked again with a larger limit; the value makes the prediction match the median of 33 public runs.
-const taskReplyShare = 1.3
+// taskReplyShare is the tokens generated per item relative to its token limit. The limits are set so that few replies
+// reach them. The value is an estimate from public suite 1 replies (about 115k tokens for the 320 items); replace it
+// with a measured one after the calibration runs (client/tools/taskcal).
+const taskReplyShare = 0.5
 
 // taskLoad is the size of the fixed task set; it never changes within a build.
 var taskLoad = sync.OnceValue(func() runner.Load {
