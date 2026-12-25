@@ -11,6 +11,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/tasks"
+	"github.com/inferometer/inferometer/suite/textspeed"
 )
 
 // Encode returns the exact JSON document that Upload sends (before gzip).
@@ -71,6 +72,9 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 		len(run.Perf), len(run.Concurrency), len(run.Scenarios), len(run.Skips), len(hw.DetectionWarnings))
 	for _, line := range ValidityLines(run) {
 		p("  Validity:  %s", line)
+	}
+	for _, line := range TextSpeedLines(run) {
+		p("  Text kinds: %s", line)
 	}
 	for _, line := range TaskLines(run) {
 		p("  Tasks:     %s", line)
@@ -230,6 +234,25 @@ func ValidityLines(run *schema.Run) []string {
 	}
 	if len(gpus) > 0 {
 		out = append(out, "other compute processes on the GPUs (count only): "+strings.Join(gpus, ", "))
+	}
+	return out
+}
+
+// TextSpeedLines summarizes the decode speed by kind of text: the fixed test, then the task replies.
+func TextSpeedLines(run *schema.Run) []string {
+	parts := map[string][]string{}
+	for _, r := range textspeed.Summary(run) {
+		s := fmt.Sprintf("%s %.1f t/s", r.Kind, r.TG)
+		if r.InFlight > 1 {
+			s += fmt.Sprintf(" (%d at once)", r.InFlight)
+		}
+		parts[r.Source] = append(parts[r.Source], s)
+	}
+	var out []string
+	for _, src := range []string{textspeed.SourceTest, textspeed.SourceTasks} {
+		if len(parts[src]) > 0 {
+			out = append(out, src+": "+strings.Join(parts[src], ", "))
+		}
 	}
 	return out
 }

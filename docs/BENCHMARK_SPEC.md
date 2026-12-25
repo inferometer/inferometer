@@ -27,6 +27,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P1 Microbench (RAM, VRAM, PCIe) | 0:45 | §3 |
 | P2 Warmup | 0:15 | §6 |
 | P3 Base perf sweep (`pp2048` headline, `pp512`, `tg128`) | 2:30 | §6.3 |
+| P3c Speed by kind of text (only when the engine drafts) | own time, about 770 generated tokens | §6.7 |
 | P5 Scenarios | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
 | P7 Task suite | 3:30 | §8 |
@@ -443,6 +444,46 @@ These checks make each number say how far it can be trusted. They add fields; th
 
 ---
 
+### 6.7 Speed by kind of text (P3c and P7, suite 2.0)
+
+A drafting engine (speculative decoding) guesses the next tokens and keeps the right guesses, so its speed depends on how predictable the
+text is. JSON is easy to guess, a story is not. `tg128` continues book text and shows one point of that range. Two sources show the rest.
+
+**Fixed test (P3c, `text_speed`).** One prose, one code and one JSON request, each cut at 256 generated tokens, one at a time, right after P3.
+- Always in `full`. In `standard` only when the engine drafts: it says so (`engine.spec_decoding`), its launch command turns drafting on, or it
+  reported draft counts earlier in the run. Those counts also set `engine.spec_decoding`. Never in `quick` or `reasoning`.
+- Same prompts for everyone (`suite/textspeed`), chat template, greedy, thinking off, cache prevented as in §5. The prompts ask for far more than 256 tokens.
+  `ignore_eos` is not set: text written past the natural end repeats itself, which a drafter guesses too well.
+- One request per kind, not three. A drafter that learns from earlier output would draft an identical second reply much better. So the repeat
+  rules of §6.3 (cold first rep, spread, outlier) can't apply; the native timing, cache and foreign-traffic checks do.
+- A reply that ends early counts from 64 tokens on, else `skipped: too_short`. More than 5% reasoning tokens, or a reply that starts with
+  `<think`, is `skipped: thinking`. An engine that does not count its tokens, or that does not stream steadily, is `skipped: unsupported`.
+- It runs on its own time, like the depth sweep (§10): about 78 s at 10 tok/s, 17 s at 50 and 9 s at 100, less when drafting helps.
+- The replies are not recorded.
+
+**Task replies (P7, `tasks.items[].timing`).** The task suite writes JSON, maths, code tracing and short texts anyway, so timing them costs nothing.
+Each reply records the engine's token count, the time from first to last token on the client's clock, the engine's draft counts if it sends them
+(llama.cpp's `draft_n` and `draft_n_accepted`), and `in_flight`: the most requests the client had open at once while it ran.
+- Not timed: replies under 64 tokens, with reasoning, without a token count from the engine, or not streamed steadily.
+- Speed of a family = all its `gen_tokens - 1` over all its `decode_ms`, for the `in_flight` value most of its replies had, from 5 replies on.
+  `kv_retrieve` is left out: its prompts have thousands of tokens, which slows decoding whatever the text is.
+- P7 uses every slot of the engine. With `in_flight` above 1 the replies shared the engine: compare the families of that run with each other, not with `tg128`.
+
+**Why 64 tokens.** Drafted tokens arrive in groups, and the first and last group of a short reply weigh a lot. Measured against a fake engine
+of known speed (`client/internal/fakeengine`), worst of five drafting setups with up to 8 drafted tokens per step:
+
+| Reply length | Typical error | 9 of 10 replies within |
+|---|---|---|
+| 16 tokens | 25% | 67% |
+| 32 tokens | 11% | 35% |
+| 64 tokens | 6% | 15% |
+| 128 tokens | 2% | 6% |
+| 256 tokens | 1% | 3% |
+
+Without drafting the method has no error at any length. Real clocks add a little: the same table over real sockets was within about 2 points from 64 tokens on.
+
+---
+
 ## 7. P6: Fidelity (accuracy of the inference itself)
 
 We cannot force everyone to run the same weights, so fidelity is measured three ways, from strongest to weakest:
@@ -686,7 +727,7 @@ before bundling.
   graded when it completes, and the item/family records `truncated_retry` so the retry is auditable. The retry is
   task-only: perf, oracle, canary, fidelity and chat-template requests never retry.
 - Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
-- Items run in parallel up to the engine's slot count (accuracy only, not timed; from 2.0 also limited by context, see above).
+- Items run in parallel up to the engine's slot count (they measure accuracy; how fast each reply was written is recorded too, §6.7; from 2.0 also limited by context, see above).
 - Score = accuracy per family plus the macro-average (§8.3b). Every profile that runs P7
   (`standard`, `full`, `reasoning`) runs the full suite: 40 items per family, plus the challenge-seeded extras when
   challenged. The task suite is accuracy work, not a timed measurement: it is not truncated by the phase budget or the
@@ -1035,6 +1076,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
 - `schema_version` is the submission JSON schema version. The server accepts the current and previous versions.
 - The optional `provenance` section (§11) is additive and audit-only: it changes no measurement, so neither `suite_version` nor
   `schema_version` is bumped.
+- **Suite 2.0, kinds of text (§6.7)**: the optional `text_speed` section and `tasks.items[].timing`. Additive: no other number changes. A server that
+  does not know the fields rejects the document, so the server is deployed before the client.
 - **Suite 2.0, depth (§6.3, §6.4, §10, §11)**: `pp512@dN` is replaced by `pp@dN` (whole-prompt prefill, with TTFT) and a derived
   `prefill_interval`; depth prompts are N tokens instead of N + 512; the sweep follows the server's context up to 256k on its own time,
   however slow the machine, and records why it stopped (`depth_stop`); the client shows the time left; memory estimates apply only to unknown contexts and slots; compare mode raises its launch

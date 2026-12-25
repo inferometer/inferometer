@@ -4,10 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
@@ -19,28 +18,26 @@ import (
 
 var fakeAccept = map[string]float64{schema.TextProse: 0.3, schema.TextCode: 0.6, schema.TextJSON: 0.9}
 
-// textEnv is an Env on a fake llama.cpp over real HTTP, as the runner would build it.
+// textEnv is an Env on a fake llama.cpp, as the runner would build it. Call it in a synctest bubble: time is virtual there.
 func textEnv(t *testing.T, profile schema.Profile, cfg fakeengine.Config) (*Env, *fakeengine.Engine) {
 	t.Helper()
 	eng := fakeengine.New(cfg)
-	srv := httptest.NewServer(eng)
-	t.Cleanup(srv.Close)
 	f, ok := adapters.Get("llama.cpp")
 	if !ok {
 		t.Fatal("no llama.cpp adapter")
 	}
-	busy := &busyAdapter{Adapter: f(srv.URL, "", http.DefaultClient)}
+	busy := &busyAdapter{Adapter: f("http://fake", "", eng.Client())}
 	def := Profiles(profile)
 	return &Env{Adapter: thinkingAdapter{Adapter: busy}, busy: busy, Prompts: prompt.New(), Clock: RealClock, RunID: "t",
 		Run: &schema.Run{Profile: profile}, Planner: NewPlanner(RealClock, def), Profile: def, NCtx: 8192}, eng
 }
 
 func TestTextSpeedMatchesTheEngine(t *testing.T) {
-	step := 2 * time.Millisecond
+	step := 20 * time.Millisecond
 	for _, c := range []struct {
 		name string
 		cfg  fakeengine.Config
-		// limit is the largest accepted difference from the engine's own clock.
+		// limit is the largest accepted difference from what the engine did.
 		limit float64
 	}{
 		{"no drafting", fakeengine.Config{Step: step}, 0.03},
@@ -49,45 +46,49 @@ func TestTextSpeedMatchesTheEngine(t *testing.T) {
 		{"drafting from the first token, client clock", fakeengine.Config{Step: step, DraftMax: 4, Accept: fakeAccept, FirstStep: true, HideTimings: true}, 0.05},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e, eng := textEnv(t, schema.ProfileFull, c.cfg)
-			if err := (TextSpeedPhase{}).Run(context.Background(), e); err != nil {
-				t.Fatal(err)
-			}
-			truth := eng.Served()
-			if len(e.Run.TextSpeed) != 3 || len(truth) != 3 {
-				t.Fatalf("%d results from %d requests, want 3", len(e.Run.TextSpeed), len(truth))
-			}
-			speed := map[string]float64{}
-			for i, r := range e.Run.TextSpeed {
-				if r.Skipped != nil || r.TG == nil {
-					t.Fatalf("%s: skipped %v (%v)", r.Kind, r.Skipped, e.Run.Hardware.DetectionWarnings)
+			synctest.Test(t, func(t *testing.T) {
+				e, eng := textEnv(t, schema.ProfileFull, c.cfg)
+				if err := (TextSpeedPhase{}).Run(context.Background(), e); err != nil {
+					t.Fatal(err)
 				}
-				speed[r.Kind] = r.TG.Median
-				off := r.TG.Median/truth[i].Rate - 1
-				t.Logf("%s: measured %.1f, real %.1f tok/s (%+.1f%%, %s)", r.Kind, r.TG.Median, truth[i].Rate, 100*off, r.TimingSource)
-				if r.Kind != truth[i].Kind || math.Abs(off) > c.limit {
-					t.Errorf("%s: measured %.1f, the engine wrote %s at %.1f tok/s", r.Kind, r.TG.Median, truth[i].Kind, truth[i].Rate)
+				truth := eng.Served()
+				if len(e.Run.TextSpeed) != 3 || len(truth) != 3 {
+					t.Fatalf("%d results from %d requests, want 3", len(e.Run.TextSpeed), len(truth))
 				}
-				if r.GenTokens != textspeed.GenTokens || len(r.Reps) != 1 {
-					t.Errorf("%s: %d tokens in %d replies", r.Kind, r.GenTokens, len(r.Reps))
+				speed := map[string]float64{}
+				for i, r := range e.Run.TextSpeed {
+					if r.Skipped != nil || r.TG == nil {
+						t.Fatalf("%s: skipped %v (%v)", r.Kind, r.Skipped, e.Run.Hardware.DetectionWarnings)
+					}
+					speed[r.Kind] = r.TG.Median
+					off := r.TG.Median/truth[i].Rate - 1
+					t.Logf("%s: measured %.1f, real %.1f tok/s (%+.1f%%, %s)", r.Kind, r.TG.Median, truth[i].Rate, 100*off, r.TimingSource)
+					if r.Kind != truth[i].Kind || math.Abs(off) > c.limit {
+						t.Errorf("%s: measured %.1f, the engine wrote %s at %.1f tok/s", r.Kind, r.TG.Median, truth[i].Kind, truth[i].Rate)
+					}
+					if r.GenTokens != textspeed.GenTokens || len(r.Reps) != 1 {
+						t.Errorf("%s: %d tokens in %d replies", r.Kind, r.GenTokens, len(r.Reps))
+					}
+					if drafts := c.cfg.DraftMax > 0 && !c.cfg.HideTimings; (r.Draft != nil) != drafts {
+						t.Errorf("%s: draft counts %+v, want some: %v", r.Kind, r.Draft, drafts)
+					}
 				}
-				if drafts := c.cfg.DraftMax > 0 && !c.cfg.HideTimings; (r.Draft != nil) != drafts {
-					t.Errorf("%s: draft counts %+v, want some: %v", r.Kind, r.Draft, drafts)
+				if spread := speed[schema.TextJSON] / speed[schema.TextProse]; c.cfg.DraftMax > 0 != (spread > 1.5) {
+					t.Errorf("JSON is %.2f times as fast as prose", spread)
 				}
-			}
-			if spread := speed[schema.TextJSON] / speed[schema.TextProse]; c.cfg.DraftMax > 0 != (spread > 1.5) {
-				t.Errorf("JSON is %.2f times as fast as prose", spread)
-			}
-			run := *e.Run
-			run.SchemaVersion, run.SuiteVersion = schema.SchemaVersion, schema.SuiteVersion
-			if err := run.Validate(); err != nil && strings.Contains(err.Error(), "text_speed") {
-				t.Error(err)
-			}
+				run := *e.Run
+				run.SchemaVersion, run.SuiteVersion = schema.SchemaVersion, schema.SuiteVersion
+				if err := run.Validate(); err != nil && strings.Contains(err.Error(), "text_speed") {
+					t.Error(err)
+				}
+			})
 		})
 	}
 }
 
-func TestTextSpeedRunsOnlyWhenItSaysSomething(t *testing.T) {
+func TestTextSpeedRunsOnlyWhenItSaysSomething(t *testing.T) { synctest.Test(t, testTextSpeedRunsOnly) }
+
+func testTextSpeedRunsOnly(t *testing.T) {
 	quick := fakeengine.Config{Step: 50 * time.Microsecond}
 	drafting := quick
 	drafting.DraftMax, drafting.Accept = 4, fakeAccept
@@ -127,7 +128,9 @@ func TestTextSpeedRunsOnlyWhenItSaysSomething(t *testing.T) {
 	}
 }
 
-func TestTextSpeedSkips(t *testing.T) {
+func TestTextSpeedSkips(t *testing.T) { synctest.Test(t, testTextSpeedSkips) }
+
+func testTextSpeedSkips(t *testing.T) {
 	short := func(n int) func(string, string, int) string {
 		return func(string, string, int) string { return strings.Repeat("word", n) }
 	}
@@ -181,9 +184,13 @@ func TestTimeReply(t *testing.T) {
 	}
 	for name, r := range map[string]adapters.GenResult{
 		"63 tokens": at(63, 63), "no token count": at(100, 0), "3 chunks": at(3, 100),
-		"reasoning":           func() adapters.GenResult { r := at(100, 100); r.ReasoningTokens = 50; return r }(),
-		"reasoning in text":   func() adapters.GenResult { r := at(100, 100); r.Text = "<think>\nfirst"; return r }(),
-		"engine timer is off": func() adapters.GenResult { r := at(100, 100); r.Native = &adapters.NativeTimings{TGTokPerSec: 2}; return r }(),
+		"reasoning":         func() adapters.GenResult { r := at(100, 100); r.ReasoningTokens = 50; return r }(),
+		"reasoning in text": func() adapters.GenResult { r := at(100, 100); r.Text = "<think>\nfirst"; return r }(),
+		"engine timer is off": func() adapters.GenResult {
+			r := at(100, 100)
+			r.Native = &adapters.NativeTimings{TGTokPerSec: 2}
+			return r
+		}(),
 	} {
 		if got := TimeReply(r, 1); got != nil {
 			t.Errorf("%s: timed as %+v", name, got)
