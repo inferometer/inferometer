@@ -38,112 +38,6 @@ func kindFor(index, kinds int) int { return index / 4 % kinds }
 
 const stepByStep = "\n\nThink step by step, then finish with `Final answer: <answer>`."
 
-// ---------- trace ----------
-
-// traceShape bounds one difficulty of the major 2 programs: statements at the top level, executed statements without
-// the initial values and the prints (each loop round counts as one), and program lines.
-type traceShape struct {
-	top, steps [2]int
-	lines      int
-}
-
-// The number of executed statements decides how hard a program is and how long the reply gets: a 4B model wrote about
-// 550 tokens plus 40 per statement, so 30 statements stay within the limit of 2048. Major 1 programs ran 12 to 259.
-var traceShapes = [4]traceShape{
-	{top: [2]int{2, 5}, steps: [2]int{5, 8}, lines: 16},
-	{top: [2]int{3, 6}, steps: [2]int{10, 14}, lines: 20},
-	{top: [2]int{3, 7}, steps: [2]int{16, 22}, lines: 26},
-	{top: [2]int{4, 8}, steps: [2]int{24, 30}, lines: 30},
-}
-
-const (
-	traceTries  = 20000
-	traceMaxVal = 999 // larger numbers test long multiplication, not tracing
-	traceMaxLen = 10  // elements of a printed list
-)
-
-// traceSmall reports whether every printed value is easy to write down.
-func traceSmall(e *env) bool {
-	for _, v := range e.vars {
-		if v > traceMaxVal || v < -traceMaxVal {
-			return false
-		}
-	}
-	for _, l := range e.lists {
-		if len(l) > traceMaxLen {
-			return false
-		}
-		for _, v := range l {
-			if v > traceMaxVal || v < -traceMaxVal {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// assignsItself reports a statement such as "b = b", which does nothing.
-func assignsItself(block []stmt) bool {
-	for _, s := range block {
-		if s.k == "assign" && s.e.k == 'v' && s.e.name == s.name || assignsItself(s.body) || assignsItself(s.els) {
-			return true
-		}
-	}
-	return false
-}
-
-// traceV2 draws programs until one has the size of its difficulty. Every printed value must differ from its initial
-// value, so no printed line can be read off the first lines.
-func traceV2(seed uint64, index int) Item {
-	d := DifficultyFor(index)
-	r := NewRNG(seed)
-	shape := traceShapes[d-1]
-	g := &tgen{r: r, d: d, ints: []string{"a", "b"}, lists: []string{"xs"}}
-	if d >= 3 {
-		g.ints = append(g.ints, "c")
-	}
-	nInit := len(g.ints) + 3*len(g.lists)
-	for try := 0; try < traceTries; try++ {
-		var prog []stmt
-		for _, v := range g.ints {
-			prog = append(prog, stmt{k: "assign", name: v, e: &expr{k: 'n', n: int64(r.Range(0, 9))}})
-		}
-		for i := 0; i < 3; i++ {
-			prog = append(prog, stmt{k: "append", name: "xs", e: &expr{k: 'n', n: int64(r.Range(0, 9))}})
-		}
-		body := g.block(r.Range(shape.top[0], shape.top[1]), 0, 1, g.ints)
-		prog = append(prog, body...)
-		prints := 1 + len(g.lists)
-		prog = append(prog, stmt{k: "print", e: &expr{k: 'v', name: "a"}})
-		if d >= 2 {
-			prog = append(prog, stmt{k: "print", e: &expr{k: 'v', name: "b"}})
-			prints++
-		}
-		prog = append(prog, stmt{k: "printlist", name: "xs"})
-		e := &env{vars: map[string]int64{}, lists: map[string][]int64{}}
-		if assignsItself(body) || e.run(prog) != nil || !traceSmall(e) {
-			continue
-		}
-		if n := e.stmts - nInit - prints; n < shape.steps[0] || n > shape.steps[1] {
-			continue
-		}
-		var sb strings.Builder
-		renderInit(&sb, prog, len(g.ints), len(g.lists))
-		if strings.Count(sb.String(), "\n") > shape.lines {
-			continue
-		}
-		start := []int64{prog[len(g.ints)].e.n, prog[len(g.ints)+1].e.n, prog[len(g.ints)+2].e.n}
-		if e.vars["a"] == prog[0].e.n || fmtList(e.lists["xs"]) == fmtList(start) || d >= 2 && (e.vars["b"] == prog[1].e.n || e.vars["a"] == e.vars["b"]) {
-			continue
-		}
-		prompt := "What does the following Python program print?\n\n```python\n" + sb.String() + "```\n\n" +
-			fmt.Sprintf("The program prints %d lines. Think step by step, then finish with `Final answer: <answer>` where <answer> is the printed lines in order, separated by ` | ` (for example `5 | [1, 2, 3]`).", len(e.out))
-		return Item{Prompt: prompt, Answer: strings.Join(e.out, " | ")}
-	}
-	// Not reached for any tested seed (TestTraceV2Shape); a fixed item keeps the function total.
-	return Item{Prompt: "What does the Python program `print(1)` print?\n\nFinish with `Final answer: <answer>`.", Answer: "1"}
-}
-
 // ---------- strings ----------
 
 // copyScripts are the letters of the "copy this line" item. Letters that look like one of another script are left out
@@ -246,8 +140,9 @@ func stringsV2(seed uint64, index int) Item {
 
 var calendarSpans = [4][2]int{{2, 30}, {31, 120}, {121, 400}, {401, 2000}}
 
-// calendarV2 has five kinds of date arithmetic. A weekday question states the weekday of its first date, so it needs no
-// memory, and its span is never a whole number of weeks, which would not change the weekday.
+// calendarV2 has five kinds of date arithmetic: a date after or before another, the days between two dates, a date some
+// working days ahead, and the weekday of a date. Where weekdays matter the prompt states that of the first date, so the
+// question needs arithmetic and no memory. The span of a weekday question is never a whole number of weeks.
 func calendarV2(seed uint64, index int) Item {
 	r := NewRNG(seed)
 	span := calendarSpans[DifficultyFor(index)-1]
@@ -258,8 +153,11 @@ func calendarV2(seed uint64, index int) Item {
 	}
 	base := time.Date(1990+r.Intn(years), time.Month(1+r.Intn(12)), 1+r.Intn(28), 0, 0, 0, 0, time.UTC)
 	n := r.Range(span[0], span[1])
-	for kind >= 3 && n%7 == 0 {
+	for kind == 4 && n%7 == 0 {
 		n = r.Range(span[0], span[1])
+	}
+	for kind == 3 && (base.Weekday() == time.Saturday || base.Weekday() == time.Sunday) {
+		base = base.AddDate(0, 0, 1)
 	}
 	const gregorian = "Use the proleptic Gregorian calendar and give it as YYYY-MM-DD."
 	const weekday = "Give the full English weekday name."
@@ -275,8 +173,15 @@ func calendarV2(seed uint64, index int) Item {
 		prompt = fmt.Sprintf("How many days are there from %s to %s (the later date minus the earlier date)?", isoDate(base), isoDate(base.AddDate(0, 0, n)))
 		ans = strconv.Itoa(n)
 	case 3:
-		prompt = fmt.Sprintf("Today is %s, %s. Which day of the week will it be in %d days? %s", base.Weekday(), isoDate(base), n, weekday)
-		ans = base.AddDate(0, 0, n).Weekday().String()
+		n = max(2, n*5/7) // so that the span in days is that of the difficulty
+		day := base
+		for left := n; left > 0; {
+			if day = day.AddDate(0, 0, 1); day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+				left--
+			}
+		}
+		prompt = fmt.Sprintf("Today is %s, %s. Which date is %d working days later? Working days are Monday to Friday; there are no holidays. The first working day after today counts as 1. %s", base.Weekday(), isoDate(base), n, gregorian)
+		ans = isoDate(day)
 	default:
 		if r.Chance(50) {
 			n = -n
@@ -388,8 +293,88 @@ func describeV2(r rule, title bool) string {
 
 // ---------- arith_word ----------
 
+// awStep is one event of a story: a kind, the person it happens to, another person, and a number.
+type awStep struct{ kind, a, b, k, m int }
+
+const (
+	awBuys = iota
+	awLoses
+	awBags     // m bags of k
+	awTimes    // the count times k
+	awGives    // k to b
+	awShare    // 1/k of the own count to b
+	awSameAs   // buys as many as b has
+	awSellHalf // sells half
+	awKinds
+)
+
+// awApply returns the counts after a step. ok is false when the step cannot happen with these counts.
+func awApply(cur []int, s awStep) (next []int, ok bool) {
+	next = append([]int(nil), cur...)
+	switch s.kind {
+	case awBuys:
+		next[s.a] += s.k
+	case awLoses:
+		next[s.a] -= s.k
+	case awBags:
+		next[s.a] += s.k * s.m
+	case awTimes:
+		next[s.a] *= s.k
+	case awGives:
+		next[s.a] -= s.k
+		next[s.b] += s.k
+	case awShare:
+		if cur[s.a]%s.k != 0 || cur[s.a]/s.k < 3 {
+			return nil, false
+		}
+		next[s.a] -= cur[s.a] / s.k
+		next[s.b] += cur[s.a] / s.k
+	case awSameAs:
+		next[s.a] += cur[s.b]
+	case awSellHalf:
+		if cur[s.a]%2 != 0 || cur[s.a] < 8 {
+			return nil, false
+		}
+		next[s.a] /= 2
+	}
+	return next, next[s.a] >= 1 && next[s.a] <= 2000 && next[s.b] <= 2000
+}
+
+func awRun(cur []int, steps []awStep) (end []int, ok bool) {
+	for _, s := range steps {
+		if cur, ok = awApply(cur, s); !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+func awSay(s awStep, names []string, thing string) string {
+	A, B := names[s.a], names[s.b]
+	switch s.kind {
+	case awBuys:
+		return fmt.Sprintf("%s buys %d more %s.", A, s.k, thing)
+	case awLoses:
+		return fmt.Sprintf("%s loses %d %s.", A, s.k, thing)
+	case awBags:
+		return fmt.Sprintf("%s receives %d bags with %d %s in each bag.", A, s.m, s.k, thing)
+	case awTimes:
+		return fmt.Sprintf("%s's number of %s %s.", A, thing, []string{"doubles", "triples"}[s.k-2])
+	case awGives:
+		return fmt.Sprintf("%s gives %d %s to %s.", A, s.k, thing, B)
+	case awShare:
+		return fmt.Sprintf("%s gives %s exactly %s of the %s that %s has at this moment.", A, B, []string{"half", "one third", "one quarter", "one fifth"}[s.k-2], thing, A)
+	case awSameAs:
+		return fmt.Sprintf("%s buys as many %s as %s has at this moment.", A, thing, B)
+	}
+	return fmt.Sprintf("%s sells exactly half of the %s that %s has at this moment.", A, thing, A)
+}
+
 // arithV2 keeps two (difficulty 1) or three people's counts at once over 5, 8, 11 or 14 steps, with transfers between
-// people, steps that refer to a current count, and from difficulty 2 numbers that do not matter. No sentence occurs
+// people and steps that refer to a current count. From difficulty 2 it also states 2, 3 or 4 numbers that do not matter.
+//
+// A story is only used when the usual slips change its answer: leaving out most of its steps (each one alone), swapping
+// neighbouring steps (in at least 2, 3, 4 or 5 places), or adding an irrelevant number to the count. No sentence occurs
 // twice, and no two steps in a row are of the same kind for the same people.
 func arithV2(seed uint64, index int) Item {
 	d := DifficultyFor(index)
@@ -401,138 +386,132 @@ func arithV2(seed uint64, index int) Item {
 	things := append([]string(nil), awItems...)
 	shuffle(r, things)
 	thing, other := things[0], things[1]
-	cur := make([]int, np)
-	deps := make([]map[int]bool, np) // the steps that each person's count depends on
-	var s []string
-	for i := range names {
-		cur[i], deps[i] = r.Range(12, 90), map[int]bool{}
-		s = append(s, fmt.Sprintf("%s starts with %d %s.", names[i], cur[i], thing))
-	}
-	said := map[string]bool{}
-	last := [3]int{-1, -1, -1}
-	told := map[int]bool{}
-	const maxCount = 2000
-	steps := 2 + 3*d
-	for step := 0; step < steps; {
-		a := r.Intn(np)
-		b := (a + 1 + r.Intn(np-1)) % np
-		A, B := names[a], names[b]
-		next := append([]int(nil), cur...)
-		var text string
-		reads, gives := false, false // the step uses b's count for a; it changes b's count
-		kind := r.Intn(8)
-		switch kind {
-		case 0:
-			k := r.Range(13, 97)
-			next[a] += k
-			text = fmt.Sprintf("%s buys %d more %s.", A, k, thing)
-		case 1:
-			k := r.Range(7, 60)
-			next[a] -= k
-			text = fmt.Sprintf("%s loses %d %s.", A, k, thing)
-		case 2:
-			m, c := r.Range(3, 9), r.Range(4, 15)
-			next[a] += m * c
-			text = fmt.Sprintf("%s receives %d bags with %d %s in each bag.", A, m, c, thing)
-		case 3:
-			m := r.Range(2, 3)
-			next[a] *= m
-			text = fmt.Sprintf("%s's number of %s %s.", A, thing, []string{"doubles", "triples"}[m-2])
-		case 4:
-			k := r.Range(5, 50)
-			next[a] -= k
-			next[b] += k
-			gives = true
-			text = fmt.Sprintf("%s gives %d %s to %s.", A, k, thing, B)
-		case 5:
-			var divs []int
-			for g := 2; g <= 5; g++ {
-				if cur[a]%g == 0 && cur[a]/g >= 3 {
-					divs = append(divs, g)
-				}
+	total := 2 + 3*d
+	noise := []int{0, 2, 3, 4}[d-1]
+	ask := r.Intn(3) // the total, a difference, one person's count
+	for {
+		start := make([]int, np)
+		for i := range start {
+			start[i] = r.Range(12, 90)
+		}
+		cur := start
+		var steps []awStep
+		said := map[string]bool{}
+		for tries := 0; len(steps) < total && tries < 1000; tries++ {
+			a := r.Intn(np)
+			s := awStep{kind: r.Intn(awKinds), a: a, b: a}
+			switch s.kind {
+			case awBuys:
+				s.k = r.Range(13, 97)
+			case awLoses:
+				s.k = r.Range(7, 60)
+			case awBags:
+				s.k, s.m = r.Range(4, 15), r.Range(3, 9)
+			case awTimes:
+				s.k = r.Range(2, 3)
+			case awGives:
+				s.k = r.Range(5, 50)
+			case awShare:
+				s.k = r.Range(2, 5)
 			}
-			if len(divs) == 0 {
+			if s.kind == awGives || s.kind == awShare || s.kind == awSameAs {
+				s.b = (a + 1 + r.Intn(np-1)) % np
+			}
+			next, ok := awApply(cur, s)
+			text := awSay(s, names, thing)
+			if n := len(steps); !ok || said[text] || n > 0 && steps[n-1].kind == s.kind && steps[n-1].a == s.a && steps[n-1].b == s.b {
 				continue
 			}
-			g := pick(r, divs)
-			next[a] -= cur[a] / g
-			next[b] += cur[a] / g
-			gives = true
-			text = fmt.Sprintf("%s gives %s exactly %s of the %s that %s has at this moment.", A, B, []string{"half", "one third", "one quarter", "one fifth"}[g-2], thing, A)
-		case 6:
-			next[a] += cur[b]
-			reads = true
-			text = fmt.Sprintf("%s buys as many %s as %s has at this moment.", A, thing, B)
-		default:
-			if cur[a]%2 != 0 || cur[a] < 8 {
-				continue
-			}
-			next[a] /= 2
-			text = fmt.Sprintf("%s sells exactly half of the %s that %s has at this moment.", A, thing, A)
+			cur, said[text] = next, true
+			steps = append(steps, s)
 		}
-		this := [3]int{kind, a, -1}
-		if reads || gives {
-			this[2] = b
-		}
-		if next[a] < 1 || next[a] > maxCount || next[b] > maxCount || said[text] || this == last {
+		if len(steps) < total {
 			continue
 		}
-		cur, last, said[text] = next, this, true
-		deps[a][step] = true
-		if reads {
-			for k := range deps[b] {
-				deps[a][k] = true
-			}
+		who, mate := r.Intn(np), 0
+		mate = (who + 1 + r.Intn(np-1)) % np
+		if cur[who] < cur[mate] {
+			who, mate = mate, who
 		}
-		if gives {
-			deps[b][step] = true
-			if kind == 5 { // the amount depends on a's count
-				for k := range deps[a] {
-					deps[b][k] = true
+		answer := func(c []int) (n int) {
+			switch ask {
+			case 0:
+				for _, v := range c {
+					n += v
+				}
+				return n
+			case 1:
+				return c[who] - c[mate]
+			}
+			return c[who]
+		}
+		ans := answer(cur)
+		changes := func(steps []awStep) bool {
+			c, ok := awRun(start, steps)
+			return !ok || answer(c) != ans
+		}
+		needed, ordered := 0, 0
+		for i := range steps {
+			if changes(append(append([]awStep(nil), steps[:i]...), steps[i+1:]...)) {
+				needed++
+			}
+			if i > 0 {
+				swapped := append([]awStep(nil), steps...)
+				swapped[i-1], swapped[i] = swapped[i], swapped[i-1]
+				if changes(swapped) {
+					ordered++
 				}
 			}
 		}
-		s = append(s, text)
-		step++
-		if d >= 2 && r.Chance(15*d-15) { // irrelevant numbers
-			c, about := r.Intn(np), r.Intn(2)
-			if !told[2*c+about] { // say each thing once per person, or the numbers contradict each other
-				told[2*c+about] = true
-				s = append(s, []string{
-					fmt.Sprintf("%s also owns %d %s.", names[c], r.Range(5, 80), other),
-					fmt.Sprintf("%s is %d years old.", names[c], r.Range(20, 70)),
-				}[about])
+		if ans == 0 || needed*3 < 2*total || ordered < d+1 {
+			continue
+		}
+		// Irrelevant numbers go behind steps; each thing is said once per person, or the numbers would contradict each other.
+		type aside struct {
+			after int
+			text  string
+		}
+		var asides []aside
+		misleads := noise == 0
+		about := []int{0, 1, 2, 3, 4, 5}[:2*np]
+		shuffle(r, about)
+		for _, x := range about[:noise] {
+			c, after := x/2, r.Intn(total)
+			k := r.Range(5, 80)
+			text := fmt.Sprintf("%s also owns %d %s.", names[c], k, other)
+			if x%2 == 1 {
+				k = r.Range(20, 70)
+				text = fmt.Sprintf("%s is %d years old.", names[c], k)
+			}
+			asides = append(asides, aside{after, text})
+			wrong := append(append(append([]awStep(nil), steps[:after+1]...), awStep{kind: awBuys, a: c, b: c, k: k}), steps[after+1:]...)
+			misleads = misleads || changes(wrong)
+		}
+		if !misleads {
+			continue
+		}
+		var s []string
+		for i := range names {
+			s = append(s, fmt.Sprintf("%s starts with %d %s.", names[i], start[i], thing))
+		}
+		for i, x := range steps {
+			s = append(s, awSay(x, names, thing))
+			for _, n := range asides {
+				if n.after == i {
+					s = append(s, n.text)
+				}
 			}
 		}
-	}
-	most := 0 // the person whose count needs the most steps
-	for i := range deps {
-		if len(deps[i]) > len(deps[most]) {
-			most = i
+		q := fmt.Sprintf("How many %s does %s have at the end?", thing, names[who])
+		switch ask {
+		case 0:
+			q = fmt.Sprintf("How many %s do %s have in total at the end?", thing, strings.Join(names[:np-1], ", ")+" and "+names[np-1])
+		case 1:
+			q = fmt.Sprintf("At the end, how many more %s does %s have than %s?", thing, names[who], names[mate])
 		}
+		prompt := strings.Join(s, " ") + "\n\n" + q + "\n\nThink step by step, then finish with `Final answer: <number>` (an integer, digits only)."
+		return Item{Prompt: prompt, Answer: strconv.Itoa(ans)}
 	}
-	mate := (most + 1 + r.Intn(np-1)) % np
-	var q string
-	var ans int
-	switch kind := r.Intn(3); {
-	case kind == 0 || 2*len(deps[most]) < steps:
-		q = fmt.Sprintf("How many %s do %s have in total at the end?", thing, strings.Join(names[:np-1], ", ")+" and "+names[np-1])
-		for _, c := range cur {
-			ans += c
-		}
-	case kind == 1 && cur[most] != cur[mate]:
-		hi, lo := most, mate
-		if cur[hi] < cur[lo] {
-			hi, lo = lo, hi
-		}
-		q = fmt.Sprintf("At the end, how many more %s does %s have than %s?", thing, names[hi], names[lo])
-		ans = cur[hi] - cur[lo]
-	default:
-		q = fmt.Sprintf("How many %s does %s have at the end?", thing, names[most])
-		ans = cur[most]
-	}
-	prompt := strings.Join(s, " ") + "\n\n" + q + "\n\nThink step by step, then finish with `Final answer: <number>` (an integer, digits only)."
-	return Item{Prompt: prompt, Answer: strconv.Itoa(ans)}
 }
 
 // ---------- json_fill ----------

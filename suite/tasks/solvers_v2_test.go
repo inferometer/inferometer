@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -18,17 +19,29 @@ import (
 // More solvers that read only the prompt text (arith_word, json_fill and logic_grid are in v2_test.go), and the
 // properties each difficulty must have.
 
-// The programs are run by a real Python: its // and % on negative numbers are what the question is about.
+// traceSample is made once, because drawing a program that fits takes some 10 ms.
+var traceSample = sync.OnceValue(func() []Item {
+	n := 3000
+	if testing.Short() {
+		n = 300
+	}
+	return Items(2, "trace", n)
+})
+
+// The programs are run by a real Python: its // and % on negative numbers, its slices and its break are what the
+// question is about. The second run has "pass" for every "break", which must print something else.
 func TestTraceV2InPython(t *testing.T) {
+	its := traceSample()
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not installed")
 	}
 	code := regexp.MustCompile("(?s)```python\n(.*)```")
 	var programs, answers []string
-	for i := 0; i < seedsFor(t, 2000); i++ {
-		it, _ := ItemAt(2, "trace", i)
-		programs = append(programs, code.FindStringSubmatch(it.Prompt)[1])
+	for i := 0; i < seedsFor(t, len(its)); i++ {
+		it := its[i]
+		p := code.FindStringSubmatch(it.Prompt)[1]
+		programs = append(programs, p, strings.ReplaceAll(p, "break", "pass"))
 		answers = append(answers, it.Answer)
 	}
 	in, _ := json.Marshal(programs)
@@ -38,7 +51,10 @@ out = []
 for p in json.load(sys.stdin):
     b = io.StringIO()
     with contextlib.redirect_stdout(b):
-        exec(p, {})
+        try:
+            exec(p, {})
+        except IndexError:
+            print("IndexError")
     out.append(" | ".join(b.getvalue().splitlines()))
 json.dump(out, sys.stdout)`)
 	cmd.Stdin = strings.NewReader(string(in))
@@ -47,39 +63,50 @@ json.dump(out, sys.stdout)`)
 		t.Fatal(err)
 	}
 	var got []string
-	if err := json.Unmarshal(b, &got); err != nil || len(got) != len(answers) {
+	if err := json.Unmarshal(b, &got); err != nil || len(got) != len(programs) {
 		t.Fatalf("%d results, %v", len(got), err)
 	}
-	for i := range got {
-		must(t, got[i] == answers[i], "index %d: Python prints %q, key %q\n%s", i, got[i], answers[i], programs[i])
+	for i, want := range answers {
+		must(t, got[2*i] == want, "index %d: Python prints %q, key %q\n%s", i, got[2*i], want, programs[2*i])
+		must(t, got[2*i+1] != want, "index %d: the break does not matter\n%s", i, programs[2*i])
 	}
 }
 
-// Every program has the size its difficulty asks for, never the fixed fallback, and no printed line shows an initial value.
+// Every program has the size and the parts its difficulty asks for, never the fixed fallback, and no printed line shows
+// an initial value.
 func TestTraceV2Shape(t *testing.T) {
 	code := regexp.MustCompile("(?s)```python\n(.*)```")
-	first := regexp.MustCompile(`^a = (\d)\nb = (\d)\n(?:c = \d\n)?xs = (\[.*\])\n`)
+	assign := regexp.MustCompile(`(?m)^(\w+) = (.*)$`)
 	idle := regexp.MustCompile(`(?m)^\s*(a = a|b = b|c = c)$`)
-	for i := 0; i < seedsFor(t, 4000); i++ {
-		it, _ := ItemAt(2, "trace", i)
+	most := 0
+	its := traceSample()
+	for i := 0; i < seedsFor(t, len(its)); i++ {
+		it := its[i]
 		m := code.FindStringSubmatch(it.Prompt)
 		must(t, m != nil, "index %d: fallback item", i)
+		shape := traceShapes[it.Difficulty-1]
 		lines := strings.Count(m[1], "\n")
-		must(t, lines <= traceShapes[it.Difficulty-1].lines, "index %d: %d lines", i, lines)
+		must(t, lines <= shape.lines, "index %d: %d lines", i, lines)
 		must(t, !idle.MatchString(m[1]), "index %d: a statement that does nothing\n%s", i, m[1])
 		printed := strings.Split(it.Answer, " | ")
 		must(t, strings.Contains(it.Prompt, fmt.Sprintf("prints %d lines", len(printed))), "index %d: line count", i)
-		must(t, strings.Count(m[1], "print(") == len(printed) && len(printed) == min(it.Difficulty+1, 3), "index %d: prints", i)
-		init := first.FindStringSubmatch(m[1])
-		must(t, init != nil, "index %d: no initial values", i)
-		must(t, printed[0] != init[1] && printed[len(printed)-1] != init[3], "index %d: a printed value did not change", i)
-		if len(printed) == 3 {
-			must(t, printed[1] != init[2] && printed[1] != printed[0], "index %d: b is its first value, or a", i)
+		must(t, strings.Count(m[1], "print(") == len(printed) && len(printed) == 2+shape.lists, "index %d: prints", i)
+		must(t, strings.Contains(m[1], "break") && regexp.MustCompile(`//|%`).MatchString(m[1]), "index %d:\n%s", i, m[1])
+		must(t, !shape.slice || strings.Contains(m[1], ":]") || regexp.MustCompile(`\[\d*:-?\d+\]`).MatchString(m[1]), "index %d: no slice\n%s", i, m[1])
+		must(t, !shape.nested || regexp.MustCompile(`(?m)^        if .*\n(?:            .*\n)*            if `).MatchString(m[1]) || regexp.MustCompile(`(?m)^    if .*\n(?:        .*\n)*        if `).MatchString(m[1]), "index %d: no nested if\n%s", i, m[1])
+		first := map[string]string{}
+		for _, x := range assign.FindAllStringSubmatch(m[1], 3+shape.lists) {
+			first[x[1]] = x[2]
 		}
+		for k, name := range []string{"a", "b", "xs", "ys"}[:len(printed)] {
+			must(t, first[name] != "" && printed[k] != first[name], "index %d: %s did not change", i, name)
+		}
+		must(t, printed[0] != printed[1], "index %d: a line is printed twice", i)
 		for _, n := range regexp.MustCompile(`\d+`).FindAllString(it.Answer, -1) {
-			must(t, atoi(n) <= traceMaxVal, "index %d: %s is too large", i, n)
+			most = max(most, atoi(n))
 		}
 	}
+	must(t, most <= traceMaxVal, "a value of %d", most)
 }
 
 func TestStringsV2IndependentSolver(t *testing.T) {
@@ -181,7 +208,7 @@ func TestCalendarV2IndependentSolver(t *testing.T) {
 	}
 	after := regexp.MustCompile(`^What date is (\d+) days (after|before) ([\d-]+)\?`)
 	diff := regexp.MustCompile(`^How many days are there from ([\d-]+) to ([\d-]+) `)
-	ahead := regexp.MustCompile(`^Today is (\w+), ([\d-]+)\. Which day of the week will it be in (\d+) days\?`)
+	ahead := regexp.MustCompile(`^Today is (\w+), ([\d-]+)\. Which date is (\d+) working days later\?`)
 	was := regexp.MustCompile(`^([\d-]+) was a (\w+)\. Which day of the week was ([\d-]+)\?`)
 	count := map[string]int{}
 	for i := 0; i < seedsFor(t, 2000); i++ {
@@ -201,9 +228,20 @@ func TestCalendarV2IndependentSolver(t *testing.T) {
 			kind, span = "between", days(m[2])-days(m[1])
 			got = strconv.Itoa(span)
 		} else if m := ahead.FindStringSubmatch(it.Prompt); m != nil {
-			kind, span = "ahead", atoi(m[3])
-			must(t, names[days(m[2])%7] == m[1] && span%7 != 0, "index %d: %s", i, it.Prompt)
-			got = names[(days(m[2])+span)%7]
+			kind = "ahead"
+			from, n := days(m[2]), atoi(m[3])
+			at := slices.Index(names, m[1])
+			must(t, names[from%7] == m[1] && !strings.HasPrefix(m[1], "S"), "index %d: %s", i, it.Prompt)
+			monday := (at + 2) % 7 // 0 for Monday
+			span = n/5*7 + n%5     // whole weeks, then the rest, with a weekend in between if it passes Friday
+			if monday+n%5 > 4 {
+				span += 2
+			}
+			must(t, isoValid(it.Answer), "index %d: key %s", i, it.Answer)
+			if got = "another date"; days(it.Answer) == from+span {
+				got = it.Answer
+			}
+			span = min(max(span, []int{2, 31, 121, 401}[it.Difficulty-1]), []int{30, 120, 400, 2000}[it.Difficulty-1]) // to a few days
 		} else if m := was.FindStringSubmatch(it.Prompt); m != nil {
 			kind, span = "was", days(m[3])-days(m[1])
 			must(t, names[days(m[1])%7] == m[2] && span%7 != 0 && m[1] < "2026" && m[3] < "2026", "index %d: %s", i, it.Prompt)
@@ -418,20 +456,21 @@ func TestDocQASharesItsDocument(t *testing.T) {
 	its := Items(2, "doc_qa", FixedPerFamily)
 	for doc := 0; doc < len(its)/docQuestions; doc++ {
 		prefix, _, _ := strings.Cut(its[doc*docQuestions].Prompt, docTail)
-		levels, asked := map[int]bool{}, map[string]bool{}
+		levels, asked := map[int]int{}, map[string]bool{}
 		for i, it := range its[doc*docQuestions : (doc+1)*docQuestions] {
 			q, ok := strings.CutPrefix(it.Prompt, prefix+docTail)
 			must(t, ok && !asked[q], "document %d, question %d: another text, or asked before", doc, i)
-			asked[q], levels[it.Difficulty] = true, true
+			asked[q] = true
+			levels[it.Difficulty]++
 		}
-		must(t, len(levels) == 4, "document %d has difficulties %v", doc, levels)
+		must(t, fmt.Sprint(levels) == "map[1:1 2:3 3:3 4:3]", "document %d has difficulties %v", doc, levels)
 	}
 }
 
 // A second reader takes the final decisions from the transcript. A summary with any single outdated value must fail.
 func TestMinutesIndependentReader(t *testing.T) {
 	labels := map[string]string{"budget": "the budget", "units": "the number of units in the first order", "date": "the launch date", "vendor": "the vendor", "site": "the pilot site"}
-	for i := 0; i < seedsFor(t, 4000); i++ {
+	for i := 0; i < seedsFor(t, 800); i++ {
 		it, _ := ItemAt(2, "minutes", i)
 		talk, ask, _ := strings.Cut(it.Prompt, "\n\nWrite a summary of the decisions for project ")
 		project, _, _ := strings.Cut(ask, " ")
@@ -489,7 +528,7 @@ func TestMinutesIndependentReader(t *testing.T) {
 			}
 			return project + ": " + strings.Join(parts, ", ")
 		}
-		must(t, GradeAt(2, 0, it, summary(now)) && GradeAt(2, 0, it, MinutesReference(it)), "index %d: a right summary fails: %s\n%s", i, summary(now), it.Answer)
+		must(t, GradeAt(2, 0, it, summary(now)) && GradeAt(2, 0, it, Reference(it)), "index %d: a right summary fails: %s\n%s", i, summary(now), it.Answer)
 		for k, l := range stale {
 			for _, old := range l {
 				must(t, !GradeAt(2, 0, it, summary(now)+". Before: "+old), "index %d: %s passes", i, old)

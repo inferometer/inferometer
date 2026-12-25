@@ -1,123 +1,123 @@
-trace 0 2914788d6732055e59c6d0aa
-trace 1 d3c96adc2bbb091484cdef13
-trace 2 98f5e897bce218fd94eae488
-trace 3 0116c481f01c2f221e65f3bb
-trace 4 59ea627ebf4cec7b26df561f
-trace 5 18281e7c351c38e674ce1654
-trace 6 8d0156ddae00296ba44a4986
-trace 7 2146d0df44893234e355c909
-trace 8 06d81426df37d72e31761028
-trace 9 1c01867f54133054b4cd9a7d
-trace 10 3863f86cd1681dcb073c591c
-trace 11 8695f789ac0913aaf0eafb35
-trace 12 cc32797c1ac53bc1a9871f8d
-trace 13 573825ff9c5ae79aaaaa1ba2
-trace 14 4942206e0564f2b40c869d45
-trace 15 89c90b707c2fcdce53b811a4
-trace 16 b8c0697a5adc5ea55bca9edc
-trace 17 5fcbbace4618788297d3dc4a
-trace 18 40595735da48a2ef77f8a707
-trace 19 cb95898e60c2c4544617c934
-trace 20 239ed6ff0e79b8ba850f6644
-trace 21 cb09ce140a8ae50908592622
-trace 22 95143416242e5a9432813438
-trace 23 c091f654abfd71f24562cf5d
-trace 24 2b0d68af68a1cfbb1517f415
-trace 25 45b9a27b0d2486de0675e3a6
-trace 26 9d061025c9a98d67a09c1fee
-trace 27 3b3ba7a7696a084b85d723c8
-trace 28 718b10a0f3a20b591a6a81a1
-trace 29 f157f39898497d447c1b6b04
-trace 30 c2ce0aec7b458a5e52a1effb
-trace 31 7b1ce9430f13d118317a4be6
-trace 32 ea72b4595457460e5f3b3bd8
-trace 33 33bdc73a36bfb889eea7eaaf
-trace 34 762bfcb61d835122f7bda72e
-trace 35 4e31dd630fd80e4109dac798
-trace 36 559584d120a96a23a4e24219
-trace 37 a848ad3bb486e51fd741451d
-trace 38 47b67ce037f70c7d431c60f9
-trace 39 e19ebf085bb85cd6e946a2b9
-arith_word 0 6e5c5bb07d45b7b75117e14f
-arith_word 1 99d18cf86c69881bc48f798d
-arith_word 2 b14c2e8a67fe8bdd838158fa
-arith_word 3 ecea4f218567f2a89ebfb092
-arith_word 4 5a0c31785cd2983755692c36
-arith_word 5 e3fa0a86c8c38bc7553569aa
-arith_word 6 f2badb386d9ab776e8b45bab
-arith_word 7 7997c49341b81c292bb72d45
-arith_word 8 b361be03674b727499a7c4c8
-arith_word 9 f115952333ee7acec2641292
-arith_word 10 2c7a160e920cd1be8f74a8eb
-arith_word 11 e8348f62bacf8e51c7c14000
-arith_word 12 2fe920f78ae2558d6148405b
-arith_word 13 100c0ee702b79bf4f8c96b77
-arith_word 14 dee46e94f43ab45072e1629f
-arith_word 15 df240fa653590032cbf27732
-arith_word 16 0e1a14b99c298d56003575fb
-arith_word 17 4489947fdd1ae3129257429a
-arith_word 18 c3efa6f6860164a26f1007a0
-arith_word 19 057d1a872eecb86efe5c7485
-arith_word 20 0b0fa32a785a397ef3651200
-arith_word 21 584550d71ec72603175b0141
-arith_word 22 f85f422deae799ec4c6e77e3
-arith_word 23 d6a5bcfd24aed0a080875f6a
-arith_word 24 e254cd9a7b4eb8691eb57a36
-arith_word 25 10551af4a400d5eeab5693f8
-arith_word 26 88b6da456609562e86cebd80
-arith_word 27 82f1436f1e630166f5880f4c
-arith_word 28 493b802af236aecf89c32e42
-arith_word 29 e96df8a6ea8094ce0886a8e7
-arith_word 30 718f092d9ecdc0887f1fdb76
-arith_word 31 22d9085de3aefd3ed0da6670
-arith_word 32 0166bac846e62679b17b1de7
-arith_word 33 710f565985b8c657a311018b
-arith_word 34 18ca77362f7b816bec062b2a
-arith_word 35 127300311f4d3825fe9beecc
-arith_word 36 260c4a208eb0d9ef50efb417
-arith_word 37 dd420d073474ffef747a87fd
-arith_word 38 db53b15e8636ac1eeeb4f22c
-arith_word 39 7f1761321ddb7cc874da5910
-doc_qa 0 6589cd0fb4cdb092d28ee7ec Which badge does Tobin Brandsma carry? -> NB-2295
-doc_qa 1 3e85383bbc838a3e9da66e67 Which badge does the person who runs the Pellimar annex carry? -> JT-2760
-doc_qa 2 de6d48af87935364fd22030c Which badge does the person who runs the place where the Feldrin ledger is stored carry? -> JT-2760
-doc_qa 3 b95efc7045d86741bf81c9a7 Which badge does the person who runs the place where the Tessaly loom is stored carry? -> NB-2295
-doc_qa 4 6d9e52ece64692ee504d6fe7 Which badge does Anselm Lindqvist carry? -> GK-4433
-doc_qa 5 0481a721e35a77336589be7f Which badge does the person who runs the Brenmoor lodge carry? -> GK-4433
-doc_qa 6 a9e7e05b15d591e90c9e7a0c Which badge does the person who runs the place where the Wyndrake lens is stored carry? -> NB-2295
-doc_qa 7 fc35638de00efa4fa4c66d2e What is the total weight in kilograms of all items that are stored in the Ashlund vault? -> 116
-doc_qa 8 63b7b9d914cdb1a7babfa686 How many kilograms does the Wyndrake lens weigh? -> 28
-doc_qa 9 f0e0fab2b133943115f7682c Who runs the place where the Morrowby lens is stored? -> Tobin Brandsma
-doc_qa 10 fed44155f21113a44896e678 Which badge does the person who runs the Tessaly vault carry? -> HW-7072
-doc_qa 11 a83d527d3d2f0f4c0e5b382e What is the total weight in kilograms of all items that are stored in the Corvane annex? -> 44
-doc_qa 12 bd29e4719a4544aa878794d5 Where is the Corvane chart stored? -> the Pellimar lodge
-doc_qa 13 f3e65ba9e5874c670bfcc02f Who runs the place where the Varnholt chart is stored? -> Odile Halloway
-doc_qa 14 b76d6044aaf6454470e17c8a Which badge does the person who runs the place where the Feldrin urn is stored carry? -> VT-6236
-doc_qa 15 5a6b02f1e7c0c27641aae730 What is the total weight in kilograms of all items that are stored in the Ilvane lodge? -> 119
-doc_qa 16 386447c966e425f935f8c79b How many kilograms does the Osterby chart weigh? -> 71
+trace 0 25f045749f46e5ecedc0fddb
+trace 1 3ebad3a5a063ea730def0e65
+trace 2 5b9f007a195a353c5a3209c8
+trace 3 bd72387062bd8010c30bb9bf
+trace 4 6d1c35d0426cdb4c3f16c3f1
+trace 5 6a645e113e7ed0e85f3692d6
+trace 6 7761513883302e43713c97bb
+trace 7 c4cad031f4556e02dd3076bb
+trace 8 b072b7eb9134ec43b0d37f40
+trace 9 ad3c1c0e2883d76371fca38e
+trace 10 646dcdddeff66e6e37d373d4
+trace 11 4c39261e2dea0b83735ec6d3
+trace 12 a438aa55722e73fc9bae3e74
+trace 13 542452da09a7c000f39b62a5
+trace 14 5ddcb30794238a0baa6f10c1
+trace 15 8dca22550655604867bf018e
+trace 16 e3027a61ae6d2b974f0831f4
+trace 17 03a04c248974807deaf72939
+trace 18 027c3bde6dd40fcbd9b19380
+trace 19 64b1c31ac04ee559bb8bc572
+trace 20 a1bd19fe0a1f32db05ce7c57
+trace 21 7aae33ce977999e6a05a0d33
+trace 22 38e85b9e1a1160dafcd5c082
+trace 23 9fc5d73cd614cf608c5cc806
+trace 24 b740b56f682b3f3cdf89960a
+trace 25 c76ee082b50602cd96f23004
+trace 26 65cea91f26b638d03d5a6c02
+trace 27 99268006b1e693ecaeeee20b
+trace 28 ac2a1b9b1ac5d438e6e298cc
+trace 29 acefdce9a581974d44fad070
+trace 30 810e45c80558c8a2fa3d9f5a
+trace 31 bf90ae7c5ff75a0d739f289f
+trace 32 a5fbe69da6541990b9e49f17
+trace 33 9e1ad5a727a6fdde348e6678
+trace 34 24be9b9835c7857986a8ab8a
+trace 35 604ad32d3d1dd90207d8339e
+trace 36 108c319f0d68ac947a644bed
+trace 37 87fab4977c762f06a32af21f
+trace 38 1d98fcd6380a84c2c32dfb59
+trace 39 bf488126f2defd4272b3af36
+arith_word 0 77250472ef0c28e4912d822e
+arith_word 1 3c2e7afbfff9b8307b17c0c3
+arith_word 2 93beee5b70605b2d295885c3
+arith_word 3 0301f4c4d2eb53005c5eca71
+arith_word 4 068c13ceb0ebabf404faa51c
+arith_word 5 207aec60a04566064300e703
+arith_word 6 ad36fff2db6cd9f3aa8241e4
+arith_word 7 d61ee21698d832ab4398c38c
+arith_word 8 07b5c477979cd59e6f9f8eb7
+arith_word 9 a5fdf73feac2a145ae8b3db5
+arith_word 10 26ecb5cd18a412b6f49c26a6
+arith_word 11 74eb6b8405a3160707f5fe6a
+arith_word 12 57b3baf27ef1a4690ee4c01b
+arith_word 13 4c65f315129e4a6aace4d846
+arith_word 14 5970af68ac3d8fdbb1362dec
+arith_word 15 7042ddb468b4d82b7df00bb4
+arith_word 16 ef76105bd3023de73ed37e4e
+arith_word 17 0a8e98904103717cf9c5959d
+arith_word 18 dbc1cf102346d456dcfb7aba
+arith_word 19 a6466edbbb1df905ef9fa7dc
+arith_word 20 a8342e1d65c7060ad996b662
+arith_word 21 4614e7bf1173ff8efd10c636
+arith_word 22 017f9ad1cfd1c2e341423480
+arith_word 23 3006c8de08334e7baab88869
+arith_word 24 aa91a49449e2e43806505f22
+arith_word 25 2d177740f0d353aa8cba296c
+arith_word 26 8cf61e7c80355764bfd4e8d3
+arith_word 27 147bb4cc5d148c9b0cd71d0f
+arith_word 28 a0b69d93d0759390a54adef1
+arith_word 29 c2c163a80e029472d8aab835
+arith_word 30 152267bb40996e380f21f1ff
+arith_word 31 7aa6e3a5afc3941269e35a5d
+arith_word 32 19d7ba3378cec31a485d2ccb
+arith_word 33 e006d80509957500b669c95a
+arith_word 34 eeaca727ac9b1a3195b0ca14
+arith_word 35 6266b07013cfa382e75c87c1
+arith_word 36 73284f2efd68468e1746e299
+arith_word 37 c145bdeabda088ce99d34877
+arith_word 38 4dc673bbf9cdb73b70a0db43
+arith_word 39 ba716d6c79eee106746b8c22
+doc_qa 0 522ad58557e3cebd065130c9 Which badge does Tobin Brandsma carry? -> NB-2295
+doc_qa 1 91dee0bbfa81e61b0f748799 Which badge does the person who runs the Pellimar annex carry? -> JT-2760
+doc_qa 2 ea65c30049a64536b03db8a3 Which badge does the person who runs the place where the Feldrin ledger is stored carry? -> JT-2760
+doc_qa 3 6b5d519a4234a6fa03aeb238 Which badge does the person who runs the place where the Tessaly loom is stored carry? -> NB-2295
+doc_qa 4 ddd8a4c3aac71d975c835e84 Who runs the place where the Morrowby loom is stored? -> Tobin Brandsma
+doc_qa 5 6117011d7dcad7c8e901ac05 Which badge does the person who runs the place where the Wyndrake lens is stored carry? -> NB-2295
+doc_qa 6 b9b52153c22966e890040b2f What is the total weight in kilograms of all items that are stored in the Ashlund vault? -> 116
+doc_qa 7 84d10fabb183efab35106f21 Who runs the place where the Wyndrake lens is stored? -> Tobin Brandsma
+doc_qa 8 d8ec7e839b4e76a12ec82f0a Who runs the place where the Corvane ledger is stored? -> Ilse Ferrand
+doc_qa 9 7926409d0a05d1cac928f80c Which badge does the person who runs the place where the Corvane ledger is stored carry? -> KX-4958
+doc_qa 10 800a354b47f43c7bc7290a96 How many kilograms does the Kestrow ledger weigh? -> 15
+doc_qa 11 e285e086d79d7a74961f3021 Who runs the place where the Osterby seal is stored? -> Radek Brandsma
+doc_qa 12 fed44155f21113a44896e678 Which badge does the person who runs the Tessaly vault carry? -> HW-7072
+doc_qa 13 a83d527d3d2f0f4c0e5b382e What is the total weight in kilograms of all items that are stored in the Corvane annex? -> 44
+doc_qa 14 f3e65ba9e5874c670bfcc02f Who runs the place where the Varnholt chart is stored? -> Odile Halloway
+doc_qa 15 b76d6044aaf6454470e17c8a Which badge does the person who runs the place where the Feldrin urn is stored carry? -> VT-6236
+doc_qa 16 5a6b02f1e7c0c27641aae730 What is the total weight in kilograms of all items that are stored in the Ilvane lodge? -> 119
 doc_qa 17 b9ceda36fc51cc6117064aab Who runs the place where the Sandrik urn is stored? -> Signe Lindqvist
 doc_qa 18 bcd8bad5965837572bdf61f4 Which badge does the person who runs the place where the Brenmoor urn is stored carry? -> KH-7958
 doc_qa 19 21dc9b2d5b240e75a8599647 Which badge does the person who runs the place where the Sandrik seal is stored carry? -> VT-6236
-doc_qa 20 4681ce5da80ee48b3472f064 Where is the Wyndrake seal stored? -> the Halvik depot
-doc_qa 21 ea88f0af4e851a19c916067a Which badge does the person who runs the Tessaly annex carry? -> BS-2939
-doc_qa 22 30c2786a18e7bde72af9221a Which badge does the person who runs the place where the Corvane lens is stored carry? -> JF-0122
-doc_qa 23 ef5170a202365814f84e749c Which badge does the person who runs the place where the Wyndrake seal is stored carry? -> KS-7878
-doc_qa 24 e42d740746591708daf99dac Which badge does Corin Lindqvist carry? -> FC-9719
-doc_qa 25 b388074b2a93f118348d1ae4 Which badge does the person who runs the Osterby vault carry? -> JF-0122
-doc_qa 26 b805c8ba205c5c0ddda6a346 Which badge does the person who runs the Halvik depot carry? -> KS-7878
-doc_qa 27 335b080c5e0cb1c3ef2d4e6b What is the total weight in kilograms of all items that are stored in the Halvik depot? -> 121
-doc_qa 28 437cd3f8697badf5f546aad7 How many kilograms does the Dunmarrow chart weigh? -> 38
-doc_qa 29 950becc866b56f2a3f1625b5 Who runs the place where the Corvane lens is stored? -> Signe Tolliver
-doc_qa 30 0010a03b3f5c0c7f6bb5e826 Which badge does the person who runs the Feldrin annex carry? -> RZ-4008
-doc_qa 31 b763e10da4a3e200bfe5731f Which badge does the person who runs the place where the Halvik seal is stored carry? -> HX-6229
-doc_qa 32 e1d8b9223df5928307edcb25 How many kilograms does the Dunmarrow loom weigh? -> 52
-doc_qa 33 a689b2ebf4a39f4512e8a5ca Who runs the place where the Varnholt ledger is stored? -> Corin Lindqvist
-doc_qa 34 82fb99b5532b7f344989f2e8 Which badge does the person who runs the place where the Corvane chart is stored carry? -> HX-6229
-doc_qa 35 6350ec7b0c9e09f19ad77c6f What is the total weight in kilograms of all items that are stored in the Feldrin annex? -> 133
-doc_qa 36 c7ae9e34b9c3aba8c5da5194 Which badge does Odile Halloway carry? -> XS-8060
-doc_qa 37 2e2299d12c655e34e145125e Who runs the place where the Dunmarrow urn is stored? -> Corin Lindqvist
-doc_qa 38 0585a7f0f4ca2022b027de4b Who runs the place where the Halvik seal is stored? -> Corin Lindqvist
-doc_qa 39 e05c0b6db424f726d62f4ae5 What is the total weight in kilograms of all items that are stored in the Sandrik depot? -> 198
+doc_qa 20 6893c4922dc7373ea30dca25 Where is the Wyndrake seal stored? -> the Halvik depot
+doc_qa 21 09e34911ceeb211ce2bfd2c7 Which badge does the person who runs the Tessaly annex carry? -> BS-2939
+doc_qa 22 743e74da26b8193b973c6af4 Which badge does the person who runs the place where the Corvane lens is stored carry? -> JF-0122
+doc_qa 23 6cd9f6aa0d97e0d247d5370d Which badge does the person who runs the place where the Wyndrake seal is stored carry? -> KS-7878
+doc_qa 24 2e3a3ca5ca672ad377108039 Which badge does the person who runs the Osterby vault carry? -> JF-0122
+doc_qa 25 1a619781448cd64dd9ffa9b1 Which badge does the person who runs the Halvik depot carry? -> KS-7878
+doc_qa 26 b3a932d354e520ad4552019f What is the total weight in kilograms of all items that are stored in the Halvik depot? -> 121
+doc_qa 27 96f07cff1fa3d9f067d739d6 Who runs the place where the Dunmarrow chart is stored? -> Signe Ferrand
+doc_qa 28 d278fef1080faccf948e54cb Which badge does the person who runs the place where the Feldrin chart is stored carry? -> CR-5529
+doc_qa 29 fb3d3fd7ada682d98c5c1a28 What is the total weight in kilograms of all items that are stored in the Tessaly annex? -> 96
+doc_qa 30 9870868ef06a80a7a6f0ba5f Which badge does Corin Lindqvist carry? -> HX-6229
+doc_qa 31 d0b9a2f4eb4cbef6d4cd2ff2 Which badge does the person who runs the Wyndrake annex carry? -> XS-8060
+doc_qa 32 5288d24af37681398fe500e1 Who runs the place where the Ashlund lens is stored? -> Tobin Zamora
+doc_qa 33 7890e4b9cdb92c61ef150ad0 Which badge does the person who runs the place where the Wyndrake urn is stored carry? -> RZ-4008
+doc_qa 34 c0b42ae43c6018d2ca56cfa6 Who runs the place where the Brenmoor urn is stored? -> Radek Tolliver
+doc_qa 35 2beccf772ffa77f3a037a652 Which badge does the person who runs the Sandrik depot carry? -> TS-9863
+doc_qa 36 cc9faf38e7f1229f6f7da198 Which badge does the person who runs the place where the Halvik seal is stored carry? -> HX-6229
+doc_qa 37 3f862f9dde6ada4ae466c285 Who runs the place where the Ilvane chart is stored? -> Corin Lindqvist
+doc_qa 38 3cc9c26caf4a9c5da75c9d27 Which badge does the person who runs the place where the Corvane chart is stored carry? -> HX-6229
+doc_qa 39 3cdff770f68ba5f5af859d7a What is the total weight in kilograms of all items that are stored in the Feldrin annex? -> 133
 constraints 0 412c2e9a3c1d3615af0c52e9
 constraints 1 72a95601049f5a4af3591b10
 constraints 2 baa9d3d3134e85e44fe71aeb
@@ -250,10 +250,10 @@ calendar 8 ab2be6878fa132ca26264460
 calendar 9 c5c3a8138722479dabec166e
 calendar 10 0ebdcd869c651f4364b153e9
 calendar 11 334f6edd3985e84de7ac7df0
-calendar 12 0d1c794d3b0685f59cce3896
-calendar 13 f037243b43af22b9588bcaff
-calendar 14 789bb56884bb9e053df6a548
-calendar 15 7023b6ba33e88082a95e1fb7
+calendar 12 84700fc20c58482ff47ade77
+calendar 13 f5cd3022ec85f545e3e307ed
+calendar 14 4c6a89c35f5f7f8c26c1a3fc
+calendar 15 1de06afb644c12a07a41222d
 calendar 16 670a403fb6bef55b60f7d44b
 calendar 17 185985949a7227c889619ab9
 calendar 18 2a0c734d92fd25e4ab4c0f2a
@@ -270,10 +270,10 @@ calendar 28 1c63eaa2154f2a70e74ca2c0
 calendar 29 04e4d6bdd2b8c241e007486f
 calendar 30 e8af254a0fc48424bdfa892b
 calendar 31 3863aac8d679d1ce7cb161af
-calendar 32 98b37e099e6e0dc590b72ce2
-calendar 33 2a2c300a0449d2391a676c0b
-calendar 34 ea68ae40f0c67bf43f074268
-calendar 35 c18d4b3470d002740195e9bc
+calendar 32 1d087da5c75ff8ad6e1168f7
+calendar 33 f1a06d567e49be6f2da098fe
+calendar 34 84ca4e4a409468f976356f5a
+calendar 35 c8f95094887cb127e14fadb3
 calendar 36 3da9d69d58a8c3f975f9347b
 calendar 37 a373b3c799b26fe49ea481b8
 calendar 38 6073ebb4a3437b14a16096ad

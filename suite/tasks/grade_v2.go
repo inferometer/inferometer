@@ -161,7 +161,7 @@ func traceAnswer(s string) string {
 	if i := strings.IndexByte(s, '['); i > 0 {
 		s = strings.NewReplacer(",", "|", ";", "|").Replace(s[:i]) + s[i:]
 	}
-	return strings.ReplaceAll(normalizeTrace(s), "||", "|")
+	return strings.NewReplacer("||", "|", "],[", "]|[").Replace(normalizeTrace(s))
 }
 
 var (

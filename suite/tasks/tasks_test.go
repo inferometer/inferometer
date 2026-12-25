@@ -23,10 +23,8 @@ func fuzzN() int {
 // reference returns a model-like reply that should grade as correct.
 func reference(it Item) string {
 	switch it.Family {
-	case "constraints":
-		return ConstraintsReference(it)
-	case "minutes":
-		return MinutesReference(it)
+	case "constraints", "minutes":
+		return Reference(it)
 	case "json_fill":
 		return "Here is the object:\n```json\n" + it.Answer + "\n```\nFinal answer: " + it.Answer
 	}

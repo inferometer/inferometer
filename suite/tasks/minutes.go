@@ -178,8 +178,8 @@ func minutesV2(seed uint64, index int) Item {
 	return Item{Prompt: prompt, Answer: encodeRules(append(rules, bad...))}
 }
 
-// MinutesReference is a summary that states the final decisions of a minutes item, for tests and examples.
-func MinutesReference(it Item) string {
+// minutesReference is a summary that states the final decisions of a minutes item.
+func minutesReference(it Item) string {
 	var parts []string
 	for _, r := range decodeRules(it.Answer) {
 		v := mmText(r.kind, r.param)

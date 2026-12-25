@@ -81,7 +81,7 @@ func SeedFor(suiteMajor int, family string, index int) uint64 {
 	return h
 }
 
-// DifficultyFor is the difficulty (1..4) used for item index i.
+// DifficultyFor is the difficulty (1..4) used for item index i, in every family but doc_qa (docLevels).
 func DifficultyFor(index int) int { return 1 + index%4 }
 
 // Items generates n items (indexes 0..n-1) of a family for a suite major version.
@@ -112,6 +112,17 @@ func Grade(item Item, output string) bool {
 		return false
 	}
 	return f.Grade(item, output)
+}
+
+// Reference is a reply to the item that passes, for tests, examples and demo data.
+func Reference(it Item) string {
+	switch it.Family {
+	case "constraints":
+		return ConstraintsReference(it)
+	case "minutes":
+		return minutesReference(it)
+	}
+	return "Final answer: " + it.Answer
 }
 
 // GradeAt grades for a specific suite version. Whitespace-insensitive trace grading starts at suite 1.9;
@@ -414,6 +425,9 @@ func ItemAt(suiteMajor int, family string, index int) (Item, bool) {
 			return v.(Item), true
 		}
 		it = gen(SeedFor(suiteMajor, family, index), index)
+		if family == "doc_qa" {
+			d = docLevels[index%docQuestions]
+		}
 		it.Family, it.Index, it.Difficulty, it.MaxTokens = family, index, d, maxTokensV2[family]
 		if index < FixedPerFamily && suiteMajor == 2 {
 			fixedV2.Store(ref, it)

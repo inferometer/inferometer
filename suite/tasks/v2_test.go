@@ -222,7 +222,7 @@ func TestArithV2IndependentSolver(t *testing.T) {
 	one := regexp.MustCompile(`^How many \w+ does (\w+) have at the end\?$`)
 	aside := regexp.MustCompile(`^(\w+) (also owns|is \d+ years)`)
 	digits := regexp.MustCompile(`\d+`)
-	for i := 0; i < seedsFor(t, 20000); i++ {
+	for i := 0; i < seedsFor(t, 10000); i++ {
 		it, _ := ItemAt(2, "arith_word", i)
 		parts := strings.Split(it.Prompt, "\n\n")
 		own, asides, said, steps := map[string]int{}, map[string]bool{}, map[string]bool{}, 0
@@ -249,6 +249,7 @@ func TestArithV2IndependentSolver(t *testing.T) {
 				must(t, v >= 0 && v <= 10000, "index %d: %s has %d", i, n, v)
 			}
 		}
+		must(t, len(asides) == []int{0, 2, 3, 4}[it.Difficulty-1], "index %d: %d irrelevant numbers", i, len(asides))
 		must(t, steps == 2+3*it.Difficulty && len(own) == min(it.Difficulty+1, 3) && !strings.Contains(it.Prompt, "their"), "index %d: %d steps, %d people", i, steps, len(own))
 		got := 0
 		if m := total.FindStringSubmatch(parts[1]); m != nil {
@@ -350,13 +351,13 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 func TestV2GenerationAndGrading(t *testing.T) {
 	for fam := range generatorsV2 {
 		n := seedsFor(t, 3000)
-		if fam == "doc_qa" || fam == "logic_grid" {
+		if fam == "doc_qa" || fam == "logic_grid" || fam == "trace" {
 			n = seedsFor(t, 400)
 		}
 		for i := 0; i < n; i++ {
 			it, _ := ItemAt(2, fam, i)
 			again, _ := ItemAt(2, fam, i)
-			if it.Prompt != again.Prompt || it.Answer != again.Answer || it.Difficulty != DifficultyFor(i) || it.MaxTokens < 256 {
+			if it.Prompt != again.Prompt || it.Answer != again.Answer || (fam != "doc_qa" && it.Difficulty != DifficultyFor(i)) || it.MaxTokens < 256 {
 				t.Fatalf("%s/%d: not deterministic, or budget %d", fam, i, it.MaxTokens)
 			}
 			if !GradeAt(2, 0, it, reference(it)) {

@@ -22,6 +22,10 @@ import (
 // docQuestions is the number of questions per document.
 const docQuestions = 10
 
+// docLevels is the difficulty of each question of a document. Difficulty 1, one fact, was right for every model in the
+// earlier key lookup, so each document asks it only once.
+var docLevels = [docQuestions]int{1, 2, 3, 4, 2, 3, 4, 2, 3, 4}
+
 // docTokens is the size of the documents in tokens (chars/4). The set of facts has the same size in all of them.
 var docTokens = []int{2048, 4096, 8192, 12288}
 
@@ -280,7 +284,7 @@ func newDocument(doc int) document {
 		w := newDocWorld(r)
 		out, used, full := document{}, map[string]bool{}, true
 		for i := 0; i < docQuestions && full; i++ {
-			out.q[i], out.answers[i], full = w.question(r, DifficultyFor(doc*docQuestions+i), used)
+			out.q[i], out.answers[i], full = w.question(r, docLevels[i], used)
 		}
 		if !full {
 			continue // a rare world, for example without a place that fits a sum
@@ -293,8 +297,10 @@ func newDocument(doc int) document {
 		prose := docProse()
 		var body []string
 		for at := r.Intn(len(prose)); chars > 0; at++ {
-			body = append(body, prose[at%len(prose)])
-			chars -= len(prose[at%len(prose)]) + 2
+			if block := prose[at%len(prose)]; len(block) <= chars+200 {
+				body = append(body, block)
+				chars -= len(block) + 2
+			}
 		}
 		// A note stands behind a block; blocks get more than one note only when there are fewer blocks than notes.
 		behind := make([]int, len(notes))
