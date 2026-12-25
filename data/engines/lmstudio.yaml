@@ -14,18 +14,21 @@ binaries: ["lms", "load", "server", "start", "get", "unload"]
 positional_model: true
 bool_style: "CLI: --gpu takes off|max|0-1 ratio; most settings are GUI-only"
 flag_map:
+  "--speculative-draft-model": "draft_model"
   "--gpu": "gpu_layers"
   "--context-length": "ctx_size"
   "-c": "ctx_size"
   "--identifier": "identifier"
   "--ttl": "ttl"
 negations: {}
-fixed: {}
-value_types: {gpu_layers: "string", ctx_size: "int", identifier: "string", ttl: "int"}
+fixed: {"--speculative-draft-mtp": "mtp=true"}
+value_types: {gpu_layers: "string", ctx_size: "int", identifier: "string", ttl: "int", draft_model: "path", mtp: "bool"}
 repeatable: []
 ignore: ["--port", "--host"]
 env_map: {}
-implies: {}
+implies: {draft_model: "spec_decoding", mtp: "spec_decoding"}
+# The app has its own switch for a draft model, and its REST API does not document any draft field.
+drafting: {default: "depends", source: "lmstudio-ai/lms 9be2c69 src/subcommands/load.ts; lmstudio.ai/docs/app/advanced/speculative-decoding"}
 
 # Declarative client profile (see README.md "api:").
 api:

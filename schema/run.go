@@ -401,12 +401,15 @@ type EngineInfo struct {
 	// Empty means every detected GPU, the historical assumption; set it when a multi-GPU machine runs a
 	// single-card engine, so the run is not grouped with (or given the summed VRAM of) cards it never touched.
 	// Additive metadata: it does not change schema_version or suite_version.
-	GPUsUsed         []int          `json:"gpus_used,omitempty"`
-	LaunchCmdRaw     string         `json:"launch_cmd_raw,omitempty"`
-	Flags            map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
-	FlagsExtra       map[string]any `json:"flags_extra,omitempty"` // unknown flags
-	SpecDecoding     bool           `json:"spec_decoding"`
-	LogprobSemantics string         `json:"logprob_semantics,omitempty"` // raw | post_sampling | unknown
+	GPUsUsed     []int          `json:"gpus_used,omitempty"`
+	LaunchCmdRaw string         `json:"launch_cmd_raw,omitempty"`
+	Flags        map[string]any `json:"flags,omitempty"`       // canonical keys (SPEC §2.4)
+	FlagsExtra   map[string]any `json:"flags_extra,omitempty"` // unknown flags
+	SpecDecoding bool           `json:"spec_decoding"`
+	// Drafting is how the client knows whether the engine drafted. Readers must not use it in place of SpecDecoding, which
+	// is the answer; package suite/drafting has the one rule that turns evidence into that answer.
+	Drafting         *Drafting `json:"drafting,omitempty"`
+	LogprobSemantics string    `json:"logprob_semantics,omitempty"` // raw | post_sampling | unknown
 	// Runtimes the engine itself uses (vs Hardware.Runtimes = what the system/driver supports), e.g.
 	// cuda_runtime "12.9.79", cublas "12.9.1.4", hip "6.4.1". From --engine-runtime or opt-in process inspection.
 	Runtimes map[string]string `json:"runtimes,omitempty"`
@@ -422,6 +425,44 @@ type EngineInfo struct {
 	// SourceDirty: the build tree had uncommitted changes (only known when auto-detected).
 	SourceDirty bool `json:"source_dirty,omitempty"`
 }
+
+// Drafting is the evidence about speculative decoding in one run.
+type Drafting struct {
+	State string `json:"state"`        // on | off | unknown
+	By    string `json:"by,omitempty"` // counts | engine | command, what settled it; empty when unknown
+	// Reported is what the engine's own API or /benchinfo says; absent when it says nothing.
+	Reported *bool `json:"reported,omitempty"`
+	// Counts adds up the draft counts of every reply that had them, also when they are 0; absent when none had.
+	Counts *DraftCounts `json:"counts,omitempty"`
+	// Suspected is set when drafting is not known and the decode speed followed the kind of text, as it does with
+	// drafting. It is a hint for readers and never makes a run count as drafting.
+	Suspected *DraftingSuspicion `json:"suspected,omitempty"`
+}
+
+// DraftingSuspicion is what was seen: the same direction of speeds in the task answers and in the fixed test.
+type DraftingSuspicion struct {
+	Tasks SpeedGap `json:"tasks"` // fastest and slowest task family, at the same number of replies at once
+	Texts SpeedGap `json:"texts"` // fastest and slowest kind of text in the fixed test
+}
+
+// SpeedGap is the decode speed, in tokens per second, of the fastest and the slowest kind of text.
+type SpeedGap struct {
+	Fast   string  `json:"fast"`
+	FastTG float64 `json:"fast_tg"`
+	Slow   string  `json:"slow"`
+	SlowTG float64 `json:"slow_tg"`
+}
+
+// Values of Drafting.State and Drafting.By.
+const (
+	DraftingOn      = "on"
+	DraftingOff     = "off"
+	DraftingUnknown = "unknown"
+
+	DraftingByCounts  = "counts"  // the engine counted drafted tokens in its replies
+	DraftingByEngine  = "engine"  // its API or /benchinfo says so
+	DraftingByCommand = "command" // its launch command, together with what the engine does by default
+)
 
 // Values of EngineInfo.BackendSource.
 const (

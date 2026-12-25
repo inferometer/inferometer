@@ -14,6 +14,11 @@ binaries: []
 positional_model: false
 bool_style: ""
 flag_map:
+  "--drafting": "spec_type"
+  "--draft": "spec_method"
+  "--draft-model": "draft_model"
+  "--dflash2": "draft_model"
+  "--lookup": "lookup"
   "--prompt-cache": "prompt_cache"
   "--conversation-cache-slots": "conversation_cache_slots"
   "--max-context": "ctx_size"
@@ -43,13 +48,15 @@ flag_map:
   "--ple-io": "ngram_table_io"
   "--tune": "launcher_tune"
   "--set": "launcher_override"
-negations: {}
+negations: {"--no-draft": "spec_decoding"}
 fixed: {}
-value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int", model_file: "path", kv_cache_type: "string", threads: "int", vram_reserve_mib: "int", expert_profile: "path", prompt_cache_every: "int", conversation_cache_mib: "string", conversation_cache_min_free_mib: "int", layer_split: "string", parallel: "int", vision: "bool", mmproj: "path", mtp: "path", draft_max: "int", draft_p_min: "float", suffix_draft: "int", prefill_chunk: "string", expert_cache: "string", mmap_experts: "bool", resident_budget_gib: "int", ngram_table: "string", ngram_table_io: "string", launcher_tune: "string", launcher_override: "string"}
+value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int", model_file: "path", kv_cache_type: "string", threads: "int", vram_reserve_mib: "int", expert_profile: "path", prompt_cache_every: "int", conversation_cache_mib: "string", conversation_cache_min_free_mib: "int", layer_split: "string", parallel: "int", vision: "bool", mmproj: "path", mtp: "path", draft_max: "int", draft_p_min: "float", suffix_draft: "int", prefill_chunk: "string", expert_cache: "string", mmap_experts: "bool", resident_budget_gib: "int", ngram_table: "string", ngram_table_io: "string", launcher_tune: "string", launcher_override: "string", spec_type: "string", spec_method: "string", draft_model: "path", lookup: "int", spec_decoding: "bool"}
 repeatable: ["launcher_override"]
 ignore: ["--port"]
-env_map: {}
-implies: {draft_max: "spec_decoding", mtp: "spec_decoding"}   # --spec N is the draft length, and it needs a draft head
+env_map: {"DRAFTING": "spec_type", "MTP": "mtp", "DRAFT_TOKENS": "draft_max"}
+implies: {draft_max: "spec_decoding", mtp: "spec_decoding", spec_type: "spec_decoding", spec_method: "spec_decoding", draft_model: "spec_decoding", lookup: "spec_decoding"}
+# The server starts the model's draft layer by itself ("drafting": auto); the engine alone drafts only with --spec.
+drafting: {default: "depends", off_when: [[draft_max]], source: "Niko1221/Strata 64056e7 terminal/strata_control/drafting.py, terminal/serve/server.py, engine/src/program/generate.cpp"}
 
 api:
   detected_by: "GET /health service"
@@ -64,11 +71,13 @@ api:
       - {name: health, get: /health, required: true}
       - {name: metrics, get: /metrics}   # engine{version,context,max_context,batch_slots,model}, totals{drafts_offered,drafts_accepted}, hardware{gpu_util,gpu_mem_used,gpu_power,pcie...}
     fields:
+      spec_decoding: 
+        - {from: metrics, path: engine.drafting, map: [{match: '(?i)^(mtp|dflash2|dspark|dfly)$', value: "on"}]}   # "off" leaves out repeats of earlier text
+        - {from: metrics, path: totals.drafts_offered, gt: 0}
       version: [{from: metrics, path: engine.version}, {from: metrics, path: engine.engine}]
       n_ctx: [{from: metrics, path: engine.context}, {from: health, path: max_context}]
       slots: [{from: metrics, path: engine.batch_slots, min: 1}]   # batch_slots 0 means a single sequence
       served_ids: [{from: health, path: model}]
-      spec_decoding: [{from: metrics, path: totals.drafts_offered, gt: 0}]   # MTP drafts
       # q4_lite builds report their compute backend (cuda, hip, ...); older builds omit it.
       backend: [{from: metrics, path: engine.backend}]
   endpoints:

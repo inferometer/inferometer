@@ -132,6 +132,16 @@ func (c *Catalog) Validate() error {
 		if e.Install != nil {
 			add("%s: install must be null for now", w)
 		}
+		if d := e.Drafting; d.Default != "off" && d.Default != "depends" || d.Source == "" {
+			add("%s: drafting needs default off or depends, and a source", w)
+		}
+		for _, set := range e.Drafting.OffWhen {
+			for _, k := range set {
+				if _, ok := e.ValueTypes[k]; !ok {
+					add("%s: drafting off_when key %q has no value type", w, k)
+				}
+			}
+		}
 		if e.API != nil {
 			for _, m := range validateAPI(e.API) {
 				add("%s: api: %s", w, m)

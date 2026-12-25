@@ -62,6 +62,7 @@ repeatable: []
 ignore: ["--host", "--port", "--api-key", "--api-key-file", "--ssl-keyfile", "--ssl-certfile", "--served-model-name", "--chat-template", "--chat-template-file", "--uds", "--allowed-media-domains", "--allowed-local-media-path"]
 env_map: {"VLLM_ATTENTION_BACKEND": "attention_backend"}
 implies: {draft_model: "spec_decoding", speculative_config: "spec_decoding", spec_method: "spec_decoding"}
+drafting: {default: "depends", off_when: [[spec_method]], source: "merlin-engine 0fecc50 README.md, docs/features.md, docs/CHANGELOG.md"}
 
 api:
   detected_by: "GET /version (+merlin)"
@@ -75,7 +76,9 @@ api:
     sources:
       - {name: version, get: /version}
       - {name: models, get: /v1/models, required: true}
+      - {name: metrics, get: /metrics, format: prometheus}
     fields:
+      spec_decoding: [{from: metrics, path: "values.vllm:spec_decode_num_drafts_total", gt: 0}]   # as in vLLM, which it is a fork of
       version:
         - {from: version, path: version}
       commit:

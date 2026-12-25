@@ -16,6 +16,12 @@ binaries: []
 positional_model: false
 bool_style: ""
 flag_map:
+  "--draft-model": "draft_model"
+  "--dflash2": "draft_model"
+  "--dmtp": "mtp"
+  "--drafting": "spec_type"
+  "--draft": "spec_method"
+  "--lookup": "lookup"
   "--prompt-cache": "prompt_cache"
   "--conversation-cache-slots": "conversation_cache_slots"
   "--max-context": "ctx_size"
@@ -47,11 +53,13 @@ flag_map:
 negations:
   "--no-draft": "spec_decoding"
 fixed: {}
-value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int", model_file: "path", kv_cache_type: "string", threads: "int", vram_reserve_mib: "int", expert_profile: "path", prompt_cache_every: "int", conversation_cache_mib: "string", conversation_cache_min_free_mib: "int", layer_split: "string", parallel: "int", vision: "bool", mmproj: "path", mtp: "path", kv_whole: "bool", ram_experts_mib: "int", expert_swaps: "int", expert_gpu: "int", expert_gpu_reserve_mib: "int", pin_workers: "string", attn_requant: "string", loop_bf16: "bool", tail_skip: "int", prompt_int8: "bool", spec_decoding: "bool"}
+value_types: {prompt_cache: "int", conversation_cache_slots: "int", ctx_size: "int", model_file: "path", kv_cache_type: "string", threads: "int", vram_reserve_mib: "int", expert_profile: "path", prompt_cache_every: "int", conversation_cache_mib: "string", conversation_cache_min_free_mib: "int", layer_split: "string", parallel: "int", vision: "bool", mmproj: "path", mtp: "path", kv_whole: "bool", ram_experts_mib: "int", expert_swaps: "int", expert_gpu: "int", expert_gpu_reserve_mib: "int", pin_workers: "string", attn_requant: "string", loop_bf16: "bool", tail_skip: "int", prompt_int8: "bool", spec_decoding: "bool", spec_type: "string", spec_method: "string", draft_model: "path", lookup: "int"}
 repeatable: []
 ignore: ["--port"]
-env_map: {}
-implies: {mtp: "spec_decoding"}
+env_map: {"DRAFTING": "spec_type", "MTP": "mtp"}
+implies: {mtp: "spec_decoding", spec_type: "spec_decoding", spec_method: "spec_decoding", draft_model: "spec_decoding"}
+# Both of its drafters are on by default: the model's draft layer (--no-draft) and repeats of earlier text (--lookup 0).
+drafting: {default: "depends", off_when: [[spec_decoding, lookup]], source: "PolyStrata dc82d36 engine/src/poly/main.cpp (lookup = 3), engine/src/poly/engine.hpp (draft = true)"}
 
 # UNVERIFIED api profile: built from documented facts only (docs/ROADMAP.md Engines), no real responses captured.
 # Every field marked "verify" must be checked against a running server; detect rules are deliberately conservative.
@@ -68,7 +76,11 @@ api:
     sources:
       - {name: health, get: /health}   # verify
       - {name: models, get: /v1/models}
+      - {name: metrics, get: /metrics}   # the same server code as Strata
     fields:
+      spec_decoding: 
+        - {from: metrics, path: engine.drafting, map: [{match: '(?i)^(mtp|dflash2|dspark|dfly)$', value: "on"}]}
+        - {from: metrics, path: totals.drafts_offered, gt: 0}
       served_ids: [{from: models, path: "data[*].id"}]
       n_ctx: [{from: models, path: "data[0].max_model_len"}]   # verify
   endpoints:

@@ -12,6 +12,7 @@ binaries: []
 positional_model: false
 bool_style: ""
 flag_map:
+  "--spec": "draft_max"
   "--cache-ram": "cache_ram"
   "--ctx": "ctx_size"
   "--model": "model_file"
@@ -42,7 +43,9 @@ value_types: {cache_ram: "int", ctx_size: "int", model_file: "path", use_gpu: "b
 repeatable: []
 ignore: ["--addr", "--no-webui", "--usage-log"]
 env_map: {}
-implies: {draft_max: "spec_decoding", draft_model: "spec_decoding", spec_type: "spec_decoding"}   # --mtp N is the draft length
+implies: {draft_max: "spec_decoding", draft_model: "spec_decoding", spec_type: "spec_decoding", mtp: "spec_decoding"}
+# A calibration file next to the model can turn MTP on without --mtp.
+drafting: {default: "depends", off_when: [[draft_max]], source: "RustingStudio/RustingStrata 29d5097 src/main.rs, src/serve.rs"}
 
 # API profile verified against okada-shogo/RustingStrata @ prefill-ring (v1.8.4 fork): /health service "rustingstrata",
 # /props build_info, /api/stats draft_kind/drafts, /metrics strata_* gauges. Original notes kept below.

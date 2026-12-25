@@ -191,6 +191,36 @@ func (v *validator) draft(field string, d *DraftCounts) {
 	}
 }
 
+// drafting checks the evidence about speculative decoding against the answer the run gives.
+func (v *validator) drafting(e *EngineInfo) {
+	d := e.Drafting
+	if d == nil {
+		return
+	}
+	const f = "engine.drafting"
+	if !inStrings([]string{DraftingOn, DraftingOff, DraftingUnknown}, d.State) {
+		v.add(f+".state", "must be on, off or unknown")
+	}
+	if !inStrings([]string{"", DraftingByCounts, DraftingByEngine, DraftingByCommand}, d.By) {
+		v.add(f+".by", "must be counts, engine or command")
+	}
+	if e.SpecDecoding != (d.State == DraftingOn) {
+		v.add(f+".state", "contradicts engine.spec_decoding")
+	}
+	v.draft(f+".counts", d.Counts)
+	if s := d.Suspected; s != nil {
+		if d.State == DraftingOn {
+			v.add(f+".suspected", "only when drafting is not known")
+		}
+		for name, g := range map[string]SpeedGap{"tasks": s.Tasks, "texts": s.Texts} {
+			v.capTextAt(f+".suspected."+name+".fast", g.Fast, 64)
+			v.capTextAt(f+".suspected."+name+".slow", g.Slow, 64)
+			v.num(f+".suspected."+name+".fast_tg", g.FastTG, 0)
+			v.num(f+".suspected."+name+".slow_tg", g.SlowTG, 0)
+		}
+	}
+}
+
 // textSpeed checks the fixed replies per kind of text (BENCHMARK_SPEC §6.7).
 func (v *validator) textSpeed(list []TextSpeed) {
 	seen := map[string]bool{}
@@ -618,6 +648,7 @@ func (r *Run) Validate() error {
 	}
 
 	v.textSpeed(r.TextSpeed)
+	v.drafting(&r.Engine)
 
 	// Tasks
 	if t := r.Tasks; t != nil {

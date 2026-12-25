@@ -109,6 +109,22 @@ type Engine struct {
 	EnvMap map[string]string `yaml:"env_map"` // env var -> canonical key
 	// Implies: if canonical key (left) is present, set key (right) to true.
 	Implies map[string]string `yaml:"implies"`
+	// Drafting says what the engine does when no setting asks for drafting (docs/BENCHMARK_SPEC.md §6.7).
+	Drafting DraftingRule `yaml:"drafting"`
+}
+
+// DraftingRule is what a launch command says about drafting (speculative decoding) beyond the settings in Implies.
+type DraftingRule struct {
+	// Default without any drafting setting. "off": the engine never drafts unasked. "depends": it does when the model,
+	// its pack, a file next to it or a saved setting brings a drafter, so a command without drafting settings proves nothing.
+	Default string `yaml:"default"`
+	// OffWhen: the engine is known not to draft when every key of one of these sets is turned off. For engines whose
+	// default is "depends".
+	OffWhen [][]string `yaml:"off_when"`
+	// HiddenBy lists raw flags that load settings from a file, where drafting can be turned on out of sight.
+	HiddenBy []string `yaml:"hidden_by"`
+	// Source is where in the engine's source or docs this was read: repository, commit, file.
+	Source string `yaml:"source"`
 }
 
 // BaseModel mirrors base_models. Params are in billions.
@@ -378,6 +394,8 @@ type APISource struct {
 	Required    bool       `yaml:"required"`     // failure aborts Probe
 	LivenessKey string     `yaml:"liveness_key"` // body ignored; failure recorded in evidence.raw[key]
 	Select      *APISelect `yaml:"select"`
+	// Format "prometheus": the text metrics become {values: {name: number}, labels: {name: {label: text}}}.
+	Format string `yaml:"format"`
 }
 
 // APIMap rewrites a string by the first matching regex.
@@ -398,6 +416,9 @@ type APIExtract struct {
 	Map         []APIMap `yaml:"map"`      // first matching regex wins; no match = no value
 	Min         *int     `yaml:"min"`      // numbers: clamp up (value counts as found even if 0)
 	Gt          *float64 `yaml:"gt"`       // number -> bool(value > gt)
+	// Definite is for spec_decoding: an empty, zero, null, "none" or false value means that the engine does not draft.
+	// Without it such a value says nothing (a draft counter is also 0 on a server that has not drafted yet).
+	Definite bool `yaml:"definite"`
 }
 
 type APIRawCopy struct {

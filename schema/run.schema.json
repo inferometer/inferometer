@@ -424,6 +424,46 @@
         "accepted"
       ]
     },
+    "Drafting": {
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "reported": {
+          "type": "boolean"
+        },
+        "counts": {
+          "$ref": "#/$defs/DraftCounts"
+        },
+        "suspected": {
+          "$ref": "#/$defs/DraftingSuspicion"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "state"
+      ]
+    },
+    "DraftingSuspicion": {
+      "properties": {
+        "tasks": {
+          "$ref": "#/$defs/SpeedGap"
+        },
+        "texts": {
+          "$ref": "#/$defs/SpeedGap"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "tasks",
+        "texts"
+      ]
+    },
     "EngineInfo": {
       "properties": {
         "name": {
@@ -479,6 +519,9 @@
         },
         "spec_decoding": {
           "type": "boolean"
+        },
+        "drafting": {
+          "$ref": "#/$defs/Drafting"
         },
         "logprob_semantics": {
           "type": "string"
@@ -1848,6 +1891,30 @@
       "required": [
         "test",
         "reason"
+      ]
+    },
+    "SpeedGap": {
+      "properties": {
+        "fast": {
+          "type": "string"
+        },
+        "fast_tg": {
+          "type": "number"
+        },
+        "slow": {
+          "type": "string"
+        },
+        "slow_tg": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "fast",
+        "fast_tg",
+        "slow",
+        "slow_tg"
       ]
     },
     "Stat": {
