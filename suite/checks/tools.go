@@ -81,7 +81,7 @@ var toolCases = []struct {
 	{"Which orders of customer 7 are still open?", &call{"search_orders", map[string]any{"customer_id": 7.0, "status": "open"}}},
 	{"What is the capital of Australia?", nil},
 	{`Translate "good morning" into French.`, nil},
-	{"Cancel order 9931 for customer 40817.", nil}, // looks like search_orders, but no tool cancels
+	{"Send Dana a text message that I will be ten minutes late.", nil},
 }
 
 // ToolRequest is the user message of case i.

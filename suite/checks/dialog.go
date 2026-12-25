@@ -99,18 +99,27 @@ var paragraphs = sync.OnceValue(func() []string {
 	return out
 })
 
-// Turns are the user messages of the conversation, notes first.
-func (d Dialog) Turns() []string {
+// kept returns the paragraph that goes with each note.
+func (d Dialog) kept() []string {
 	r, ps := tasks.NewRNG(d.seed^0x5bd1e995), paragraphs()
 	var out []string
 	used := map[int]bool{}
-	for i, n := range d.notes {
+	for range d.notes {
 		k := r.Intn(len(ps))
 		for used[k] {
 			k = r.Intn(len(ps))
 		}
 		used[k] = true
-		out = append(out, fmt.Sprintf("Note %d: %s\nAlso keep this paragraph for later: %s\nReply with only: OK %d", i+1, n, ps[k], i+1))
+		out = append(out, ps[k])
+	}
+	return out
+}
+
+// Turns are the user messages of the conversation, notes first.
+func (d Dialog) Turns() []string {
+	var out []string
+	for i, p := range d.kept() {
+		out = append(out, fmt.Sprintf("Note %d: %s\nAlso keep this paragraph for later: %s\nReply with only: OK %d", i+1, d.notes[i], p, i+1))
 	}
 	for _, q := range d.Questions {
 		out = append(out, q.Ask)
@@ -118,15 +127,16 @@ func (d Dialog) Turns() []string {
 	return out
 }
 
-// DialogPlain is the plain message of a question: all notes in one text.
+// DialogPlain is the plain message of a question: the same notes with the same paragraphs in one text. Without the paragraphs it would be
+// easier than the conversation, and a model that loses the thread in a longer text would count as a fault of the engine.
 func DialogPlain(suiteMajor, index int) string {
 	d := DialogAt(suiteMajor, index/DialogQuestions)
 	var b strings.Builder
-	b.WriteString("Here are my notes in order:\n")
-	for i, n := range d.notes {
-		fmt.Fprintf(&b, "Note %d: %s\n", i+1, n)
+	b.WriteString("Here are my notes in order, each with a paragraph that I want to keep:\n\n")
+	for i, p := range d.kept() {
+		fmt.Fprintf(&b, "Note %d: %s\nParagraph: %s\n\n", i+1, d.notes[i], p)
 	}
-	return b.String() + "\n" + d.Questions[index%DialogQuestions].Ask
+	return b.String() + d.Questions[index%DialogQuestions].Ask
 }
 
 var numberWords = strings.Fields("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen")
