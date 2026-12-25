@@ -254,6 +254,8 @@ var outputFields = map[string]bool{
 	"fidelity.oracle.text": true, "fidelity.oracle.top_logprobs.t": true, "fidelity.canaries.text": true,
 	"tasks.items.output": true, "tasks.items.forbidden": true, "tasks.items.forbidden_hit": true, "tasks.forbidden_tokens": true,
 	"accuracy.benches.items.answer": true, "accuracy.benches.items.got": true, "accuracy.benches.items.gold": true,
+	"engine_checks.items.reply.text": true, "engine_checks.items.reply.calls.name": true, "engine_checks.items.reply.calls.arguments": true,
+	"engine_checks.items.plain.text": true, "engine_checks.items.plain.calls.name": true, "engine_checks.items.plain.calls.arguments": true,
 	"pelican.svg": true, "pelican.prompt": true,
 }
 

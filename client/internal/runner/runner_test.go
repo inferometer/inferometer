@@ -102,8 +102,8 @@ func TestFastEngine(t *testing.T) {
 	if c8.AggTG <= c1.AggTG {
 		t.Fatalf("aggregate should scale: %v vs %v", c1.AggTG, c8.AggTG)
 	}
-	if len(run.Scenarios) != 4+1 { // 4 run, agent_tools unsupported
-		t.Fatalf("scenarios %d", len(run.Scenarios))
+	if len(run.Scenarios) != 1 || len(run.EngineChecks) != 3 {
+		t.Fatalf("%d scenarios and %d engine checks, want the chat, and three checks", len(run.Scenarios), len(run.EngineChecks))
 	}
 	if run.Engine.NCtx != 262144 {
 		t.Fatal("engine probe")

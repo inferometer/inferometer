@@ -39,18 +39,24 @@ const (
 // from the machine must stay out. TestEveryStringFieldIsRedacted fails when a schema field keeps private data.
 var fieldClasses = map[string]class{
 	// Model output and grading inputs.
-	"fidelity.oracle.text":           classOutput,
-	"fidelity.oracle.top_logprobs.t": classOutput,
-	"fidelity.canaries.text":         classOutput,
-	"tasks.items.output":             classOutput,
-	"tasks.items.forbidden":          classOutput,
-	"tasks.items.forbidden_hit":      classOutput,
-	"tasks.forbidden_tokens":         classOutput,
-	"accuracy.benches.items.answer":  classOutput,
-	"accuracy.benches.items.got":     classOutput,
-	"accuracy.benches.items.gold":    classOutput,
-	"pelican.svg":                    classOutput,
-	"pelican.prompt":                 classOutput, // validated against the fixed prompt
+	"fidelity.oracle.text":                      classOutput,
+	"fidelity.oracle.top_logprobs.t":            classOutput,
+	"fidelity.canaries.text":                    classOutput,
+	"tasks.items.output":                        classOutput,
+	"tasks.items.forbidden":                     classOutput,
+	"tasks.items.forbidden_hit":                 classOutput,
+	"tasks.forbidden_tokens":                    classOutput,
+	"accuracy.benches.items.answer":             classOutput,
+	"accuracy.benches.items.got":                classOutput,
+	"accuracy.benches.items.gold":               classOutput,
+	"engine_checks.items.reply.text":            classOutput,
+	"engine_checks.items.reply.calls.name":      classOutput,
+	"engine_checks.items.reply.calls.arguments": classOutput,
+	"engine_checks.items.plain.text":            classOutput,
+	"engine_checks.items.plain.calls.name":      classOutput,
+	"engine_checks.items.plain.calls.arguments": classOutput,
+	"pelican.svg":                               classOutput,
+	"pelican.prompt":                            classOutput, // validated against the fixed prompt
 
 	// Enums, ids, hashes, timestamps.
 	"suite_version": classToken, "session_id": classToken, "mode": classToken, "profile": classToken,
@@ -72,7 +78,9 @@ var fieldClasses = map[string]class{
 	"depth_plan.decision": classToken, "depth_plan.reason": classToken,
 	"text_speed.kind": classToken, "text_speed.timing_source": classToken, "text_speed.skipped": classToken,
 	"text_speed.contamination_check": classToken,
-	"scenarios.id":                   classToken, "scenarios.skipped": classToken, "skips.test": classToken, "skips.reason": classToken,
+	"engine_checks.id":               classToken, "engine_checks.skipped": classToken,
+	"engine_checks.items.reply.error": classToken, "engine_checks.items.plain.error": classToken,
+	"scenarios.id": classToken, "scenarios.skipped": classToken, "skips.test": classToken, "skips.reason": classToken,
 	"fidelity.oracle.prompt_id": classToken, "fidelity.oracle.mode": classToken, "fidelity.oracle.sha256": classToken,
 	"fidelity.canaries.sha256": classToken, "fidelity.reference.pack": classToken, "fidelity.reference.method": classToken,
 	"tasks.items.family": classToken, "tasks.items.error_kind": classToken, "tasks.items.answer_channel": classToken,
@@ -468,6 +476,15 @@ func repair(r *schema.Run) {
 			cut := false
 			ti.Output, cut = schema.CapTaskOutput(r.SuiteVersion, ti.Output)
 			ti.Clipped = ti.Clipped || cut && schema.TaskOutputLimit(r.SuiteVersion) == schema.MaxTaskOutputBytes
+		}
+	}
+	for i := range r.EngineChecks {
+		for j := range r.EngineChecks[i].Items {
+			it := &r.EngineChecks[i].Items[j]
+			it.Reply.Cap()
+			if it.Plain != nil {
+				it.Plain.Cap()
+			}
 		}
 	}
 	if a := r.Accuracy; a != nil {

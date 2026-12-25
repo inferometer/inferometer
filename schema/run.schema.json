@@ -238,6 +238,65 @@
         "seed"
       ]
     },
+    "CheckCall": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "arguments"
+      ]
+    },
+    "CheckItem": {
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "reply": {
+          "$ref": "#/$defs/CheckReply"
+        },
+        "plain": {
+          "$ref": "#/$defs/CheckReply"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "index",
+        "reply"
+      ]
+    },
+    "CheckReply": {
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/CheckCall"
+          },
+          "type": "array"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "text"
+      ]
+    },
     "ClientInfo": {
       "properties": {
         "version": {
@@ -462,6 +521,29 @@
       "required": [
         "tasks",
         "texts"
+      ]
+    },
+    "EngineCheck": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CheckItem"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "items",
+        "skipped"
       ]
     },
     "EngineInfo": {
@@ -1801,6 +1883,12 @@
         "text_speed": {
           "items": {
             "$ref": "#/$defs/TextSpeed"
+          },
+          "type": "array"
+        },
+        "engine_checks": {
+          "items": {
+            "$ref": "#/$defs/EngineCheck"
           },
           "type": "array"
         },

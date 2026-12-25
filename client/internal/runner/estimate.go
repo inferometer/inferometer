@@ -367,7 +367,7 @@ func (ScenarioPhase) Estimate(e *Env) (PhaseEstimate, bool) {
 	var d time.Duration
 	runnable, _ := scenarioSplit(e)
 	for _, it := range runnable {
-		d += e.Planner.RepCost(it)
+		d += time.Duration(max(1, it.Reps)) * e.Planner.RepCost(it)
 	}
 	return PhaseEstimate{Time: d}, true
 }

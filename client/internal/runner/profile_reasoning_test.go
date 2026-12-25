@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,6 +21,9 @@ type reasoningCapture struct {
 }
 
 func (c *reasoningCapture) Complete(ctx context.Context, r adapters.GenRequest) (adapters.GenResult, error) {
+	if len(r.Messages) > 0 && strings.Contains(r.Messages[0].Content, "Note 1: ") {
+		return c.fakeAdapter.Complete(ctx, r) // the engine checks turn thinking off in every profile (TestChecksAllRight)
+	}
 	c.mu.Lock()
 	if r.DisableThinking {
 		c.off++
