@@ -2,6 +2,8 @@ module github.com/inferometer/inferometer/client
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/inferometer/inferometer/schema v0.0.0
 	github.com/inferometer/inferometer/suite v0.0.0

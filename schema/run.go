@@ -383,9 +383,9 @@ type EngineInfo struct {
 	// does not change schema_version or suite_version.
 	ReleaseDate string `json:"release_date,omitempty"`
 	Backend     string `json:"backend,omitempty"` // cuda, rocm, vulkan, metal, sycl, cpu
-	// BackendSource records how Backend was determined: probe (engine API), libs (ggml-<backend>
-	// libraries next to the serving executable; the default path reads their names, identity and git
-	// stay behind --inspect-process), flag (--engine-backend or the launch command), user (typed in
+	// BackendSource records how Backend was determined: probe (engine API), libs (names of the
+	// ggml-<backend> libraries next to the serving executable, read only with the user's permission or for an
+	// engine that compare started), flag (--engine-backend or the launch command), user (typed in
 	// the confirm step) or manifest (compare: the launched entry's declared backend). Empty when Backend
 	// is empty or the run predates this field.
 	BackendSource string        `json:"backend_source,omitempty"`

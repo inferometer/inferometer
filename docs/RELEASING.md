@@ -44,3 +44,13 @@ workflow only sees bytes that are actually downloadable.
 headers, which live in the `GPUOpen-LibrariesAndSDKs/ADLX` repository, so CI clones that tag instead of
 vendoring proprietary headers or DLLs. The helper loads `amdadlx64.dll` from the installed AMD driver at
 runtime; it never ships that library.
+
+## Website text that changes with the next release
+
+The Download and Privacy pages describe the released client (0.2.5). Change them together with the release after it.
+
+- Privacy, "Uploaded benchmark runs", add: "The client doesn't look at the engine's process, its start command or the files next to it
+  unless you allow it, by answering yes or with `--inspect-process`. If you say no, you can name the backend yourself."
+- Download, next to the run command, add: "If the engine doesn't report its backend, such as CUDA or Vulkan, the client asks whether it
+  may look it up in the engine's process. You can also name it with `--engine-backend`. Without a backend you can still upload the run,
+  but it isn't ranked. With `--yes` the client doesn't ask, so add one of the two flags."

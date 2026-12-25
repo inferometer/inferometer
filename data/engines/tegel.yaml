@@ -1,0 +1,30 @@
+# Tegel (github.com/inferometer/tegel): fork of Basalt for NVIDIA cards from Pascal to Ampere; the code is on branch oldgpu/main.
+# Sources: the public repo (description, serve/handler.py, serve/handler_pages.py) and the commands of recorded runs.
+id: "tegel"
+engine: "tegel"
+name: "Tegel"
+repo_url: "https://github.com/inferometer/tegel"
+core_engine: "basalt"
+relation: "fork"
+backends: ["cuda"]
+formats: ["basalt"]
+probe: {detect: ["GET /benchinfo engine.name"], native_timing: "", tokenize: "", notes: "the program is still called basalt. /health says service basalt and /api/extra/version says KoboldCpp, so only /benchinfo tells Tegel apart"}
+install: null
+binaries: []
+positional_model: false
+bool_style: ""
+flag_map:   # spellings seen in recorded `basalt serve` commands
+  "--model": "model_file"
+  "--max-context": "ctx_size"
+  "--mtp": "mtp"
+  "--gpu": "device"
+  "--gpu-mode": "split_mode"
+negations: {}
+fixed: {}
+value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string"}
+repeatable: []
+ignore: ["--host", "--port", "--alias"]
+env_map: {}
+implies: {}
+
+# No `api:` profile yet: nothing here was checked against a running Tegel server, and a guessed one would change how it is measured.
