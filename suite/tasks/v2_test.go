@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -724,3 +725,58 @@ func TestGoldenV1Full(t *testing.T) {
 
 // Computed from the code of suite 1.10, before the major 2 generators were added.
 const goldenV1Full = "19d7aa69aa551b335fce49acb5dd42cf13645a02e3951743cedc713a64d9affb"
+
+// A model that counts an irrelevant number, or does two neighbouring steps in the wrong order, gets another answer.
+func TestArithV2SlipsMatter(t *testing.T) {
+	aside := regexp.MustCompile(`^(\w+) (?:also owns|is) (\d+)`)
+	question := regexp.MustCompile(`does (\w+) have(?: than (\w+))?`)
+	solve := func(said []string, ask string) (n int, ok bool) {
+		defer func() { ok = recover() == nil && ok }() // a step that cannot happen, such as half of an odd count
+		own := map[string]int{}
+		for _, s := range said {
+			for _, r := range arithRules {
+				if m := r.re.FindStringSubmatch(s); m != nil {
+					r.f(m, own)
+				}
+			}
+		}
+		m := question.FindStringSubmatch(ask)
+		if m == nil {
+			for _, v := range own {
+				n += v
+			}
+			return n, true
+		}
+		return own[m[1]] - own[m[2]], true
+	}
+	for i := 0; i < seedsFor(t, 3000); i++ {
+		it, _ := ItemAt(2, "arith_word", i)
+		parts := strings.Split(it.Prompt, "\n\n")
+		var steps []string
+		misled := it.Difficulty == 1
+		all := strings.Split(strings.TrimSuffix(parts[0], "."), ". ")
+		differs := func(said []string) bool {
+			n, ok := solve(said, parts[1])
+			return !ok || strconv.Itoa(n) != it.Answer
+		}
+		for k, s := range all {
+			m := aside.FindStringSubmatch(s)
+			if m == nil {
+				steps = append(steps, s)
+				continue
+			}
+			counted := slices.Clone(all)
+			counted[k] = m[1] + " buys " + m[2] + " more things"
+			misled = misled || differs(counted)
+		}
+		ordered := 0
+		for k := min(it.Difficulty+1, 3) + 1; k < len(steps); k++ {
+			swapped := slices.Clone(steps)
+			swapped[k-1], swapped[k] = swapped[k], swapped[k-1]
+			if differs(swapped) {
+				ordered++
+			}
+		}
+		must(t, misled && ordered > it.Difficulty, "index %d: irrelevant numbers matter: %v, the order matters in %d places\n%s", i, misled, ordered, it.Prompt)
+	}
+}

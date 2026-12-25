@@ -308,7 +308,7 @@ const (
 	awKinds
 )
 
-// awApply returns the counts after a step. ok is false when the step cannot happen with these counts.
+// awApply returns the counts after a step. ok is false when the step asks for a part that is not a whole number.
 func awApply(cur []int, s awStep) (next []int, ok bool) {
 	next = append([]int(nil), cur...)
 	switch s.kind {
@@ -324,7 +324,7 @@ func awApply(cur []int, s awStep) (next []int, ok bool) {
 		next[s.a] -= s.k
 		next[s.b] += s.k
 	case awShare:
-		if cur[s.a]%s.k != 0 || cur[s.a]/s.k < 3 {
+		if cur[s.a]%s.k != 0 {
 			return nil, false
 		}
 		next[s.a] -= cur[s.a] / s.k
@@ -332,12 +332,18 @@ func awApply(cur []int, s awStep) (next []int, ok bool) {
 	case awSameAs:
 		next[s.a] += cur[s.b]
 	case awSellHalf:
-		if cur[s.a]%2 != 0 || cur[s.a] < 8 {
+		if cur[s.a]%2 != 0 {
 			return nil, false
 		}
 		next[s.a] /= 2
 	}
-	return next, next[s.a] >= 1 && next[s.a] <= 2000 && next[s.b] <= 2000
+	return next, true
+}
+
+// awFits reports whether a step makes sense in a story: nobody runs out or gets too much, and no part is tiny.
+func awFits(cur, next []int, s awStep) bool {
+	small := s.kind == awShare && cur[s.a]/s.k < 3 || s.kind == awSellHalf && cur[s.a] < 8
+	return !small && next[s.a] >= 1 && next[s.a] <= 2000 && next[s.b] <= 2000
 }
 
 func awRun(cur []int, steps []awStep) (end []int, ok bool) {
@@ -419,7 +425,7 @@ func arithV2(seed uint64, index int) Item {
 			}
 			next, ok := awApply(cur, s)
 			text := awSay(s, names, thing)
-			if n := len(steps); !ok || said[text] || n > 0 && steps[n-1].kind == s.kind && steps[n-1].a == s.a && steps[n-1].b == s.b {
+			if n := len(steps); !ok || !awFits(cur, next, s) || said[text] || n > 0 && steps[n-1].kind == s.kind && steps[n-1].a == s.a && steps[n-1].b == s.b {
 				continue
 			}
 			cur, said[text] = next, true
