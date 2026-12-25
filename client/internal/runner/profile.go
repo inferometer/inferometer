@@ -19,12 +19,12 @@ const (
 	P6  = "P6"  // fidelity
 	P7  = "P7"  // tasks
 	P7b = "P7b" // did the speed of the task answers follow the kind of text (right after P7)
-	P8  = "P8"  // qbench distributable accuracy suite (full profile)
+	P8  = "P8"  // the exam: the qbench question set (full profile)
 )
 
 var phaseNames = map[string]string{
 	P0: "detect", P1: "microbench", P2: "warmup", P3: "base perf",
-	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks", P7b: "kinds of text", P8: "qbench",
+	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks", P7b: "kinds of text", P8: "exam",
 }
 
 // ProfileDef is the static definition of a profile (BENCHMARK_SPEC §1).

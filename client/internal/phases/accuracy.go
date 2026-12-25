@@ -92,7 +92,7 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		if b.ID == "humaneval" && !pyAvailable {
 			st.skipped = true
 			env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:humaneval", Reason: skip})
-			msg := "qbench humaneval skipped: " + whyNot
+			msg := "exam: HumanEval skipped: " + whyNot
 			env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 			env.Emit("item", "qbench:humaneval", msg, 0, 0)
 			continue
@@ -116,7 +116,7 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 	}
 	if pythonSkippedCustom > 0 {
 		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:custom:python", Reason: skip})
-		msg := fmt.Sprintf("qbench custom: %d python code tasks have no result: %s", pythonSkippedCustom, whyNot)
+		msg := fmt.Sprintf("exam: %d Python code tasks have no result: %s", pythonSkippedCustom, whyNot)
 		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 		env.Emit("item", "qbench:custom", msg, 0, 0)
 	}
@@ -130,7 +130,7 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		defer mu.Unlock()
 		if !pythonWarned {
 			pythonWarned = true
-			msg := "qbench: python interpreter unavailable while grading " + name + " (item recorded as unsupported)"
+			msg := "exam: no Python found while grading " + name + " (item recorded as unsupported)"
 			env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 			env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:" + name + ":python", Reason: schema.SkipUnsupported})
 		}
@@ -196,7 +196,7 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		b.Summary = summarizeAccuracy(b.Items)
 		out.Benches = append(out.Benches, b)
 	}
-	slog.Info("qbench accuracy finished", "benches", len(out.Benches))
+	slog.Info("exam finished", "benches", len(out.Benches))
 	if err := ctx.Err(); err != nil {
 		return err
 	}

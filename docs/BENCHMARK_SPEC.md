@@ -866,7 +866,9 @@ was not set up for tools (e.g. llama-server without `--jinja`): the structure is
 support (`caps.tools`). Control tokens come from the engine when it exposes the chat template or stop tokens (llama.cpp `/props`,
 Ollama `/api/show`), else the generic list; either way the list is recorded in `tasks.forbidden_tokens`.
 
-### 8.5 P8: QBench distributable accuracy suite (`full` profile, suite 1.10)
+### 8.5 P8: the exam (QBench question set, `full` profile, suite 1.10)
+
+Users see it as the **Exam**. `qbench` stays the name in run files and code.
 
 Purpose: measure external, realistic capability with fixed public benchmark items, graded entirely in the client.
 P8 runs after the existing phases in the `full` profile only (`quick`, `standard` and `reasoning` are unchanged).

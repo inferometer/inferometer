@@ -80,7 +80,7 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 		p("  Tasks:     %s", line)
 	}
 	for _, line := range AccuracyLines(run) {
-		p("  Accuracy:  %s", line)
+		p("  Exam:      %s", line)
 	}
 	if run.Engine.LaunchCmdRaw != "" {
 		p("  Launch:    %s", run.Engine.LaunchCmdRaw)
@@ -324,7 +324,7 @@ func AccuracyLines(run *schema.Run) []string {
 		correct += b.Summary.Correct
 		errs += b.Summary.Errors
 	}
-	out := []string{fmt.Sprintf("%s %s: %d items scored, %d correct, %d harness errors", a.Suite, a.Version, n, correct, errs)}
+	out := []string{fmt.Sprintf("%d questions scored, %d correct, %d errors (%s %s)", n, correct, errs, a.Suite, a.Version)}
 	for _, b := range a.Benches {
 		if b.Skipped != nil {
 			out = append(out, fmt.Sprintf("%s skipped (%s)", b.ID, *b.Skipped))

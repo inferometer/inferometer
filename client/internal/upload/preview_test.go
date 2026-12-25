@@ -136,7 +136,7 @@ func TestAccuracyLines(t *testing.T) {
 	}}
 	got := strings.Join(AccuracyLines(run), "\n")
 	for _, want := range []string{
-		"qbench 1.0: 4 items scored, 3 correct, 2 harness errors",
+		"4 questions scored, 3 correct, 2 errors (qbench 1.0)",
 		"gsm8k 75.0% (3/4), 1 errors",
 		"humaneval skipped (unsupported)",
 		"aime withheld, 1 errors",
@@ -146,8 +146,8 @@ func TestAccuracyLines(t *testing.T) {
 		}
 	}
 	pv := Preview(run, -1)
-	if !strings.Contains(pv, "Accuracy:  qbench 1.0: 4 items scored") {
-		t.Errorf("preview must show the accuracy lines:\n%s", pv)
+	if !strings.Contains(pv, "Exam:      4 questions scored") {
+		t.Errorf("preview must show the exam:\n%s", pv)
 	}
 }
 
