@@ -352,14 +352,17 @@ func scoreReference(ctx context.Context, env *runner.Env, fid *schema.Fidelity, 
 
 // ---------- P7 ----------
 
-type Tasks struct{}
+type Tasks struct {
+	// Set replaces the fixed items (nil = the suite's own). Only client/tools/taskcal sets it.
+	Set []tasks.Item
+}
 
 func (Tasks) ID() string { return "P7" }
 
 // maxPerFamily is the full suite size per family (SPEC §8.3).
 const maxPerFamily = tasks.FixedPerFamily
 
-func (Tasks) Run(ctx context.Context, env *runner.Env) error {
+func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 	// The task suite measures accuracy, not timed speed. Its wall time is paused out of the planner clock and it is
 	// never truncated by the phase budget or the wall-clock cap: every item runs to completion. Only cancellation of
 	// the run itself (user interrupt / outer timeout) stops it.
@@ -379,7 +382,10 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	}
 	out.TemplateChecks = runTemplateChecks(ctx, env, slots, out.ForbiddenTokens, taskTime)
 
-	items := taskItems(env)
+	items := t.Set
+	if items == nil {
+		items = taskItems(env)
+	}
 	meter := env.Meter(len(items), taskTime, slots)
 	results := make([]schema.TaskItem, len(items))
 	ok := make([]bool, len(items))
