@@ -254,6 +254,10 @@ func TextSpeedLines(run *schema.Run) []string {
 			out = append(out, src+": "+strings.Join(parts[src], ", "))
 		}
 	}
+	if d := run.Engine.Drafting; d != nil && d.Suspected != nil {
+		g := d.Suspected.Texts
+		out = append(out, fmt.Sprintf("drafting suspected, not reported: %s %.1f t/s, %s %.1f t/s", g.Fast, g.FastTG, g.Slow, g.SlowTG))
+	}
 	return out
 }
 

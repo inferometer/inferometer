@@ -8,6 +8,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/drafting"
 	"github.com/inferometer/inferometer/suite/textspeed"
 )
 
@@ -46,11 +47,38 @@ func thinks(r adapters.GenResult) bool {
 		strings.HasPrefix(strings.TrimSpace(r.Text), "<think")
 }
 
-// Drafting reports whether the engine is known to draft: it says so, its launch command turns it on, or it has
-// reported draft counts during this run.
-func (e *Env) Drafting() bool {
-	on, _ := e.Run.Engine.Flags["spec_decoding"].(bool)
-	return on || e.Run.Engine.SpecDecoding || (e.busy != nil && e.busy.Drafted())
+// Drafting is what is known about drafting so far, by the rule the server uses too.
+func (e *Env) Drafting() drafting.Answer {
+	ev := drafting.OfEngine(&e.Run.Engine)
+	if e.busy != nil {
+		if c := e.busy.Drafts(); c != nil {
+			ev.Counts = c
+		}
+	}
+	return drafting.Decide(ev)
+}
+
+// settleDrafting writes the answer and its evidence into the run. With ask it first asks the engine again: a server that
+// only counts drafted tokens has nothing to say when it has just started.
+func (e *Env) settleDrafting(ctx context.Context, ask bool) {
+	eng := &e.Run.Engine
+	d := eng.Drafting
+	if d == nil {
+		d = &schema.Drafting{}
+	}
+	if r, ok := e.engine.(adapters.DraftingReporter); ok && ask && ctx.Err() == nil {
+		// A yes is never taken back: the engine drafted at some point of this run.
+		if v := r.ReportsDrafting(ctx); v != nil && (d.Reported == nil || *v) {
+			d.Reported = v
+		}
+	}
+	if e.busy != nil {
+		if c := e.busy.Drafts(); c != nil {
+			d.Counts = c
+		}
+	}
+	eng.Drafting = d
+	drafting.Settle(eng)
 }
 
 // TextSpeedPhase (P3c) times one fixed reply per kind of text, one at a time: always in the full profile, in the others
@@ -59,7 +87,7 @@ type TextSpeedPhase struct{}
 
 func (TextSpeedPhase) ID() string { return P3c }
 
-func textSpeedWanted(e *Env) bool { return e.Profile.Name == schema.ProfileFull || e.Drafting() }
+func textSpeedWanted(e *Env) bool { return e.Profile.Name == schema.ProfileFull || e.Drafting().On() }
 
 // Estimate implements Estimator.
 func (TextSpeedPhase) Estimate(e *Env) (PhaseEstimate, bool) {
@@ -74,6 +102,46 @@ func (TextSpeedPhase) Run(ctx context.Context, e *Env) error {
 	if !textSpeedWanted(e) {
 		return nil
 	}
+	return e.measureTexts(ctx)
+}
+
+// SuspectPhase (P7b) looks at the task answers of an engine that is not known to draft. When some kinds of text were clearly
+// faster than others, it runs the fixed test, unless P3c did, and records a suspicion if that agrees. The run is never
+// counted as drafting because of its speed.
+type SuspectPhase struct{}
+
+func (SuspectPhase) ID() string { return P7b }
+
+// Estimate implements Estimator. The test runs in few runs, so it is not announced.
+func (SuspectPhase) Estimate(*Env) (PhaseEstimate, bool) { return PhaseEstimate{OwnTime: true}, true }
+
+func (SuspectPhase) Run(ctx context.Context, e *Env) error {
+	if a := e.Drafting(); a.On() || a.By == schema.DraftingByEngine || a.By == schema.DraftingByCounts {
+		return nil // settled by the engine itself; a command can leave out a config file or an environment variable
+	}
+	tasks, ok := textspeed.TaskGap(textspeed.Summary(e.Run))
+	if !ok {
+		return nil
+	}
+	if len(e.Run.TextSpeed) == 0 {
+		if err := e.measureTexts(ctx); err != nil {
+			return err
+		}
+	}
+	if e.Drafting().On() { // the test itself brought the proof
+		return nil
+	}
+	if texts, ok := textspeed.TestGap(textspeed.Summary(e.Run)); ok {
+		if e.Run.Engine.Drafting == nil {
+			e.Run.Engine.Drafting = &schema.Drafting{State: schema.DraftingUnknown}
+		}
+		e.Run.Engine.Drafting.Suspected = &schema.DraftingSuspicion{Tasks: tasks, Texts: texts}
+	}
+	return nil
+}
+
+// measureTexts runs the fixed test.
+func (e *Env) measureTexts(ctx context.Context) error {
 	e.Planner.BeginExtra() // on its own time: no other measurement is dropped to make room for it
 	defer e.Planner.EndExtra()
 	prompts := textspeed.Prompts()

@@ -27,7 +27,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P1 Microbench (RAM, VRAM, PCIe) | 0:45 | §3 |
 | P2 Warmup | 0:15 | §6 |
 | P3 Base perf sweep (`pp2048` headline, `pp512`, `tg128`) | 2:30 | §6.3 |
-| P3c Speed by kind of text (only when the engine drafts) | own time, about 770 generated tokens | §6.7 |
+| P3c, P7b Speed by kind of text (only when the engine drafts or seems to) | own time, about 770 generated tokens | §6.7 |
 | P5 Scenarios | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
 | P7 Task suite | 3:30 | §8 |
@@ -449,8 +449,8 @@ A drafting engine (speculative decoding) guesses the next tokens and keeps the r
 text is. JSON is easy to guess, a story is not. `tg128` continues book text and shows one point of that range. Two sources show the rest.
 
 **Fixed test (P3c, `text_speed`).** One prose, one code and one JSON request, each cut at 256 generated tokens, one at a time, right after P3.
-- Always in `full`. In `standard` only when the engine drafts: it says so (`engine.spec_decoding`), its launch command turns drafting on, or it
-  reported draft counts earlier in the run. Those counts also set `engine.spec_decoding`. Never in `quick` or `reasoning`.
+- Always in `full`. In `standard` only when the engine is known to draft (below), or when the task replies make drafting likely
+  (P7b). Never in `quick` or `reasoning`.
 - Same prompts for everyone (`suite/textspeed`), chat template, greedy, thinking off, cache prevented as in §5. The prompts ask for far more than 256 tokens.
   `ignore_eos` is not set: text written past the natural end repeats itself, which a drafter guesses too well.
 - One request per kind, not three. A drafter that learns from earlier output would draft an identical second reply much better. So the repeat
@@ -467,6 +467,26 @@ Each reply records the engine's token count, the time from first to last token o
 - Speed of a family = all its `gen_tokens - 1` over all its `decode_ms`, for the `in_flight` value most of its replies had, from 5 replies on.
   `kv_retrieve` is left out: its prompts have thousands of tokens, which slows decoding whatever the text is.
 - P7 uses every slot of the engine. With `in_flight` above 1 the replies shared the engine: compare the families of that run with each other, not with `tg128`.
+
+**Is the engine drafting?** One rule (`suite/drafting`), used by the client and the server, so a run has one answer everywhere. The
+strongest evidence decides:
+1. *Counts.* A reply with drafted tokens (`draft_n` above 0) proves drafting.
+2. *The engine.* Its API or `/benchinfo` says so. The client asks again after P3 and at the end, because some servers only count drafted
+   tokens and have nothing to report when they start. A "no" counts only where the engine really knows (`definite` in its file), and it
+   overrules the launch command: a draft model that was asked for but not loaded drafts nothing.
+3. *The launch command.* Settings that turn drafting on or off, by the engine's file in `data/engines` (`implies`, `drafting`).
+4. Otherwise *unknown*. An engine that drafts by itself when the model brings a drafter is unknown without a drafting setting, not "off".
+
+"On" sets `engine.spec_decoding`. `engine.drafting` keeps the state, what settled it and the evidence. Speed never decides.
+
+**Suspected drafting (P7b).** After P7, for a run whose drafting the engine itself has not settled: when the fastest task family is at least 1.25
+times as fast as the slowest at the same `in_flight`, the fixed test runs too (unless P3c did). If JSON then is at least 1.25 times as
+fast as prose, `engine.drafting.suspected` records both gaps. The run stays without the drafting label.
+The limit comes from the 702 public runs of 2026-12-25, taking only engines that don't draft by themselves and commands without drafting:
+- Three single replies to the same request differed by 1% in the middle run and by 25% or more in 14 of 237 runs (5.9%). A family averages up to
+  40 replies, so the first condition should fail less often than that. That is inferred: no public run has timed task replies.
+- JSON against book text (`json_constrained` without grammar, `tg128`) was never 1.1 times as fast in 91 runs, so the second condition gave
+  0 false alarms in 91 (95% confidence: under 4%).
 
 **Why 64 tokens.** Drafted tokens arrive in groups, and the first and last group of a short reply weigh a lot. Measured against a fake engine
 of known speed (`client/internal/fakeengine`), worst of five drafting setups with up to 8 drafted tokens per step:

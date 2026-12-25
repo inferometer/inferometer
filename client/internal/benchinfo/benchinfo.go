@@ -426,6 +426,16 @@ func (w *wrapped) HasLoad() bool {
 	return ok
 }
 
+// ReportsDrafting forwards the engine's own answer; the document fills in when the engine gives none.
+func (w *wrapped) ReportsDrafting(ctx context.Context) *bool {
+	if r, ok := w.Adapter.(adapters.DraftingReporter); ok {
+		if v := r.ReportsDrafting(ctx); v != nil && (*v || w.doc.Engine.SpecDecoding == nil) {
+			return v
+		}
+	}
+	return w.doc.Engine.SpecDecoding
+}
+
 // Load forwards the optional load reader.
 func (w *wrapped) Load(ctx context.Context) (adapters.Load, error) {
 	if lr, ok := w.Adapter.(adapters.LoadReader); ok {
@@ -477,8 +487,10 @@ func ApplyEngine(d *Doc, e *schema.EngineInfo) {
 			e.WrapperChain = chain
 		}
 	}
-	if d.Engine.SpecDecoding != nil {
+	// A document that says no does not overrule draft counters that the engine's own API already showed.
+	if d.Engine.SpecDecoding != nil && (*d.Engine.SpecDecoding || !e.SpecDecoding) {
 		e.SpecDecoding = *d.Engine.SpecDecoding
+		e.Drafting = &schema.Drafting{Reported: d.Engine.SpecDecoding}
 	}
 	if s := d.Capabilities.Logprobs.Semantics; s == "raw" || s == "post_sampling" {
 		e.LogprobSemantics = s

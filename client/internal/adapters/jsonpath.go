@@ -52,8 +52,12 @@ func parsePath(p string) []pathTok {
 
 // evalPath returns every value the path resolves to (several with [*]); nil values are dropped.
 func evalPath(root any, p string) []any {
+	return evalTokens(root, parsePath(p))
+}
+
+func evalTokens(root any, toks []pathTok) []any {
 	cur := []any{root}
-	for _, t := range parsePath(p) {
+	for _, t := range toks {
 		var next []any
 		for _, v := range cur {
 			switch {
@@ -167,6 +171,29 @@ func condsHold(root any, cs []data.APICond) bool {
 }
 
 // extractValue evaluates one probe candidate. found=false means "try the next candidate".
+// lookPath returns the first value at a path, also when it is null; ok is false when the path does not exist.
+func lookPath(root any, p string) (any, bool) {
+	toks := parsePath(p)
+	if len(toks) == 0 {
+		return root, true
+	}
+	if last := toks[len(toks)-1]; last.key != "" {
+		for _, parent := range evalTokens(root, toks[:len(toks)-1]) {
+			if m, ok := parent.(map[string]any); ok {
+				if v, ok := m[last.key]; ok {
+					return v, true
+				}
+			}
+		}
+		return nil, false
+	}
+	vals := evalPath(root, p)
+	if len(vals) == 0 {
+		return nil, false
+	}
+	return vals[0], true
+}
+
 func extractValue(srcs map[string]any, e data.APIExtract) (any, bool) {
 	var v any
 	if e.From == "" {

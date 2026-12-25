@@ -18,12 +18,13 @@ const (
 	P5  = "P5"  // scenarios
 	P6  = "P6"  // fidelity
 	P7  = "P7"  // tasks
+	P7b = "P7b" // did the speed of the task answers follow the kind of text (right after P7)
 	P8  = "P8"  // qbench distributable accuracy suite (full profile)
 )
 
 var phaseNames = map[string]string{
 	P0: "detect", P1: "microbench", P2: "warmup", P3: "base perf",
-	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks", P8: "qbench",
+	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "scenarios", P6: "fidelity", P7: "tasks", P7b: "kinds of text", P8: "qbench",
 }
 
 // ProfileDef is the static definition of a profile (BENCHMARK_SPEC §1).
@@ -87,7 +88,7 @@ func Profiles(p schema.Profile) ProfileDef {
 			Name: p, Target: 45 * time.Minute, Cap: 60 * time.Minute,
 			// P8 (qbench accuracy) is untimed and pauses the planner clock; the 60m cap applies to
 			// the timed phases, and P8 runs after them.
-			Phases:  []string{P0, P1, P2, P3, P3c, P5, P6, P7, P3b, P4, P8},
+			Phases:  []string{P0, P1, P2, P3, P3c, P5, P6, P7, P7b, P3b, P4, P8},
 			Budgets: secs(map[string]int{P0: 60, P1: 60, P2: 15, P3: 300, P5: 480, P6: 360, P7: 900, P4: 360, P8: 1800}),
 			Depths:  DeepLevels, RequiredDepths: []int{4096}, LaunchCtx: 135168,
 			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},
@@ -99,7 +100,7 @@ func Profiles(p schema.Profile) ProfileDef {
 			// Risky sweeps last: base perf -> accuracy -> deep context -> concurrency. The planner
 			// reserves P4 up front so earlier phases cannot starve it. P3b has no budget: it runs on its own time,
 			// on top of the cap, for as deep as the server's context goes.
-			Phases:  []string{P0, P1, P2, P3, P3c, P5, P6, P7, P3b, P4},
+			Phases:  []string{P0, P1, P2, P3, P3c, P5, P6, P7, P7b, P3b, P4},
 			Budgets: secs(map[string]int{P0: 45, P1: 45, P2: 15, P3: 150, P5: 120, P6: 120, P7: 210, P4: 90}),
 			Depths:  DeepLevels, RequiredDepths: []int{4096}, LaunchCtx: 36864,
 			Reps:       map[string]int{"base": 3, "d4096": 2, "d16384": 2, "depth": 1},

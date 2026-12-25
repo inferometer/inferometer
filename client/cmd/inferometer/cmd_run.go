@@ -38,6 +38,7 @@ import (
 	"github.com/inferometer/inferometer/data"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/schema/redact"
+	"github.com/inferometer/inferometer/suite/drafting"
 )
 
 // Wiring points that wire.go fills with the real implementations (tests leave them nil).
@@ -614,6 +615,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		inner := schema.WrapperLink{Name: run.Engine.Name, Version: run.Engine.Version}
 		run.Engine.WrapperChain = append([]schema.WrapperLink{{Name: engineName}, inner}, run.Engine.WrapperChain...)
 		run.Engine.Name = engineName
+		drafting.Settle(&run.Engine) // a launch command is read by the engine's own flags
 	}
 	if backend != "" {
 		if b := reconcileBackendForGPU(backend, hw); b != backend {

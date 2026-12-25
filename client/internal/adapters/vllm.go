@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/inferometer/inferometer/data"
+	"github.com/inferometer/inferometer/schema"
 )
 
 type vllm struct {
@@ -96,9 +97,27 @@ func (a *vllm) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 		// vLLM does not expose --max-num-seqs on /v1/models. Some builds publish it (or an equivalent
 		// limit) as a label of a config_info metric; use it when present, otherwise leave slots unknown.
 		ei.Slots = vllmSlots(m)
+		if vllmDrafted(m) {
+			yes := true
+			ei.SpecDecoding, ei.Drafting = true, &schema.Drafting{Reported: &yes}
+		}
 	}
 	a.slots = ei.Slots
 	return ei, mi, nil
+}
+
+// vllmDrafted: vLLM counts its drafts. Zero proves nothing: V0 always had the counters, and a new server has not drafted yet.
+func vllmDrafted(m PromMetrics) bool {
+	return m.Values["vllm:spec_decode_num_drafts_total"] > 0 || m.Values["vllm:spec_decode_num_draft_tokens_total"] > 0
+}
+
+// ReportsDrafting reads the counters again.
+func (a *vllm) ReportsDrafting(ctx context.Context) *bool {
+	if m, err := a.Metrics(ctx); err != nil || !vllmDrafted(m) {
+		return nil
+	}
+	yes := true
+	return &yes
 }
 
 // vllmSlots reads a configured concurrency limit from /metrics labels. No label means unknown (0),

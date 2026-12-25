@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
+	"github.com/inferometer/inferometer/schema"
 )
 
 // busyAdapter wraps an Adapter and measures engine-busy wall time: the union of intervals during which
@@ -22,8 +23,8 @@ type busyAdapter struct {
 	// generated tokens the engine reported back. Tokenize calls are not counted (engines do not count them).
 	sent      int64
 	genTokens int64
-	completes int  // completions currently in flight
-	drafted   bool // the engine reported draft counts for a request
+	completes int                 // completions currently in flight
+	drafts    *schema.DraftCounts // sum over the replies that had draft counts; nil when none had
 
 	// sequential is true only while a phase that strictly sends one request at a time runs (the perf sweep).
 	// Elsewhere (concurrency, tasks, scenarios) another request can start between the "solo" check and the
@@ -69,16 +70,27 @@ func (b *busyAdapter) Complete(ctx context.Context, req adapters.GenRequest) (ad
 	b.mu.Lock()
 	b.completes--
 	b.genTokens += int64(completionTokens(res))
-	b.drafted = b.drafted || res.Draft != nil
+	if d := res.Draft; d != nil {
+		if b.drafts == nil {
+			b.drafts = &schema.DraftCounts{}
+		}
+		b.drafts.Offered += d.Offered
+		b.drafts.Accepted += d.Accepted
+	}
 	b.mu.Unlock()
 	return res, err
 }
 
-// Drafted reports whether the engine has reported draft counts for any request of this run.
-func (b *busyAdapter) Drafted() bool {
+// Drafts returns the engine's draft counts over all replies of this run that had them. Some engines send zeros when
+// nothing was drafted, so only a positive number is proof of drafting.
+func (b *busyAdapter) Drafts() *schema.DraftCounts {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.drafted
+	if b.drafts == nil {
+		return nil
+	}
+	d := *b.drafts
+	return &d
 }
 
 func (b *busyAdapter) Tokenize(ctx context.Context, text string) (int, bool, error) {

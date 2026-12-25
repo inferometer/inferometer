@@ -415,6 +415,14 @@ func (h *hashedAdapter) Probe(ctx context.Context) (schema.EngineInfo, schema.Mo
 	return e, m, err
 }
 
+// ReportsDrafting forwards the engine's answer.
+func (h *hashedAdapter) ReportsDrafting(ctx context.Context) *bool {
+	if r, ok := h.Adapter.(adapters.DraftingReporter); ok {
+		return r.ReportsDrafting(ctx)
+	}
+	return nil
+}
+
 // pickEngines asks which of the eligible engines to run ("all", or numbers like "1,3").
 func pickEngines(in *bufio.Reader, w io.Writer, chosen []*manifest.Engine) ([]*manifest.Engine, error) {
 	fmt.Fprintln(w, "Eligible engines:")

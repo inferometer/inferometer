@@ -81,7 +81,8 @@ type Env struct {
 	repStart func(rep int)        // called before each repetition of a perf item
 	sweepEnd error                // why the depth sweep must end after the current depth
 
-	busy *busyAdapter
+	busy   *busyAdapter
+	engine adapters.Adapter // the adapter itself, for questions that are not requests
 
 	phase string
 	seq   atomic.Int64

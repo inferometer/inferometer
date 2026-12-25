@@ -31,6 +31,8 @@ type Config struct {
 	FirstStep   bool // the first chunk already is a whole step, instead of the single token that prefill yields
 	HideCounts  bool // report no usage, timings or draft counts
 	HideTimings bool // report usage, but no timings or draft counts
+	HideDrafts  bool // timings without draft counts, and no /slots: nothing tells that it drafts
+	ZeroDrafts  bool // send draft counts of 0 when nothing was drafted (Strata) instead of none (llama.cpp)
 	Buffer      bool // hold the whole reply back and send it at the end
 
 	Reply func(kind, prompt string, limit int) string // nil = DefaultReply
@@ -132,6 +134,12 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/props":
 		writeJSON(w, map[string]any{"default_generation_settings": map[string]any{"n_ctx": e.cfg.NCtx}, "total_slots": e.cfg.Slots,
 			"model_path": "/models/Fake-8B-Q4_K_M.gguf", "chat_template": "{{ messages }}", "build_info": "b12833-1a2b3c4d"})
+	case "/slots":
+		if e.cfg.HideDrafts {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, []any{map[string]any{"id": 0, "speculative": e.cfg.DraftMax > 0}})
 	case "/v1/models":
 		writeJSON(w, map[string]any{"object": "list", "data": []any{map[string]any{"id": "Fake-8B-Q4_K_M.gguf"}}})
 	case "/tokenize":
@@ -274,7 +282,7 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 				t["predicted_ms"] = busy.Seconds() * 1000
 				t["predicted_per_second"] = float64(len(pieces)) / busy.Seconds()
 			}
-			if offered > 0 {
+			if offered > 0 && !e.cfg.HideDrafts || e.cfg.ZeroDrafts {
 				t["draft_n"], t["draft_n_accepted"] = offered, accepted
 			}
 			last["timings"] = t

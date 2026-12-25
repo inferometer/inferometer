@@ -245,6 +245,12 @@ type ModelBytesReporter interface {
 	ReportedModelBytes() int64
 }
 
+// DraftingReporter is optionally implemented by adapters whose engine can say whether it drafts (speculative decoding).
+// nil means that it says nothing. Some engines only count drafted tokens, so the answer can change during a run.
+type DraftingReporter interface {
+	ReportsDrafting(ctx context.Context) *bool
+}
+
 // Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.
 type Factory func(baseURL, model string, hc *http.Client) Adapter
 

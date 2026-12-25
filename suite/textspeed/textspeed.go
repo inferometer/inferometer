@@ -57,6 +57,49 @@ const (
 // longPromptFamily has prompts of thousands of tokens, which slow decoding down whatever the text is.
 const longPromptFamily = "kv_retrieve"
 
+// SuspectRatio is how much faster one kind of text must be before drafting is suspected (BENCHMARK_SPEC §6.7 has the
+// measurements behind it).
+const SuspectRatio = 1.25
+
+// TaskGap returns the fastest and the slowest task family, among those timed with the same number of replies at once,
+// when they are at least SuspectRatio apart.
+func TaskGap(rows []Row) (schema.SpeedGap, bool) {
+	load, most := map[int]int{}, 0
+	for _, r := range rows {
+		if r.Source == SourceTasks {
+			if load[r.InFlight]++; load[r.InFlight] > load[most] || load[r.InFlight] == load[most] && r.InFlight < most {
+				most = r.InFlight
+			}
+		}
+	}
+	var g schema.SpeedGap
+	for _, r := range rows {
+		if r.Source != SourceTasks || r.InFlight != most {
+			continue
+		}
+		if r.TG > g.FastTG {
+			g.Fast, g.FastTG = r.Kind, r.TG
+		}
+		if g.SlowTG == 0 || r.TG < g.SlowTG {
+			g.Slow, g.SlowTG = r.Kind, r.TG
+		}
+	}
+	return g, g.SlowTG > 0 && g.FastTG >= SuspectRatio*g.SlowTG
+}
+
+// TestGap returns JSON against prose in the fixed test, when JSON is at least SuspectRatio times as fast. Only this direction
+// counts: a drafter guesses JSON best, while a disturbance hits any kind.
+func TestGap(rows []Row) (schema.SpeedGap, bool) {
+	tg := map[string]float64{}
+	for _, r := range rows {
+		if r.Source == SourceTest {
+			tg[r.Kind] = r.TG
+		}
+	}
+	g := schema.SpeedGap{Fast: schema.TextJSON, FastTG: tg[schema.TextJSON], Slow: schema.TextProse, SlowTG: tg[schema.TextProse]}
+	return g, g.SlowTG > 0 && g.FastTG >= SuspectRatio*g.SlowTG
+}
+
 // Summary returns the usable speeds of a run: the fixed test first, then the task families in suite order. It leaves out
 // what was skipped, served from a cache or disturbed by other traffic.
 func Summary(run *schema.Run) []Row {
@@ -65,7 +108,7 @@ func Summary(run *schema.Run) []Row {
 		if t.Skipped != nil || t.TG == nil || t.TG.Median <= 0 || t.Contaminated || (t.CacheHit != nil && *t.CacheHit) {
 			continue
 		}
-		out = append(out, Row{Source: SourceTest, Kind: t.Kind, TG: t.TG.Median, Replies: len(t.Reps), GenTokens: t.GenTokens, InFlight: 1, Draft: t.Draft})
+		out = append(out, Row{Source: SourceTest, Kind: t.Kind, TG: t.TG.Median, Replies: len(t.Reps), GenTokens: t.GenTokens, InFlight: 1, Draft: drafted(t.Draft)})
 	}
 	if run.Tasks == nil {
 		return out
@@ -111,4 +154,12 @@ func Summary(run *schema.Run) []Row {
 		out = append(out, r)
 	}
 	return out
+}
+
+// drafted drops counts of an engine that sends them without having drafted.
+func drafted(d *schema.DraftCounts) *schema.DraftCounts {
+	if d == nil || d.Offered == 0 {
+		return nil
+	}
+	return d
 }
