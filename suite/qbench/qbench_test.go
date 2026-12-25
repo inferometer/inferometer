@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -484,5 +486,72 @@ func TestPythonRunner(t *testing.T) {
 	ok, out, err = py.Run(context.Background(), "while True:\n    pass\n", 150*time.Millisecond)
 	if ok || err != nil || out != "timeout" {
 		t.Fatalf("system python timeout: ok=%v out=%q err=%v", ok, out, err)
+	}
+}
+
+// What a candidate program can see and do (BENCHMARK_SPEC §8.5). These limit accidents; they are not a sandbox.
+func TestCandidateProgramLimits(t *testing.T) {
+	py := NewSystemPython()
+	if !py.Available() {
+		t.Skip("python unavailable")
+	}
+	t.Setenv("INFEROMETER_ENGINE_API_KEY", "engine-secret")
+	t.Setenv("HF_TOKEN", "hf-secret")
+	run := func(program string) (bool, string) {
+		t.Helper()
+		ok, out, err := py.Run(context.Background(), program, 20*time.Second)
+		if err != nil {
+			t.Fatalf("%q: %v", program, err)
+		}
+		return ok, out
+	}
+
+	ok, out := run("import os\nprint(sorted(os.environ.items()))\nprint(os.listdir('.'), os.listdir(os.path.expanduser('~')), os.path.samefile('.', os.path.expanduser('~')))\n")
+	home, _ := os.UserHomeDir()
+	if !ok || strings.Contains(out, "secret") || home != "" && strings.Contains(out, home) || !strings.Contains(out, "[] [] True") {
+		t.Errorf("environment or folder not clean: ok=%v\n%s", ok, out)
+	}
+	if strings.Contains(out, "inferometer-end") {
+		t.Errorf("the marker is in the output: %q", out)
+	}
+
+	// Leaving before the tests is not a pass, whatever the exit status.
+	for _, p := range []string{"import os\nos._exit(0)\n", "import sys\nsys.exit(0)\n", "raise SystemExit\n"} {
+		if ok, _ := run(p + "assert False\n"); ok {
+			t.Errorf("%q passed", p)
+		}
+	}
+	// A program that writes a lot still passes, and little of it is kept.
+	if ok, out := run("print('x' * 300000)\n"); !ok || len(out) > 2*outputLimit {
+		t.Errorf("long output: ok=%v, %d bytes kept", ok, len(out))
+	}
+	if runtime.GOOS == "linux" {
+		if ok, out := run("x = bytearray(4 << 30)\n"); ok || !strings.Contains(out, "MemoryError") {
+			t.Errorf("4 GB of memory: ok=%v %q", ok, out)
+		}
+		if ok, _ := run("open('f', 'wb').write(bytes(32 << 20))\n"); ok {
+			t.Error("a 32 MB file was written")
+		}
+	}
+}
+
+// Windows answers "python3" with a program that only points to the Store.
+func TestPythonThatDoesNotRunIsUnavailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the fake interpreter")
+	}
+	dir := t.TempDir()
+	for _, n := range []string{"python3", "python"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\necho 'Python was not found' >&2\nexit 49\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	py := NewSystemPython()
+	if py.Available() {
+		t.Fatal("an interpreter that always fails counts as available")
+	}
+	if _, _, err := py.Run(context.Background(), "x = 1\n", time.Second); !errors.Is(err, ErrPythonUnavailable) {
+		t.Errorf("err = %v; a missing interpreter must not become a wrong answer", err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -146,7 +147,12 @@ type runOpts struct {
 	quantDetail     string
 	gpus            string
 	ngramQuant      string
+	runModelCode    bool
+	// onStop is called when the user stops the whole run, so that compare mode ends too.
+	onStop func()
 }
+
+const runModelCodeHelp = "allow Python code written by the model to run on this PC, to score the coding tasks of the full profile (time and memory are limited, but it is not a sandbox); --yes does not include this"
 
 func init() {
 	var o runOpts
@@ -198,14 +204,27 @@ func init() {
 	f.StringVar(&o.quantDetail, "quant-detail", "", "pack composition as JSON or k=v pairs (e.g. tier=Compact,geometry=qwen4exp_q4_lite,ple_bpw=2.5); Strata fills it from /metrics")
 	f.StringVar(&o.gpus, "gpus", "", "indices of the GPUs the engine actually used, comma-separated (e.g. 0,1); default: every detected GPU")
 	f.StringVar(&o.ngramQuant, "ngram-quant", "", "engram/ngram table dtype the engine loaded (e.g. q8_0, bf16, f16); recorded as engine.flags.ngram_quant")
+	f.BoolVar(&o.runModelCode, "run-model-code", false, runModelCodeHelp)
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
 
 // onInterrupt calls f for every Ctrl-C until the returned function is called.
-func onInterrupt(f func()) (stop func()) {
+func onInterrupt(f func()) (stop func()) { return onSignal(f, os.Interrupt) }
+
+// endSignals are the signals that end a program from outside: kill, and a closed terminal unless nohup ignores it.
+func endSignals() []os.Signal {
+	out := []os.Signal{syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		out = append(out, syscall.SIGHUP)
+	}
+	return out
+}
+
+// onSignal calls f for every one of the signals until the returned function is called.
+func onSignal(f func(), which ...os.Signal) (stop func()) {
 	sig, done := make(chan os.Signal, 1), make(chan struct{})
-	signal.Notify(sig, os.Interrupt)
+	signal.Notify(sig, which...)
 	go func() {
 		for {
 			select {
@@ -353,6 +372,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 			return
 		}
 		prog.line("Stopping the run ...")
+		if o.onStop != nil {
+			o.onStop()
+		}
 		stop()
 	})()
 
@@ -512,6 +534,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		}
 	}
 
+	phases.RunModelCode = allowModelCode(in, w, o)
+
 	var pre schema.EngineInfo
 	pre.LaunchCmdRaw = engineCmd
 	if engineCmd != "" {
@@ -537,12 +561,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	var tele runner.TelemetrySampler
 	var teleStop func() *schema.TelemetrySummary
 	tele, teleStop = startTelemetry(ctx, local)
-	var phases map[string]runner.Phase
+	var phaseSet map[string]runner.Phase
 	if extraPhases != nil {
-		phases = extraPhases()
+		phaseSet = extraPhases()
 	}
-	if !local && phases != nil {
-		delete(phases, "P1") // microbenchmarks would measure this machine, not the engine host
+	if !local && phaseSet != nil {
+		delete(phaseSet, "P1") // microbenchmarks would measure this machine, not the engine host
 	}
 
 	instID, ierr := install.ID()
@@ -582,7 +606,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Client:   client,
 		Hardware: hw, Engine: pre,
 		Model:  schema.ModelInfo{UserConfirmed: &id, QuantDetail: qv},
-		Phases: phases, Tele: tele,
+		Phases: phaseSet, Tele: tele,
 		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
 		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,
 		GPUCheck:    gpuCheckFor(local, hw),
@@ -697,6 +721,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 // command will refuse it loudly.
 func preUploadCheck(run *schema.Run, w io.Writer) {
 	if err := run.CheckSizes(); err != nil {
+		run.Complete = false
+		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, "not uploadable: "+err.Error())
+		fmt.Fprintf(w, "warning: run would be rejected on upload: %v\n", err)
+	}
+	if err := run.Validate(); err != nil {
 		run.Complete = false
 		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, "not uploadable: "+err.Error())
 		fmt.Fprintf(w, "warning: run would be rejected on upload: %v\n", err)
@@ -917,6 +946,23 @@ func wantInspect(in *bufio.Reader, w io.Writer, o runOpts) bool {
 	ans := strings.ToLower(ask(in, w,
 		"Identify the engine from the local process serving this port and its git checkout? Reads the process list, runs `git` in the engine's folder and reads the size of the model files its command names; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n", "n"))
 	return strings.HasPrefix(ans, "y")
+}
+
+// allowModelCode asks before the coding tasks run Python that the model wrote. --yes is not an answer to this question.
+func allowModelCode(in *bufio.Reader, w io.Writer, o runOpts) bool {
+	if schema.Profile(o.profile) != schema.ProfileFull {
+		return false
+	}
+	if o.runModelCode {
+		return true
+	}
+	if o.yes {
+		fmt.Fprintln(w, "note: the coding tasks will not run. They need --run-model-code, because they run code written by the model on this PC.")
+		return false
+	}
+	ans := strings.ToLower(ask(in, w,
+		"Run the coding tasks? Python code written by the model will then run on this PC, with your user account's rights. Time and memory are limited, but this is not a sandbox. Without a yes these tasks are skipped, not counted as wrong. y/N", "n"))
+	return ans == "y" || ans == "yes"
 }
 
 // loadHardware reads `inferometer detect --json` output (plain Hardware or {hardware, microbench}).

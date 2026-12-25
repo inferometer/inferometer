@@ -71,6 +71,12 @@ For a local engine, the client can identify the engine (for example, PolyStrata 
 fork, branch and tag by looking at the process serving the port and the git checkout it runs from. It only does this if you say
 yes or pass `--inspect-process`. It is read-only, and everything it finds appears in the upload preview.
 
+### Code written by the model
+The `full` profile has 174 coding tasks. To score them, the client runs Python code that the model wrote **on your PC**. It asks first,
+and `--yes` does not answer that question; use `--run-model-code` to allow it without the question. Each program gets an empty
+temporary folder, none of your environment variables, and limits on time and memory. That limits accidents, but it is not a sandbox:
+the code could still read your files or use the network. Without a yes the tasks are skipped, not counted as wrong.
+
 ## Verifying releases
 Builds are reproducible, and `checksums.txt` is signed with Sigstore by the release workflow:
 ```sh

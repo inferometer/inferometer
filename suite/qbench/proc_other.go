@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package qbench
 
@@ -12,3 +12,5 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+func limitProcess(*exec.Cmd) (release func()) { return func() {} }

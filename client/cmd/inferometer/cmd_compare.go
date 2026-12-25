@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
@@ -54,6 +55,7 @@ type compareOpts struct {
 	concurrency    []int
 	maxContext     int
 	depths         []string
+	runModelCode   bool
 	// test hooks
 	key           []byte
 	readyInterval time.Duration
@@ -112,6 +114,7 @@ func init() {
 	f.IntSliceVar(&o.concurrency, "concurrency", nil, "explicit concurrency levels, e.g. 1,2,4 (default: profile); --max-concurrency still trims the list")
 	f.Var((*tokenCount)(&o.maxContext), "max-context", "deepest context to test, e.g. 32768 or 32k; use it to shorten the depth tests on a slow machine; trims an explicit --depths list too (0 = as deep as the server allows)")
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
+	f.BoolVar(&o.runModelCode, "run-model-code", false, runModelCodeHelp)
 	_ = cmd.MarkFlagRequired("model")
 	rootCmd.AddCommand(cmd)
 }
@@ -286,9 +289,25 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 			return errors.New("aborted")
 		}
 	}
+	if prof == schema.ProfileFull {
+		o.runModelCode = allowModelCode(br, w, runOpts{profile: o.profile, yes: o.yes, runModelCode: o.runModelCode})
+	}
 	if err := os.MkdirAll(o.outDir, 0o755); err != nil {
 		return err
 	}
+	// Engines run in their own process group, so a signal reaches only this process: it must stop them itself. From here
+	// on a signal ends the comparison, and Session.Run stops its engine on the way out. During a benchmark, Ctrl-C belongs
+	// to that run, where it may end just the depth tests; onStop passes a full stop on.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var benchmarking atomic.Bool
+	defer onInterrupt(func() {
+		if !benchmarking.Load() {
+			fmt.Fprintln(w, "Stopping the comparison ...")
+			stop()
+		}
+	})()
+	defer onSignal(stop, endSignals()...)()
 	session := uuid.NewString()
 	installer := &orchestrator.Installer{CacheDir: o.cacheDir, SystemBin: o.engineBin, Ref: o.engineRelease,
 		DefaultChannel: manifest.ChannelLatest}
@@ -337,9 +356,12 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 				launchArgv: l.Argv, launchedModel: o.model, launchedPID: l.PID, launchedEnv: l.Env, modelID: l.Model,
 				baseModel: id.BaseModel, quant: id.Quant, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
-				maxContext: o.maxContext, depths: o.depths, partialAsError: true, launchContext: &lc}
+				maxContext: o.maxContext, depths: o.depths, partialAsError: true, launchContext: &lc,
+				runModelCode: o.runModelCode, onStop: stop}
 			os.Remove(out)
 			ran = true
+			benchmarking.Store(true)
+			defer benchmarking.Store(false)
 			return runBenchmark(ctx, nil, w, ro)
 		})
 		if err != nil {
