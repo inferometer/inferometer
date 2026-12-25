@@ -25,7 +25,8 @@ release's `binaries.sha256` manually) to finish registration.
 2. goreleaser creates the **draft** release and archives. Every Linux/macOS archive contains `ibgpu`; every
    Windows archive contains `ibgpu.exe` and `adlx-telemetry.exe`, next to `inferometer.exe`.
 3. `binaries.sha256`, `binaries.sha256.pem`, `binaries.sha256.sig` are uploaded to the GitHub release.
-4. A maintainer reviews and publishes the draft release.
+4. A maintainer reviews and publishes the draft release. Then set `CLIENT_VERSION` in the website's
+   `web/src/lib/clientRelease.ts` and check the Download page's commands, times and upload notes against the release.
 5. Publishing fires `official-builds.yml`, which copies `binaries.sha256` (preferred; bare binaries only) and
    `checksums.txt` (fallback) from the **published** release to `s3://$R2_BUCKET/official-builds/<version>/`
    through the R2 S3 endpoint.
