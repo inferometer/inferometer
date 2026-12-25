@@ -520,6 +520,9 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 					if c := llamaCacheN(raw); c != nil {
 						res.CachedTokens = c
 					}
+					if d := llamaDraft(raw); d != nil {
+						res.Draft = d
+					}
 				case "lmstudio_stats":
 					if nt := parseLMStudioStats(raw); nt != nil {
 						res.Native = nt

@@ -123,6 +123,8 @@ type GenResult struct {
 	Chunks []ChunkMark // arrival time + tokens in chunk (estimated 1 if unknown)
 
 	Native *NativeTimings
+	// Draft is the engine's own count of drafted and accepted tokens for this request; nil = it reported none.
+	Draft *schema.DraftCounts
 	// CachedTokens is the engine-reported number of prompt tokens served from a cache (llama.cpp timings.cache_n,
 	// usage.prompt_tokens_details.cached_tokens, vLLM prefix-cache counter delta). nil = the engine reports none
 	// ("unverified"); 0 = verified miss.

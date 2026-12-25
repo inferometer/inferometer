@@ -19,9 +19,11 @@ import (
 
 // Enum lists, exported for docs, JSON Schema and other modules.
 var (
-	ValidModes          = []Mode{ModeRun, ModeCompare, ModePelican}
-	ValidProfiles       = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning, ProfilePelican}
-	ValidSkipReasons    = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached}
+	ValidModes       = []Mode{ModeRun, ModeCompare, ModePelican}
+	ValidProfiles    = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning, ProfilePelican}
+	ValidSkipReasons = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached, SkipTooShort, SkipThinking}
+	// TextKinds are the kinds of the fixed text-speed test, in the order it runs them.
+	TextKinds           = []string{TextProse, TextCode, TextJSON}
 	ValidDepthStops     = []string{StopServerContext, StopModelContext, StopRestricted, StopUser, StopUploadDeadline, StopSlowPrefill, StopSafetyCeiling, StopMemory, StopNotReached, StopError}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
@@ -155,6 +157,72 @@ func planDecision(v *validator, field, decision, reason string) {
 	}
 	if reason != "" && !inStrings(ValidSkipReasons, reason) {
 		v.add(field+".reason", "unknown skip reason %q", reason)
+	}
+}
+
+func (v *validator) reps(f string, reps []Rep) {
+	for j, rep := range reps {
+		rp := fmt.Sprintf("%s.reps[%d]", f, j)
+		v.nonNeg(rp+".prompt_tokens", rep.PromptTokens, maxDepth*2)
+		v.nonNeg(rp+".gen_tokens", rep.GenTokens, maxDepth)
+		v.num(rp+".ttft_ms", rep.TTFTms, 0)
+		v.num(rp+".e2e_ms", rep.E2Ems, 0)
+		v.num(rp+".pp_client", rep.PPClient, maxTokPerSec)
+		v.num(rp+".tg_client", rep.TGClient, maxTokPerSec)
+		v.nump(rp+".pp_native", rep.PPNative, maxTokPerSec)
+		v.nump(rp+".tg_native", rep.TGNative, maxTokPerSec)
+		v.num(rp+".itl_p50_ms", rep.ITLp50ms, 0)
+		v.num(rp+".itl_p99_ms", rep.ITLp99ms, 0)
+		v.nump(rp+".itl_chunk_p50_ms", rep.ITLChunkP50ms, 0)
+		v.nump(rp+".itl_chunk_p99_ms", rep.ITLChunkP99ms, 0)
+		if rep.CachedTokens != nil {
+			v.nonNeg(rp+".cached_tokens", *rep.CachedTokens, maxDepth*2)
+		}
+	}
+}
+
+func (v *validator) draft(field string, d *DraftCounts) {
+	if d == nil {
+		return
+	}
+	v.nonNeg(field+".offered", d.Offered, maxDepth)
+	if d.Accepted < 0 || d.Accepted > d.Offered {
+		v.add(field+".accepted", "must be within 0..offered")
+	}
+}
+
+// textSpeed checks the fixed replies per kind of text (BENCHMARK_SPEC §6.7).
+func (v *validator) textSpeed(list []TextSpeed) {
+	seen := map[string]bool{}
+	for i, t := range list {
+		f := fmt.Sprintf("text_speed[%d]", i)
+		if !inStrings(TextKinds, t.Kind) {
+			v.add(f+".kind", "must be prose, code or json")
+		} else if seen[t.Kind] {
+			v.add(f+".kind", "%s is listed twice", t.Kind)
+		}
+		seen[t.Kind] = true
+		v.nonNeg(f+".prompt_tokens", t.PromptTokens, maxDepth)
+		v.nonNeg(f+".gen_tokens", t.GenTokens, maxDepth)
+		v.stat(f+".tg", t.TG)
+		if t.Skipped == nil {
+			if t.TG == nil || t.TG.Median <= 0 {
+				v.add(f+".tg", "required unless skipped")
+			}
+			if t.TimingSource != "native" && t.TimingSource != "client" {
+				v.add(f+".timing_source", "must be native or client")
+			}
+		}
+		v.skip(f+".skipped", t.Skipped)
+		v.draft(f+".draft", t.Draft)
+		if t.CachedTokens != nil {
+			v.nonNeg(f+".cached_tokens", *t.CachedTokens, maxDepth*2)
+		}
+		v.contam(f, t.ContaminationCheck)
+		if t.Contaminated && t.ContaminationCheck != ContamContaminated {
+			v.add(f+".contaminated", "requires contamination_check %q", ContamContaminated)
+		}
+		v.reps(f, t.Reps)
 	}
 }
 
@@ -422,24 +490,7 @@ func (r *Run) Validate() error {
 		if p.Contaminated && p.ContaminationCheck != ContamContaminated {
 			v.add(f+".contaminated", "requires contamination_check %q", ContamContaminated)
 		}
-		for j, rep := range p.Reps {
-			rp := fmt.Sprintf("%s.reps[%d]", f, j)
-			v.nonNeg(rp+".prompt_tokens", rep.PromptTokens, maxDepth*2)
-			v.nonNeg(rp+".gen_tokens", rep.GenTokens, maxDepth)
-			v.num(rp+".ttft_ms", rep.TTFTms, 0)
-			v.num(rp+".e2e_ms", rep.E2Ems, 0)
-			v.num(rp+".pp_client", rep.PPClient, maxTokPerSec)
-			v.num(rp+".tg_client", rep.TGClient, maxTokPerSec)
-			v.nump(rp+".pp_native", rep.PPNative, maxTokPerSec)
-			v.nump(rp+".tg_native", rep.TGNative, maxTokPerSec)
-			v.num(rp+".itl_p50_ms", rep.ITLp50ms, 0)
-			v.num(rp+".itl_p99_ms", rep.ITLp99ms, 0)
-			v.nump(rp+".itl_chunk_p50_ms", rep.ITLChunkP50ms, 0)
-			v.nump(rp+".itl_chunk_p99_ms", rep.ITLChunkP99ms, 0)
-			if rep.CachedTokens != nil {
-				v.nonNeg(rp+".cached_tokens", *rep.CachedTokens, maxDepth*2)
-			}
-		}
+		v.reps(f, p.Reps)
 	}
 	if len(r.Perf) == 0 && r.Failure == nil && r.Mode != ModePelican {
 		v.add("perf", "must not be empty unless failure is set")
@@ -566,6 +617,8 @@ func (r *Run) Validate() error {
 		}
 	}
 
+	v.textSpeed(r.TextSpeed)
+
 	// Tasks
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
@@ -573,6 +626,17 @@ func (r *Run) Validate() error {
 			v.capTextAt(f+".output", it.Output, TaskOutputLimit(r.SuiteVersion))
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
+			if tm := it.Timing; tm != nil {
+				v.nonNeg(f+".timing.gen_tokens", tm.GenTokens, maxDepth)
+				v.num(f+".timing.decode_ms", tm.DecodeMs, 0)
+				if tm.GenTokens < 2 || tm.DecodeMs <= 0 {
+					v.add(f+".timing", "needs at least 2 tokens and a positive time")
+				}
+				if tm.InFlight < 1 || tm.InFlight > 100000 {
+					v.add(f+".timing.in_flight", "must be within 1..100000")
+				}
+				v.draft(f+".timing.draft", tm.Draft)
+			}
 			switch it.AnswerChannel {
 			case "", AnswerChannelContent, AnswerChannelReasoning:
 			default:

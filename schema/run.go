@@ -91,6 +91,9 @@ const (
 	// SkipDepthNotReached marks a depth whose request finished but whose prompt the engine did not process in
 	// full (it reported fewer prompt tokens than were sent, or none), so there is no measurement at that depth.
 	SkipDepthNotReached = "depth_not_reached"
+	// SkipTooShort and SkipThinking mark a kind of text (Run.TextSpeed) whose reply could not be used.
+	SkipTooShort = "too_short"
+	SkipThinking = "thinking"
 )
 
 // Failure classes (BENCHMARK_SPEC §11).
@@ -148,6 +151,9 @@ type Run struct {
 	Tasks     *Tasks           `json:"tasks,omitempty"`
 	// Accuracy is the P8 distributable qbench accuracy phase (BENCHMARK_SPEC §8.5), present in full runs.
 	Accuracy *Accuracy `json:"accuracy,omitempty"`
+	// TextSpeed is the decode speed of three fixed replies, one per kind of text (suite 2.0, BENCHMARK_SPEC §6.7).
+	// Always in full runs; in standard runs only when the engine drafts. The replies themselves are not recorded.
+	TextSpeed []TextSpeed `json:"text_speed,omitempty"`
 	// Pelican is present exactly when mode is pelican: the fixed-prompt SVG canary result.
 	Pelican          *PelicanResult    `json:"pelican,omitempty"`
 	TelemetrySummary *TelemetrySummary `json:"telemetry_summary,omitempty"`
@@ -637,6 +643,54 @@ type PrefillInterval struct {
 	PP         float64 `json:"pp"`
 }
 
+// TextSpeed is the decode speed of the fixed reply of one kind of text. Drafting engines guess the next tokens, so
+// their speed depends on how predictable the text is.
+type TextSpeed struct {
+	Kind         string `json:"kind"` // prose | code | json
+	PromptTokens int    `json:"prompt_tokens"`
+	GenTokens    int    `json:"gen_tokens"`
+	Reps         []Rep  `json:"reps"`
+	TG           *Stat  `json:"tg"`
+	TimingSource string `json:"timing_source"` // native | client
+	// Draft is absent when the engine reports no drafting counts, which does not mean that it did not draft.
+	Draft *DraftCounts `json:"draft,omitempty"`
+	// The cache and foreign-traffic checks of PerfResult, with the same meaning.
+	CachedTokens       *int   `json:"cached_tokens,omitempty"`
+	CacheHit           *bool  `json:"cache_hit,omitempty"`
+	Contaminated       bool   `json:"contaminated,omitempty"`
+	ContaminationCheck string `json:"contamination_check,omitempty"`
+	// Skipped is why there is no speed. "too_short": the model stopped before MinTimedTokens. "thinking": it wrote
+	// reasoning first although thinking was off, so the tokens are not this kind of text.
+	Skipped *string `json:"skipped"`
+}
+
+// Kinds of text (TextSpeed.Kind).
+const (
+	TextProse = "prose"
+	TextCode  = "code"
+	TextJSON  = "json"
+)
+
+// DraftCounts are the engine's own speculative decoding counts for one reply.
+type DraftCounts struct {
+	Offered  int `json:"offered"`  // tokens the drafter proposed
+	Accepted int `json:"accepted"` // of those, tokens the model kept
+}
+
+// ReplyTiming is how fast one reply was written, from its first token to its last on the client's clock. The speed is
+// (gen_tokens - 1) / decode_ms. Replies under MinTimedTokens have none: they are too short to time (§6.7).
+type ReplyTiming struct {
+	GenTokens int     `json:"gen_tokens"` // as counted by the engine, never estimated
+	DecodeMs  float64 `json:"decode_ms"`
+	// InFlight is the most requests the client had open at once while this one ran. Above 1 the replies shared the
+	// engine, so the speed is not comparable with a single-stream decode speed.
+	InFlight int          `json:"in_flight"`
+	Draft    *DraftCounts `json:"draft,omitempty"`
+}
+
+// MinTimedTokens is the shortest reply whose decode speed is recorded (BENCHMARK_SPEC §6.7 has the measurements).
+const MinTimedTokens = 64
+
 // Pctl is a percentile value with its validity and 95% bootstrap interval (BENCHMARK_SPEC §6.6).
 // Valid is false ("low confidence") when fewer than 10 samples lie beyond the percentile.
 type Pctl struct {
@@ -860,6 +914,9 @@ type TaskItem struct {
 	ReasoningTokens int    `json:"reasoning_tokens,omitempty"`
 
 	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3). All optional. ----
+
+	// Timing is how fast the reply was written (suite 2.0, BENCHMARK_SPEC §6.7). Absent when it could not be timed.
+	Timing *ReplyTiming `json:"timing,omitempty"`
 
 	// Errored marks a harness error (HTTP error, timeout, truncated stream) or an item that the served context cannot
 	// hold: the item is excluded from N and counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short

@@ -409,6 +409,7 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 	}
 	gate := newContextGate(slots, pool)
 	unavailable := 0
+	var open inFlight
 	var wg sync.WaitGroup
 	for i, it := range items {
 		if ctx.Err() != nil {
@@ -436,7 +437,9 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 				Seed:            &seed,
 				DisableThinking: true,
 			}
+			closed := open.begin(i)
 			r, retried, err := completeTask(ctx, env, it.Family, req)
+			together := closed()
 			if err != nil && ctx.Err() != nil {
 				return // the whole run was stopped: not a harness error, the item simply did not run
 			}
@@ -445,6 +448,9 @@ func (Tasks) Run(ctx context.Context, env *runner.Env) error {
 				ti = erroredTask(it, err)
 			} else {
 				ti = gradeTask(it, r, out.ForbiddenTokens)
+				if !ti.Errored {
+					ti.Timing = runner.TimeReply(r, together)
+				}
 			}
 			ti.TruncatedRetry = retried
 			record(i, ti)

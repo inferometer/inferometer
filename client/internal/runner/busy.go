@@ -22,7 +22,8 @@ type busyAdapter struct {
 	// generated tokens the engine reported back. Tokenize calls are not counted (engines do not count them).
 	sent      int64
 	genTokens int64
-	completes int // completions currently in flight
+	completes int  // completions currently in flight
+	drafted   bool // the engine reported draft counts for a request
 
 	// sequential is true only while a phase that strictly sends one request at a time runs (the perf sweep).
 	// Elsewhere (concurrency, tasks, scenarios) another request can start between the "solo" check and the
@@ -68,8 +69,16 @@ func (b *busyAdapter) Complete(ctx context.Context, req adapters.GenRequest) (ad
 	b.mu.Lock()
 	b.completes--
 	b.genTokens += int64(completionTokens(res))
+	b.drafted = b.drafted || res.Draft != nil
 	b.mu.Unlock()
 	return res, err
+}
+
+// Drafted reports whether the engine has reported draft counts for any request of this run.
+func (b *busyAdapter) Drafted() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.drafted
 }
 
 func (b *busyAdapter) Tokenize(ctx context.Context, text string) (int, bool, error) {

@@ -89,6 +89,8 @@ func (r *Runner) phaseFor(id string) Phase {
 		return PerfPhase{}
 	case P3b:
 		return DepthPhase{}
+	case P3c:
+		return TextSpeedPhase{}
 	case P4:
 		return ConcPhase{}
 	case P5:
@@ -140,8 +142,8 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 	capped := false
 loop:
 	for i, id := range def.Phases {
-		// Past the cap only work with its own time still runs: the depth sweep and the untimed accuracy phases.
-		if capped && id != P3b && !untimed(id) {
+		// Past the cap only work with its own time still runs: kinds of text, the depth sweep and the untimed accuracy phases.
+		if capped && id != P3b && id != P3c && !untimed(id) {
 			continue
 		}
 		ph := r.phaseFor(id)
@@ -159,7 +161,7 @@ loop:
 				env.later = append(env.later, r.phaseFor(l))
 			}
 		}
-		busy.sequential.Store(id == P3 || id == P3b) // engine-global counters may be attributed to a request only here (§5)
+		busy.sequential.Store(id == P3 || id == P3b || id == P3c) // engine-global counters may be attributed to a request only here (§5)
 		env.Planner.BeginPhase(id)
 		if c.Tele != nil {
 			c.Tele.SetPhase(id)
@@ -172,6 +174,9 @@ loop:
 		env.left = nil
 		env.Emit("end", phaseNames[id], errString(err), 0, 0)
 		env.Planner.EndPhase()
+		if busy.Drafted() { // the engine's own counts are proof, even when it was launched without telling us
+			run.Engine.SpecDecoding = true
+		}
 		// The GPU link can take its active generation only while work is running; after every phase the link has
 		// been in use (P1 microbench, P2 warmup, P3 perf, ...), so refresh now that the engine is warm.
 		if r.cfg.PCIeRefresh != nil && ctx.Err() == nil {
