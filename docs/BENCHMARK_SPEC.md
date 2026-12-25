@@ -193,8 +193,15 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
 
 ## 5. Prompt construction and token calibration
 
-- **Corpus**: 2.0 MB of generated English-like prose and 0.2 MB of generated code (`suite/corpus/gen`),
-  embedded in the binary with `go:embed`, gzip-compressed. Selection is deterministic from (suite_version, item id).
+- **Corpus (suite 2.0)**: prose in turns of about 6,000 bytes from four little-known novels and 4,000 bytes from US government reports
+  of 2016 to 2026, plus 0.2 MB of generated code. It is embedded in the binary, gzip-compressed. `suite/corpus/gen/mix.py` builds the prose and
+  `suite/corpus/SOURCES.md` names every source. Famous books are left out, because models know them by heart. Selection is deterministic
+  from (suite_version, item id), so a prompt of one length has the same text in every run. Before 2.0 the prose was generated from 273 different words.
+- **Decode passages (suite 2.0)**: `tg128` and the end of every depth prompt are fixed passages of about 500 tokens (`suite/passages`), which the
+  model continues as a plain completion, taking the likeliest token each time. So decode is measured on the same kind of text at every context length, and the same
+  engine and model write the same text in every run. Neither a passage nor the text around it is in the corpus: with the continuation in its context, a model would copy it.
+  Repetition n of a test uses passage n, because a drafter that learns from earlier replies would draft an identical second one much better.
+  `tg128` runs without the nonce, since a cached prompt doesn't change the decode speed and a nonce changes the reply; prefill of `tg128` is not reported.
 - **Exact token targets**: if the adapter can `Tokenize`, binary-search the character count to hit the target ±1%.
   Otherwise **calibrate**: send 2 probe requests (about 1k and 4k chars, `max_tokens:1`), read `usage.prompt_tokens`, fit
   chars/token, then build prompts and record the *actual* `prompt_tokens` the engine reports. Metrics always use reported tokens.
@@ -223,10 +230,10 @@ is idle with its model loaded. Note that VRAM held by the engine limits the buff
     interpretable. A nonce is the last resort because it changes prompt content; the engine's own switch/salt or a launch flag is
     always preferred. It is also used **in addition to** a launch flag when the profile declares `cache_buster: nonce`
     (RustingStrata), because the flag alone did not stop prefix reuse.
-  Every perf prompt also starts with a unique nonce line (`[run <uuid> item <n>]`). Scenario tests that *measure* caching
+  Every perf prompt except `tg128` also starts with a unique nonce line (`[run <uuid> item <n>]`). Scenario tests that *measure* caching
   deliberately reuse prefixes and are not part of the perf cache policy.
 - **Why short decode prompts are the common failure.** A chat template contributes a fixed prefix (about 21 tokens on the
-  Strata/PolyStrata wrapper). On the 55-token `tg128` prompt that is 38% and is flagged; on the 534-token `pp512` prompt it is
+  Strata/PolyStrata wrapper). On the 55-token `tg128` prompt of suite 1 that was 38% and was flagged; on the 534-token `pp512` prompt it is
   4% and is not. `pp_native` divides by tokens actually read, so prefill is unaffected either way; it is decode that is excluded.
 - **Cache-miss verification (suite 1.4 self-check)**: where the engine reports cached prompt tokens (llama.cpp `timings.cache_n`,
   OpenAI-style `usage.prompt_tokens_details.cached_tokens`, or prefix-cache hit counters on `/metrics`), each perf request records
@@ -288,13 +295,13 @@ Test ids follow the `llama-bench` convention, so numbers are familiar:
 |---|---|---|---|
 | `pp2048` | 2048 | 1 | 3 (headline prefill: every profile, including quick) |
 | `pp512` | 512 | 1 | 3 (secondary 512-token prefill) |
-| `tg128` | 32 (nonce) | 128 | 3 |
-| quick | 2048 / 512 / 32 | 1 / 1 / 128 | 3 (base), 1 (depth) |
+| `tg128` | about 500 (a passage, §5) | 128 | 3 (6 with drafting) |
+| quick | 2048 / 512 / about 500 | 1 / 1 / 128 | 3 (base), 1 (depth) |
 | `pp@d4096`, `tg128@d4096` | 4096 | 128 | 2 |
 | `pp@d16384`, `tg128@d16384` | 16384 | 128 | 2 |
 | `pp@dN`, `tg128@dN` for N = 32768, 65536, 131072, 262144 | N | 128 | 1 |
 
-**Depth results (suite 2.0).** One request of N prompt tokens and 128 generated tokens gives both tests of a depth:
+**Depth results (suite 2.0).** One request of N prompt tokens and 128 generated tokens gives both tests of a depth. The prompt ends in a decode passage (§5):
 - `pp@dN` is the **whole-prompt** prefill rate: all prompt tokens divided by the time to process them (native timing when
   available, else TTFT). Its `ttft_ms` is the time to first token of a prompt that long.
 - `tg128@dN` is the decode rate that follows, with N tokens in context.
@@ -458,7 +465,7 @@ These checks make each number say how far it can be trusted. They add fields; th
 ### 6.7 Speed by kind of text (P3c and P7, suite 2.0)
 
 A drafting engine (speculative decoding) guesses the next tokens and keeps the right guesses, so its speed depends on how predictable the
-text is. JSON is easy to guess, a story is not. `tg128` continues book text and shows one point of that range. Two sources show the rest.
+text is. JSON is easy to guess, a story is not. `tg128` continues real text (§5) and shows one point of that range. Two sources show the rest.
 
 **Fixed test (P3c, `text_speed`).** One prose, one code and one JSON request, each cut at 256 generated tokens, one at a time, right after P3.
 - Always in `full`. In `standard` only when the engine is known to draft (below), or when the task replies make drafting likely
@@ -1122,6 +1129,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
 - `schema_version` is the submission JSON schema version. The server accepts the current and previous versions.
 - The optional `provenance` section (§11) is additive and audit-only: it changes no measurement, so neither `suite_version` nor
   `schema_version` is bumped.
+- **Suite 2.0, decode and corpus (§5, §6.3)**: `tg128` and `tg128@dN` continue real passages, and long prompts are real text. Before 2.0, `tg128` had only a nonce line as its
+  prompt, so models fell into loops, which a drafter guesses far too well. A drafting engine runs `tg128` with six passages instead of three. MAJOR, because the prompts change.
 - **Suite 2.0, kinds of text (§6.7)**: the optional `text_speed` section and `tasks.items[].timing`. Additive: no other number changes. A server that
   does not know the fields rejects the document, so the server is deployed before the client.
 - **Suite 2.0, depth (§6.3, §6.4, §10, §11)**: `pp512@dN` is replaced by `pp@dN` (whole-prompt prefill, with TTFT) and a derived

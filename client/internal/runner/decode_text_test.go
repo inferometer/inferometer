@@ -7,24 +7,22 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/schema"
-	"github.com/inferometer/inferometer/suite/stories"
+	"github.com/inferometer/inferometer/suite/passages"
 )
 
-// Every decode test asks for the same stories in the same order in every run, in a chat and without forcing the reply past its end.
-func TestDecodeAsksForTheSameStories(t *testing.T) {
-	stories := func(drafting bool, id string) []string {
+// Every decode test lets the model continue the same passages in the same order in every run, as a plain completion.
+func TestDecodeContinuesTheSamePassages(t *testing.T) {
+	continued := func(drafting bool, id string) []string {
 		f, _ := newFake(3000, 80, 65536, 8)
 		var asked []string
 		f.failReq = func(r adapters.GenRequest) error {
 			if r.MaxTokens != 128 {
 				return nil
 			}
-			if r.Raw || r.IgnoreEOS || r.MinTokens != 0 || len(r.Messages) != 1 {
-				t.Errorf("not a plain chat request: raw %v, ignore_eos %v, %d messages", r.Raw, r.IgnoreEOS, len(r.Messages))
-				return nil
+			if !r.Raw || !r.IgnoreEOS || len(r.Messages) != 0 {
+				t.Errorf("not a plain completion: raw %v, ignore_eos %v, %d messages", r.Raw, r.IgnoreEOS, len(r.Messages))
 			}
-			text := r.Messages[0].Content
-			asked = append(asked, text[strings.LastIndex(text, "\n\n")+2:])
+			asked = append(asked, r.Prompt)
 			return nil
 		}
 		env, _ := perfEnv(t, f, schema.ProfileStandard)
@@ -45,13 +43,13 @@ func TestDecodeAsksForTheSameStories(t *testing.T) {
 		want     []int // tg128, then the two reps at 4k
 	}{{false, []int{0, 1, 2, 0, 1}}, {true, []int{0, 1, 2, 3, 4, 5, 0, 1}}} {
 		for _, id := range []string{"run-a", "run-b"} {
-			got := stories(c.drafting, id)
+			got := continued(c.drafting, id)
 			if len(got) != len(c.want) {
 				t.Fatalf("drafting %v: %d requests, want %d", c.drafting, len(got), len(c.want))
 			}
 			for i, n := range c.want {
-				if got[i] != stories.Request(n) {
-					t.Errorf("drafting %v, %s: request %d asks for %.80q, want story %d", c.drafting, id, i, got[i], n)
+				if !strings.HasSuffix(got[i], passages.Text(n)) {
+					t.Errorf("drafting %v, %s: request %d does not end in passage %d", c.drafting, id, i, n)
 				}
 			}
 		}

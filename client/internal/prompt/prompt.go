@@ -50,15 +50,6 @@ func Request(a adapters.Adapter, promptText string, maxTokens int) adapters.GenR
 	return req
 }
 
-// DecodeRequest asks for a story in a chat, greedily. As a raw completion the same words make a model write the same sentence again and
-// again, which a drafter guesses far too well; so does text that is forced past its natural end, so ignore_eos stays off.
-func DecodeRequest(promptText string, maxTokens int) adapters.GenRequest {
-	return adapters.GenRequest{
-		Messages:  []adapters.Message{{Role: "user", Content: promptText}},
-		MaxTokens: maxTokens, TopK: 1, NoCache: true, KeepSpecialTokens: true,
-	}
-}
-
 type fit struct{ a, b float64 } // tokens = a + b*chars
 
 // Builder builds prompts and caches per-(engine, kind) chars/token fits.

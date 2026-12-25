@@ -522,12 +522,12 @@ func TestHangCeiling(t *testing.T) {
 	}
 	f, clk := newFake(3000, 80, 262144, 1)
 	e := &Env{Adapter: hangingAdapter{f}, Run: &schema.Run{}, Planner: NewPlanner(clk, Profiles(schema.ProfileStandard)), RunID: "x"}
-	if _, _, err := e.sendWithin(context.Background(), e.Send, "p", 1, 1, 20*time.Millisecond); !errors.Is(err, errHung) {
+	if _, _, err := e.sendWithin(context.Background(), "p", 1, 1, 20*time.Millisecond); !errors.Is(err, errHung) {
 		t.Fatalf("hung engine: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := e.sendWithin(ctx, e.Send, "p", 1, 1, time.Minute); !errors.Is(err, context.Canceled) {
+	if _, _, err := e.sendWithin(ctx, "p", 1, 1, time.Minute); !errors.Is(err, context.Canceled) {
 		t.Fatalf("interrupt: %v", err)
 	}
 }

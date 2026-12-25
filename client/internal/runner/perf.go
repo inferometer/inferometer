@@ -13,7 +13,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/stats"
 	"github.com/inferometer/inferometer/schema"
-	"github.com/inferometer/inferometer/suite/stories"
+	"github.com/inferometer/inferometer/suite/passages"
 )
 
 // DetectPhase (P0) probes the engine/model and calibrates prompt sizing.
@@ -205,9 +205,9 @@ func BasePerfItems(def ProfileDef) []Item {
 }
 
 const (
-	// decodePromptTokens is the rough length of a story request, for time estimates.
-	decodePromptTokens = 110
-	// draftingReps is how many different stories a drafting engine writes. Its speed follows the text, so three are too few.
+	// decodePromptTokens is the rough length of a passage, for time estimates.
+	decodePromptTokens = 500
+	// draftingReps is how many different passages a drafting engine continues. Its speed follows the text, so three are too few.
 	draftingReps = 6
 )
 
@@ -224,13 +224,13 @@ func (e *Env) forDrafting(it Item) Item {
 	return it
 }
 
-// perfPrompt builds the prompt of rep n of a speed test. Whatever the length of the context, the model is then asked for the same
-// stories, so that decode is measured on the same kind of text everywhere.
+// perfPrompt builds the prompt of rep n of a speed test. Whatever the length of the context, the model continues the same
+// passages, so that decode is measured on the same kind of text everywhere.
 func (e *Env) perfPrompt(ctx context.Context, it Item, n int) (string, int, error) {
 	switch it.Kind {
 	case "tg":
 		// No nonce: it would change the reply from run to run, and a cached prompt doesn't change how fast the reply is written.
-		return stories.Request(n), decodePromptTokens, nil
+		return passages.Text(n), decodePromptTokens, nil
 	case "pair":
 		return e.BuildDecodePrompt(ctx, it.PromptTokens, n)
 	}
@@ -498,10 +498,7 @@ func (e *Env) measureReps(ctx context.Context, it Item, reps int) ([]schema.Rep,
 		asked++
 		opts := MeasureOpts{PromptFallback: est, Kind: it.Kind, Requested: it.GenTokens}
 		send := e.Send
-		switch it.Kind {
-		case "tg":
-			send = e.SendDecode
-		case "pair":
+		if it.Kind == "pair" {
 			send = e.sendDeep
 		}
 		res, _, err := send(ctx, text, est, it.GenTokens)

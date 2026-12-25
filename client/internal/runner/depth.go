@@ -294,19 +294,16 @@ func hangCeiling(predicted time.Duration) time.Duration {
 	return max(hangFloor, hangFactor*predicted)
 }
 
-// sendFunc is Send or SendDecode.
-type sendFunc func(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error)
-
-// sendDeep is SendDecode without a fixed request timeout: only the hang ceiling, the user or an interrupt end it.
+// sendDeep is Send without a fixed request timeout: only the hang ceiling, the user or an interrupt end it.
 func (e *Env) sendDeep(ctx context.Context, text string, est, gen int) (adapters.GenResult, int, error) {
 	predicted, _ := e.measuredPace().request(est, gen)
-	return e.sendWithin(ctx, e.SendDecode, text, est, gen, hangCeiling(predicted))
+	return e.sendWithin(ctx, text, est, gen, hangCeiling(predicted))
 }
 
-func (e *Env) sendWithin(ctx context.Context, send sendFunc, text string, est, gen int, ceiling time.Duration) (adapters.GenResult, int, error) {
+func (e *Env) sendWithin(ctx context.Context, text string, est, gen int, ceiling time.Duration) (adapters.GenResult, int, error) {
 	rctx, cancel := context.WithTimeoutCause(ctx, ceiling, fmt.Errorf("%w after %s", errHung, Approx(ceiling)))
 	defer cancel()
-	res, n, err := send(rctx, text, est, gen)
+	res, n, err := e.Send(rctx, text, est, gen)
 	if err != nil && rctx.Err() != nil {
 		return res, n, context.Cause(rctx)
 	}
