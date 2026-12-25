@@ -326,7 +326,7 @@ func TestJSONV2IndependentSolver(t *testing.T) {
 						born = atoi(x[1])
 					} else {
 						x := find(`WHO was born (\d+) years (before|after) (\w+)`)
-						other := regexp.MustCompile(`(?m)^(?:- )?`+x[3]+` was born in (\d+)\.$`).FindStringSubmatch(factText)
+						other := regexp.MustCompile(`(?m)^(?:- )?` + x[3] + ` was born in (\d+)\.$`).FindStringSubmatch(factText)
 						born = atoi(other[1]) + atoi(x[1])
 						if x[2] == "before" {
 							born = atoi(other[1]) - atoi(x[1])

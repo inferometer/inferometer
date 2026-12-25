@@ -674,7 +674,7 @@ func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 	year := r.Range(2015, 2026)
 	born := year - r.Range(19, 74)
 	rivalBorn := year - r.Range(19, 74)
-	for rivalBorn == born {
+	for rivalBorn-born < 2 && born-rivalBorn < 2 {
 		rivalBorn = year - r.Range(19, 74)
 	}
 	if d == 1 {
