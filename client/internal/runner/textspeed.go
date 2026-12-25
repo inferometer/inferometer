@@ -16,8 +16,9 @@ import (
 
 const (
 	// minTimedChunks is the fewest stream chunks a timed reply may arrive in. An engine or proxy that holds text back and
-	// sends it in a few pieces does not show when the tokens were written.
-	minTimedChunks = 8
+	// sends it in a few pieces does not show when the tokens were written. It is low because a drafter that is right for
+	// dozens of tokens in a row also needs only a few.
+	minTimedChunks = 4
 	// maxThinkingShare is the most reasoning a reply may contain and still count as its kind of text.
 	maxThinkingShare = 0.05
 	// textPromptTokens is the rough length of a text-speed prompt with its chat template, for time estimates.
