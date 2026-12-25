@@ -71,6 +71,10 @@ jobs:
               sys.exit("::error::MANIFEST_PUBKEY_B64 is the all-zero placeholder")
           print("manifest public key:", base64.b64encode(raw).decode())
           PY
+      # A client with a newer suite than the signed manifest cannot compare engines. The server may run ahead of the
+      # manifest (its test allows the last released suite), so this is the check that stops a release that comes too early.
+      - name: The live signed manifest must be for this suite
+        run: bash scripts/check-live-suite.sh
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a
         with:
           version: "~> v2"
