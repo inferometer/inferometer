@@ -55,7 +55,7 @@ const (
 )
 
 // longPromptFamily has prompts of thousands of tokens, which slow decoding down whatever the text is.
-const longPromptFamily = "kv_retrieve"
+const longPromptFamily = "doc_qa"
 
 // SuspectRatio is how much faster one kind of text must be before drafting is suspected (BENCHMARK_SPEC §6.7 has the
 // measurements behind it).
@@ -125,7 +125,7 @@ func Summary(run *schema.Run) []Row {
 		}
 		by[it.Family][tm.InFlight] = append(by[it.Family][tm.InFlight], tm)
 	}
-	for _, f := range tasks.Names() {
+	for _, f := range tasks.Names(2) {
 		// Speeds under different load are not one number: take the load that most replies had.
 		var best []*schema.ReplyTiming
 		for _, ts := range by[f] {

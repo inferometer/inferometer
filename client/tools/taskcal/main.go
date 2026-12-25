@@ -1,5 +1,5 @@
 // Command taskcal measures the difficulty of the task suite (BENCHMARK_SPEC §8) against a local engine. It runs the
-// normal detection and task phases of the standard profile and nothing else, so prompts, limits, retries, thinking-off
+// normal detection and task phases of the standard profile and nothing else, so prompts, limits, order, thinking-off
 // and grading are those of a real run. It has no upload code and accepts only a loopback address; the results go to
 // one JSON file.
 //
@@ -26,7 +26,7 @@ import (
 	"github.com/inferometer/inferometer/suite/tasks"
 )
 
-// attempt is one request of an item: a retry adds a second one.
+// attempt is one request of an item. A reply that was all reasoning adds a second one.
 type attempt struct {
 	MaxTokens int     `json:"max_tokens"`
 	Prompt    int     `json:"prompt_tokens"`
@@ -95,7 +95,7 @@ func main() {
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || *out == "" || *label == "" {
 		log.Fatal("need -url http://127.0.0.1:<port>, -label and -out")
 	}
-	names := tasks.Names()
+	names := tasks.Names(2)
 	if *families != "" {
 		names = strings.Split(*families, ",")
 	}
