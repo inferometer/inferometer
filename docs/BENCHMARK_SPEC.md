@@ -269,7 +269,8 @@ Using streaming (`stream:true`, `stream_options.include_usage:true`):
 - **Replies that end early**: a decode request that returns less than a quarter of the tokens asked for (32 of 128) yields no
   decode speed. The client tries up to 2 more prompts; if none is long enough, the test is skipped with reason `error`. Longer
   replies below the full length count, and `detection_warnings` lists their token counts. A concurrency level where most replies
-  are that short is not published.
+  are that short is not published. The site applies the same limit to runs of older clients: it shows no decode speed that rests only on
+  replies under a quarter of the length.
 - Reported `pp`/`tg` = native if available, else client. Both are stored, along with `timing_source`.
 
 ### 6.2 Warmup (P2)

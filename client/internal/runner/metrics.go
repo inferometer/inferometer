@@ -108,8 +108,8 @@ func (o MeasureOpts) decodeIssue(r adapters.GenResult, nGen int) string {
 		return ""
 	case r.CountIssue != "":
 		return "no decode speed: " + r.CountIssue
-	case (o.Kind == "tg" || o.Kind == "pair") && nGen < minDecodeTokens(o.Requested):
-		return fmt.Sprintf("no decode speed: a reply ended after %d of %d tokens (need >= %d)", nGen, o.Requested, minDecodeTokens(o.Requested))
+	case (o.Kind == "tg" || o.Kind == "pair") && nGen < schema.MinDecodeTokens(o.Requested):
+		return fmt.Sprintf("no decode speed: a reply ended after %d of %d tokens (need >= %d)", nGen, o.Requested, schema.MinDecodeTokens(o.Requested))
 	}
 	return ""
 }
