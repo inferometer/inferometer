@@ -16,11 +16,24 @@ import (
 // returns the result as a list of objects (PowerShell emits a bare object for a single row, null for none).
 func (d *detector) cim(class, props string) ([]map[string]any, error) {
 	script := fmt.Sprintf("Get-CimInstance %s | Select-Object %s | ConvertTo-Json -Compress", class, props)
-	out, err := d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	out, err := d.powershell(script)
 	if err != nil {
 		return nil, err
 	}
 	return decodeObjs(out)
+}
+
+// powershell runs a script with a longer limit than other probes. The start of powershell.exe dominates it and can pass
+// the 3 s default on a cold or scanned machine, which kills the process and looks like an exit-1 failure with empty
+// stderr.
+func (d *detector) powershell(script string) ([]byte, error) {
+	const limit = 15 * time.Second
+	if tr, ok := d.r.(interface {
+		RunTimeout(context.Context, time.Duration, string, ...string) ([]byte, error)
+	}); ok {
+		return tr.RunTimeout(d.ctx, limit, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	}
+	return d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
 }
 
 func decodeObjs(b []byte) ([]map[string]any, error) {
@@ -201,18 +214,7 @@ func (d *detector) winPCIe(instances []winGPUInstance) {
 		`$p=Get-PnpDeviceProperty -InstanceId $id -KeyName $k[1] -ErrorAction SilentlyContinue;` +
 		`if($null -ne $p){$o[$k[0]]=$p.Data}};[pscustomobject]$o};$out|ConvertTo-Json -Compress`)
 
-	// powershell.exe startup dominates this probe and can pass the 3 s default on a cold or scanned
-	// machine, which kills the process and looks like an exit-1 failure with empty stderr.
-	const pnpTimeout = 15 * time.Second
-	var out []byte
-	var err error
-	if tr, ok := d.r.(interface {
-		RunTimeout(context.Context, time.Duration, string, ...string) ([]byte, error)
-	}); ok {
-		out, err = tr.RunTimeout(d.ctx, pnpTimeout, "powershell", "-NoProfile", "-NonInteractive", "-Command", b.String())
-	} else {
-		out, err = d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", b.String())
-	}
+	out, err := d.powershell(b.String())
 	if err != nil {
 		d.warn("PCIe link query failed; the PCIe link is left blank")
 		return
@@ -256,7 +258,7 @@ var regDevRe = regexp.MustCompile(`(?i)VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})`)
 // AMD/Intel adapters that share system memory as integrated.
 func (d *detector) winRegistryVRAM() {
 	// Non-fatal registry errors can make PowerShell exit non-zero; use whatever JSON it printed.
-	out, _ := d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", winRegVRAMScript)
+	out, _ := d.powershell(winRegVRAMScript)
 	if len(out) == 0 {
 		return
 	}
@@ -304,7 +306,7 @@ var rocmVerRe = regexp.MustCompile(`(\d+\.\d+(?:\.\d+)?)`)
 
 // winROCm records the newest installed HIP SDK version as runtime "rocm" (Windows ships ROCm as the HIP SDK).
 func (d *detector) winROCm() {
-	out, _ := d.r.Run(d.ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", winROCmScript)
+	out, _ := d.powershell(winROCmScript)
 	if len(out) == 0 {
 		return
 	}

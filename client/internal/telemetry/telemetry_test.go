@@ -350,3 +350,14 @@ func TestWSLNoHostStreamWhenSysfsWorks(t *testing.T) {
 		t.Errorf("warnings = %v", w)
 	}
 }
+
+// Power that no GPU reported is left out; it used to be published as 0 W.
+func TestSummarizeWithoutPowerReadings(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	a, b := mkSample(t0, 0, "P3", 90, 0, 1800, 0), mkSample(t0, 1, "P3", 90, 0, 1800, 0)
+	a.GPUs[0].HasPower, b.GPUs[0].HasPower = false, false
+	p3 := summarize([]Sample{a, b}, []seg{{"P3", t0, t0.Add(time.Second)}}, nil, 4).Phases["P3"]
+	if p3.PowerAvgW != nil || p3.EnergyJ != nil || len(p3.GPUUtilAvg) != 1 {
+		t.Fatalf("power %v, energy %v, util %v", p3.PowerAvgW, p3.EnergyJ, p3.GPUUtilAvg)
+	}
+}

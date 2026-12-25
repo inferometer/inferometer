@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inferometer/inferometer/client/internal/execx"
 	"github.com/inferometer/inferometer/schema"
@@ -305,5 +306,49 @@ func TestWinRegistryVRAM(t *testing.T) {
 	d.winRegistryVRAM()
 	if d.hw.GPUs[0].VRAMGB != 15.92 || d.hw.GPUs[0].Integrated || !d.hw.GPUs[1].Integrated || len(d.warnings) != 0 {
 		t.Fatalf("gpus %+v warnings %v", d.hw.GPUs, d.warnings)
+	}
+}
+
+func TestMacIntelVRAM(t *testing.T) {
+	r := &execx.Fake{Outputs: map[string]string{
+		"sysctl -n machdep.cpu.brand_string": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz",
+		"system_profiler SPDisplaysDataType -json": `{"SPDisplaysDataType":[
+			{"sppci_model":"Intel UHD Graphics 630","spdisplays_vendor":"sppci_vendor_Intel","spdisplays_vram_shared":"1536 MB"},
+			{"sppci_model":"AMD Radeon Pro 5300M","spdisplays_vendor":"sppci_vendor_amd","spdisplays_vram":"4 GB"},
+			{"sppci_model":"NVIDIA GeForce GT 650M","spdisplays_vendor":"sppci_vendor_Nvidia","spdisplays_vram":"512 MB"}]}`,
+	}}
+	d := &detector{ctx: context.Background(), r: r}
+	d.macos()
+	want := []struct {
+		gb         float64
+		integrated bool
+	}{{1.5, true}, {4, false}, {0.5, false}}
+	eq(t, len(d.hw.GPUs), len(want))
+	for i, w := range want {
+		eq(t, d.hw.GPUs[i].VRAMGB, w.gb)
+		eq(t, d.hw.GPUs[i].Integrated, w.integrated)
+	}
+}
+
+// limitRunner records the time limit of every command.
+type limitRunner struct {
+	execx.Fake
+	limits []time.Duration
+}
+
+func (l *limitRunner) RunTimeout(_ context.Context, d time.Duration, _ string, _ ...string) ([]byte, error) {
+	l.limits = append(l.limits, d)
+	return []byte(`{"Name":"x"}`), nil
+}
+
+// A cold powershell.exe can take longer than the 3 s of other probes, and a timeout there loses the GPU.
+func TestWindowsQueriesGetTimeForPowerShell(t *testing.T) {
+	r := &limitRunner{}
+	d := &detector{ctx: context.Background(), r: r}
+	if rows, err := d.cim("Win32_VideoController", "Name"); err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if len(r.limits) != 1 || r.limits[0] < 10*time.Second {
+		t.Fatalf("limits %v", r.limits)
 	}
 }

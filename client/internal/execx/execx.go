@@ -5,6 +5,7 @@ package execx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -25,6 +26,10 @@ type Runner interface {
 // Real runs actual commands.
 type Real struct{ Timeout time.Duration }
 
+// outputWait is how long to wait for the output pipes after the command itself has ended or was killed. A child it
+// left behind can hold them open for ever.
+const outputWait = time.Second
+
 func (r Real) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return r.RunTimeout(ctx, r.Timeout, name, args...)
 }
@@ -41,7 +46,9 @@ func (r Real) RunTimeout(ctx context.Context, timeout time.Duration, name string
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	cmd.WaitDelay = outputWait
+	// ErrWaitDelay: the command succeeded, only a child of it still holds the pipes.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		// Keep the command short: a -Command probe carries a whole script, and the error text is shown
 		// in the user-facing detection note.
 		return stdout.Bytes(), fmt.Errorf("%s %s: %w (stderr: %s)", name, truncate(strings.Join(args, " "), 120), err, truncate(stderr.String(), 200))
