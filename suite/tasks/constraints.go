@@ -276,8 +276,12 @@ func ConstraintsReference(it Item) string {
 	if w, ok := get("keyword"); ok {
 		mid = append(mid, "the", w, "stays")
 	}
-	if p, ok := get("word_freq"); ok {
-		w, k, _ := strings.Cut(p, ":")
+	freq, ok := get("word_freq")
+	if !ok {
+		freq, ok = get("word_exact")
+	}
+	if ok {
+		w, k, _ := strings.Cut(freq, ":")
 		n, _ := strconv.Atoi(k)
 		for i := 0; i < n; i++ {
 			mid = append(mid, w)
@@ -298,6 +302,11 @@ func ConstraintsReference(it Item) string {
 		if n-2 < target {
 			target = n - 2
 		}
+	}
+	if p, ok := get("words_range"); ok {
+		lo, _, _ := strings.Cut(p, "-")
+		n, _ := strconv.Atoi(lo)
+		target = n + 5
 	}
 	words := append(append([]string(nil), head...), mid...)
 	fill := target - titleWords - len(words) - len(tail)

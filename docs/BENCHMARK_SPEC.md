@@ -678,12 +678,12 @@ The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty
 
 | Family | Example | Grader |
 |---|---|---|
-| `trace` | Random small imperative program (vars, loops, ifs, lists) in a Python-like syntax; "what is printed?" | generator's own interpreter → exact match |
+| `trace` | Random small imperative program (vars, loops, ifs, lists) in a Python-like syntax; "what is printed?" Difficulty sets the number of executed statements: 3–5, 7–10, 12–20, 24–44; no value above 999 | generator's own interpreter → exact match |
 | `arith_word` | 4–10 step word problems about 2–3 people with transfers, relational steps and irrelevant facts | numeric exact match |
 | `kv_retrieve` | Key→code pairs in about 2k, 4k, 8k or 12k tokens of filler, with look-alike keys and corrected codes; ask for 3–5 keys | exact match per key (sensitive to long context and KV-cache quant) |
-| `constraints` | 2–5 IFEval-style verifiable instructions at once (word counts, casing, bullet counts, forbidden words) | rule checkers |
-| `json_fill` | Generated schema + facts about two people → produce JSON with derived, sorted, summed and null fields | schema validation + field equality |
-| `strings` | Reverse, Caesar shift, count letters, sort words | exact match (sensitive to tokenization and quantization) |
+| `constraints` | 2–5 IFEval-style verifiable instructions at once, of which 1, 1, 2 and 3 need counting (words, bullets or paragraphs, uses of one word); the others are casing, forbidden words, start and end | rule checkers |
+| `json_fill` | Generated schema + facts about two people → produce JSON with derived (age, latest of two moves), sorted, summed and null fields | schema validation + field equality |
+| `strings` | Reverse, Caesar shift, count letters, sort 7–16 words, find the nth of 8–32 words | exact match (sensitive to tokenization and quantization) |
 | `calendar` | Date arithmetic, weekday questions | exact match |
 | `logic_grid` | 2–4 houses with a unique solution. The prompt states every fact the solver uses, including the house order | exact match |
 
@@ -734,7 +734,8 @@ before bundling.
 
 ### 8.3 Protocol
 - Chat completions, `temperature:0`, prompt ends with "Answer with `Final answer: <answer>`". `max_tokens` per family
-  (64–384; suite 2.0: 256–1024, enough for visible working). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
+  (64–384; suite 2.0: 1024, but 512 for `strings`, `json_fill` and `constraints` and 256 for `kv_retrieve`. A limit costs no time when the
+  reply ends by itself, while a reply that hits it is generated twice). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
 - **Engine chat template (suite 1.7).** `chat_template_kwargs.enable_thinking=false` only reaches the model when the engine
   uses the model's own template. KoboldCpp's built-in template ignores the kwargs, so the client adds `--jinja` to a compare
   launch (and the manifest template carries it); without that flag the answer can stay in `reasoning_content` and task
@@ -759,6 +760,11 @@ before bundling.
   graded when it completes, and the item/family records `truncated_retry` so the retry is auditable. The retry is
   task-only: perf, oracle, canary, fidelity and chat-template requests never retry.
 - Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
+- **Tolerated forms (suite 2.0).** The value must be right; its decoration may vary: a unit after a number, a remark in brackets after the
+  answer, commas between sorted words, upper or lower case in JSON strings. A word count in `constraints` is right if it fits by spaces or by
+  words of letters ("store-bought" is one or two). The prompt says that a title counts as words and that other forms of a counted word
+  ("echoes" for "echo") do not. In public suite 1 replies, 34 of 42 different "wrong" `json_fill` answers were right except for "sales department" or
+  "Sales" instead of "sales", and 33 of 148 `constraints` failures came only from other forms of the counted word.
 - Items run in parallel up to the engine's slot count (they measure accuracy; how fast each reply was written is recorded too, §6.7; from 2.0 also limited by context, see above).
 - Score = accuracy per family plus the macro-average (§8.3b). Every profile that runs P7
   (`standard`, `full`, `reasoning`) runs the full suite: 40 items per family, plus the challenge-seeded extras when
@@ -825,10 +831,12 @@ before bundling.
 - **Verdict.** `a_higher` or `b_higher` when the interval excludes 0, else `no_difference_shown`, which does not prove equality. With fewer than 36 shared
   items in any family (8 in suite 1) the verdict is `not_enough_items`. Many pairs tested together give some false differences: about 1 in 20.
 - **Majors never mix.** Suite 1 and suite 2 have different items. No score, median, interval or difference uses both; `ComparePaired` returns an error.
-- **Difficulty is not calibrated yet.** The suite 1 results showed `arith_word`, `kv_retrieve` and `json_fill` near 95–100%, and these families were made
-  harder; how hard they are now has not been measured. Before the release, run the fixed set on a few models of different size
-  (about 4B, 9B and 30B), each with a high and a low quant, and check that families land at about 40–85%. A change to an
-  item after the release needs a new major.
+- **Difficulty is not calibrated yet.** Families should land at about 40–85% on common models. So far the settings of `trace`, `constraints` and
+  `strings` rest on public suite 1 replies (15 model and quant pairs, 15B parameters and larger): there `trace` was near 0–60% because long programs hit the token limit,
+  `logic_grid` near 0–50%, `arith_word` and `json_fill` near 95%. The suite 2 items themselves have not been measured. Before the release, run
+  `client/tools/taskcal` on models of about 4B, 9B and 30B, each with a high and a low quant. A change to an item after the release needs a new major.
+- **What a difference needs.** Between two quants or engines of one model, 9–19% of the suite 1 items had a different result (0–1% when the same engine ran
+  twice). With 320 shared items a true difference of about 5–7 points is found in 80% of cases; 4 points need about 450–930 items.
 
 ### 8.4 Chat-template checks (suite 1.3)
 Pairs of seeded items isolate template bugs from model weakness. Each pair carries the same meaningless code (generated from the

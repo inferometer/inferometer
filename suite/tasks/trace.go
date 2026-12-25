@@ -74,6 +74,7 @@ type env struct {
 	vars  map[string]int64
 	lists map[string][]int64
 	steps int
+	stmts int // executed statements; each loop round counts as one
 	out   []string
 }
 
@@ -191,6 +192,7 @@ func (e *env) run(block []stmt) error {
 	for i := range block {
 		s := &block[i]
 		e.steps++
+		e.stmts++
 		if e.steps > traceMaxSteps {
 			return errSteps
 		}
@@ -237,6 +239,7 @@ func (e *env) run(block []stmt) error {
 			l[floorMod(i, int64(len(l)))] = v
 		case "for":
 			for it := 0; it < s.n; it++ {
+				e.stmts++
 				e.vars[s.name] = int64(it)
 				if err := e.run(s.body); err != nil {
 					return err

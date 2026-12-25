@@ -44,12 +44,41 @@ func unwrapAnswer(s string) string {
 	}
 }
 
-// gradeV2 is the major 2 grader. It differs from major 1 only in tolerated decoration and in accepting a unit
-// after a number ("190 days"); a different value is always wrong.
+// v2NoteRE is a remark in brackets after an answer: "3 days (2026-02-08 - 2026-02-05)".
+var v2NoteRE = regexp.MustCompile(`^([^()]*[^()\s])\s*\([^()]*\)$`)
+
+// foldJSON lower-cases every string value, so "Sales" equals "sales".
+func foldJSON(v any) any {
+	switch x := v.(type) {
+	case string:
+		return strings.ToLower(x)
+	case []any:
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = foldJSON(x[i])
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = foldJSON(e)
+		}
+		return out
+	}
+	return v
+}
+
+// gradeV2 is the major 2 grader. It differs from major 1 only in tolerated decoration (a unit after a number, a
+// remark in brackets, commas between sorted words, letter case in JSON values, how words are counted); a different
+// value is always wrong.
 func gradeV2(item Item, output string) bool {
 	switch item.Family {
-	case "constraints", "json_fill":
-		return registry[item.Family].Grade(item, output)
+	case "constraints":
+		return gradeConstraintsV2(item, output)
+	case "json_fill":
+		want, ok := firstJSONObject(item.Answer)
+		got, ok2 := jsonReply(output)
+		return ok && ok2 && jsonEqual(foldJSON(want), foldJSON(got))
 	}
 	got, ok := ExtractFinal(output)
 	if !ok {
@@ -75,6 +104,12 @@ func gradeV2(item Item, output string) bool {
 		return true
 	}
 	want := Normalize(item.Answer)
+	if m := v2NoteRE.FindStringSubmatch(got); m != nil {
+		got = cleanAnswer(m[1])
+	}
+	if item.Family == "strings" && strings.Contains(want, " ") { // a word list
+		got = strings.ReplaceAll(got, ",", " ")
+	}
 	if Normalize(got) == want {
 		return true
 	}
@@ -86,33 +121,166 @@ func gradeV2(item Item, output string) bool {
 	return false
 }
 
-// ---------- trace, strings: major 1 items with a budget that fits the working ----------
+// ---------- trace ----------
 
-func (f traceFamily) GenerateV2(seed uint64, difficulty int) Item {
-	it := f.Generate(seed, difficulty)
-	it.MaxTokens = 768
-	return it
+// traceShape bounds one difficulty of the major 2 programs: statements at the top level, executed statements without
+// the initial values and the prints (each loop round counts as one), and program lines.
+type traceShape struct {
+	top, steps [2]int
+	lines      int
 }
 
-func (f stringsFamily) GenerateV2(seed uint64, difficulty int) Item {
-	it := f.Generate(seed, difficulty)
-	if strings.HasPrefix(it.Prompt, "Reverse") || strings.HasPrefix(it.Prompt, "Apply") {
-		it.Prompt = strings.Replace(it.Prompt, "\n\nFinish with", " Write the result as one word, without spaces or hyphens.\n\nFinish with", 1)
+// The number of executed statements decides how hard a program is. In public suite 1 runs a 35B model solved 9 of 10
+// programs of up to 30 statements and almost none above 70, and most of the failures there were replies cut off by the
+// token limit, not wrong values. Major 1 programs ran 12 to 259.
+var traceShapes = [4]traceShape{
+	{top: [2]int{2, 4}, steps: [2]int{3, 5}, lines: 14},
+	{top: [2]int{3, 6}, steps: [2]int{7, 10}, lines: 18},
+	{top: [2]int{3, 7}, steps: [2]int{12, 20}, lines: 24},
+	{top: [2]int{4, 9}, steps: [2]int{24, 44}, lines: 32},
+}
+
+const (
+	traceTries  = 20000
+	traceMaxVal = 999 // larger numbers test long multiplication, not tracing
+	traceMaxLen = 10  // elements of a printed list
+)
+
+// traceSmall reports whether every printed value is easy to write down.
+func traceSmall(e *env) bool {
+	for _, v := range e.vars {
+		if v > traceMaxVal || v < -traceMaxVal {
+			return false
+		}
 	}
-	it.MaxTokens = 256
-	return it
+	for _, l := range e.lists {
+		if len(l) > traceMaxLen {
+			return false
+		}
+		for _, v := range l {
+			if v > traceMaxVal || v < -traceMaxVal {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// GenerateV2 draws programs until one has the size of its difficulty. The first variable and the list, which are
+// printed, must differ from their initial values.
+func (traceFamily) GenerateV2(seed uint64, difficulty int) Item {
+	d := clampDiff(difficulty)
+	r := NewRNG(seed)
+	shape := traceShapes[d-1]
+	g := &tgen{r: r, d: d, ints: []string{"a", "b"}, lists: []string{"xs"}}
+	if d >= 3 {
+		g.ints = append(g.ints, "c")
+	}
+	nInit := len(g.ints) + 3*len(g.lists)
+	for try := 0; try < traceTries; try++ {
+		var prog []stmt
+		for _, v := range g.ints {
+			prog = append(prog, stmt{k: "assign", name: v, e: &expr{k: 'n', n: int64(r.Range(0, 9))}})
+		}
+		for i := 0; i < 3; i++ {
+			prog = append(prog, stmt{k: "append", name: "xs", e: &expr{k: 'n', n: int64(r.Range(0, 9))}})
+		}
+		prog = append(prog, g.block(r.Range(shape.top[0], shape.top[1]), 0, 1, g.ints)...)
+		prints := 1 + len(g.lists)
+		prog = append(prog, stmt{k: "print", e: &expr{k: 'v', name: "a"}})
+		if d >= 2 {
+			prog = append(prog, stmt{k: "print", e: &expr{k: 'v', name: "b"}})
+			prints++
+		}
+		prog = append(prog, stmt{k: "printlist", name: "xs"})
+		e := &env{vars: map[string]int64{}, lists: map[string][]int64{}}
+		if e.run(prog) != nil || !traceSmall(e) {
+			continue
+		}
+		if n := e.stmts - nInit - prints; n < shape.steps[0] || n > shape.steps[1] {
+			continue
+		}
+		var sb strings.Builder
+		renderInit(&sb, prog, len(g.ints), len(g.lists))
+		if strings.Count(sb.String(), "\n") > shape.lines {
+			continue
+		}
+		start := []int64{prog[len(g.ints)].e.n, prog[len(g.ints)+1].e.n, prog[len(g.ints)+2].e.n}
+		if e.vars["a"] == prog[0].e.n || fmtList(e.lists["xs"]) == fmtList(start) {
+			continue
+		}
+		prompt := "What does the following Python program print?\n\n```python\n" + sb.String() + "```\n\n" +
+			fmt.Sprintf("The program prints %d lines. Think step by step, then finish with `Final answer: <answer>` where <answer> is the printed lines in order, separated by ` | ` (for example `5 | [1, 2, 3]`).", len(e.out))
+		return Item{Family: "trace", Difficulty: d, Prompt: prompt, Answer: strings.Join(e.out, " | "), MaxTokens: 1024}
+	}
+	// Not reached for any tested seed (TestTraceV2Shape); a fixed item keeps the function total.
+	return Item{Family: "trace", Difficulty: d, Prompt: "What does the Python program `print(1)` print?\n\nFinish with `Final answer: <answer>`.", Answer: "1", MaxTokens: 1024}
+}
+
+// ---------- strings ----------
+
+// GenerateV2 keeps the five kinds of major 1. Sorting and picking the nth word were right in over 90% of public suite 1
+// answers, so their lists grow with the difficulty.
+func (stringsFamily) GenerateV2(seed uint64, difficulty int) Item {
+	d := clampDiff(difficulty)
+	r := NewRNG(seed)
+	const oneWord = " Write the result as one word, without spaces or hyphens."
+	var prompt, ans string
+	switch r.Intn(5) {
+	case 0:
+		w := pseudoWord(r, 1+2*d)
+		prompt = fmt.Sprintf("Reverse the string \"%s\" character by character (the last character becomes the first).", w) + oneWord
+		ans = reverseString(w)
+	case 1:
+		w := pseudoWord(r, 1+d)
+		k, dir, wrap, sign := r.Range(1, 25), "forward", "z to a", 1
+		if r.Chance(50) {
+			dir, wrap, sign = "backward", "a to z", -1
+		}
+		prompt = fmt.Sprintf("Apply a Caesar cipher to \"%s\", shifting every letter %s by %d positions in the alphabet (wrapping %s).", w, dir, k, wrap) + oneWord
+		ans = caesar(w, sign*k)
+	case 2:
+		text := strings.Join(sentenceOf(r, 6+3*d), " ")
+		letter := string("aeiortn"[r.Intn(7)])
+		prompt = fmt.Sprintf("How many times does the letter \"%s\" appear in the following text?\n\n%s", letter, text)
+		ans = strconv.Itoa(strings.Count(text, letter))
+	case 3:
+		words := append([]string(nil), strWords...)
+		shuffle(r, words)
+		words = words[:4+3*d]
+		sorted := append([]string(nil), words...)
+		sort.Strings(sorted)
+		prompt = fmt.Sprintf("Sort these words in alphabetical order: %s.\nGive them separated by single spaces.", strings.Join(words, ", "))
+		ans = strings.Join(sorted, " ")
+	default:
+		words := sentenceOf(r, 8*d)
+		n := r.Range(1+len(words)/3, len(words))
+		prompt = fmt.Sprintf("What is word number %d (counting from 1) in this sentence?\n\n%s", n, strings.Join(words, " "))
+		ans = words[n-1]
+	}
+	return Item{Family: "strings", Difficulty: d, Prompt: prompt + "\n\nFinish with `Final answer: <answer>`.", Answer: ans, MaxTokens: 512}
 }
 
 // ---------- constraints ----------
 
-// GenerateV2 uses 2 to 5 rules by difficulty (major 1: 2 or 3) and never combines a title with a paragraph
-// count, because the prompt does not say whether the title is a paragraph.
+// Only these rule groups need counting. In public suite 1 runs they (and "uppercase") caused every failure; the other
+// groups were followed in 99-100% of cases.
+var (
+	cCountGroups = []string{"length", "structure", "freq"}
+	cPlainGroups = []string{"case", "start", "forbid", "keyword", "end", "punct"}
+)
+
+// GenerateV2 uses 2 to 5 rules by difficulty (major 1: 2 or 3), of which 1, 1, 2 and 3 need counting. It never
+// combines a title with a paragraph count, because the prompt does not say whether the title is a paragraph.
 func (constraintsFamily) GenerateV2(seed uint64, difficulty int) Item {
 	d := clampDiff(difficulty)
 	r := NewRNG(seed)
-	groups := append([]string(nil), cGroups...)
+	counting, plain := append([]string(nil), cCountGroups...), append([]string(nil), cPlainGroups...)
+	shuffle(r, counting)
+	shuffle(r, plain)
+	nc := []int{1, 1, 2, 3}[d-1]
+	groups := append(counting[:nc:nc], plain[:1+d-nc]...)
 	shuffle(r, groups)
-	groups = groups[:1+d]
 	var rules []rule
 	has := func(kind string) bool {
 		for _, x := range rules {
@@ -126,10 +294,11 @@ func (constraintsFamily) GenerateV2(seed uint64, difficulty int) Item {
 		coin := r.Chance(50)
 		switch g {
 		case "length":
-			if coin {
-				rules = append(rules, rule{"min_words", strconv.Itoa(pick(r, []int{40, 50, 60, 80}))})
-			} else {
+			if d <= 2 {
 				rules = append(rules, rule{"max_words", strconv.Itoa(pick(r, []int{30, 40, 50}))})
+			} else {
+				lo := pick(r, []int{30, 40, 50})
+				rules = append(rules, rule{"words_range", fmt.Sprintf("%d-%d", lo, lo+10)})
 			}
 		case "case":
 			rules = append(rules, rule{pick(r, []string{"lowercase", "uppercase"}), ""})
@@ -154,20 +323,78 @@ func (constraintsFamily) GenerateV2(seed uint64, difficulty int) Item {
 		case "punct":
 			rules = append(rules, rule{"no_commas", ""})
 		case "freq":
-			rules = append(rules, rule{"word_freq", pick(r, cFreq) + ":" + strconv.Itoa(r.Range(2, 4))})
+			rules = append(rules, rule{"word_exact", pick(r, cFreq) + ":" + strconv.Itoa(r.Range(2, 4))})
 		}
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Write a short text about %s. Follow ALL of these rules:\n", pick(r, cTopics))
 	for i, ru := range rules {
-		desc := ru.describe()
-		if ru.kind == "end_with" {
-			desc = fmt.Sprintf("End the text with the phrase \"%s\" (a final period is allowed; the case rule, if any, also applies to it).", ru.param)
-		}
-		fmt.Fprintf(&sb, "%d. %s\n", i+1, desc)
+		fmt.Fprintf(&sb, "%d. %s\n", i+1, describeV2(ru, has("title")))
 	}
 	sb.WriteString("\nOutput only the text itself, with no preamble and no explanation.")
-	return Item{Family: "constraints", Difficulty: d, Prompt: sb.String(), Answer: encodeRules(rules), MaxTokens: 384}
+	return Item{Family: "constraints", Difficulty: d, Prompt: sb.String(), Answer: encodeRules(rules), MaxTokens: 512}
+}
+
+// describeV2 words a rule so that nothing the checker looks at is left open.
+func describeV2(r rule, title bool) string {
+	total := "in total"
+	if title {
+		total = "in total, including the title"
+	}
+	switch r.kind {
+	case "max_words":
+		return fmt.Sprintf("Use at most %s words %s.", r.param, total)
+	case "words_range":
+		lo, hi, _ := strings.Cut(r.param, "-")
+		return fmt.Sprintf("Use between %s and %s words %s.", lo, hi, total)
+	case "word_exact":
+		w, k, _ := strings.Cut(r.param, ":")
+		return fmt.Sprintf("Use the exact word \"%s\" exactly %s times (other forms, such as \"%ss\", do not count).", w, k, w)
+	case "end_with":
+		return fmt.Sprintf("End the text with the phrase \"%s\" (a final period is allowed; the case rule, if any, also applies to it).", r.param)
+	}
+	return r.describe()
+}
+
+// gradeConstraintsV2 checks every rule. A word count is right when either usual way of counting is: "store-bought" is
+// one word between spaces and two words of letters.
+func gradeConstraintsV2(it Item, out string) bool {
+	rules := decodeRules(it.Answer)
+	if len(rules) == 0 || strings.TrimSpace(out) == "" {
+		return false
+	}
+	spaced := 0
+	for _, w := range strings.Fields(out) {
+		if len(wordsOf(w)) > 0 {
+			spaced++
+		}
+	}
+	for _, r := range rules {
+		ok := false
+		switch r.kind {
+		case "max_words":
+			n, _ := strconv.Atoi(r.param)
+			ok = spaced <= n || r.check(out)
+		case "words_range":
+			a, b, _ := strings.Cut(r.param, "-")
+			lo, _ := strconv.Atoi(a)
+			hi, _ := strconv.Atoi(b)
+			n := len(wordsOf(out))
+			ok = lo <= spaced && spaced <= hi || lo <= n && n <= hi
+		case "word_exact":
+			w, k, _ := strings.Cut(r.param, ":")
+			n, _ := strconv.Atoi(k)
+			ok = countWord(out, w) == n
+		case "title": // at the start, as the rule says; major 1 accepts it anywhere
+			ok = strings.HasPrefix(strings.TrimLeft(out, "#*_ \t\r\n"), "<<") && r.check(out)
+		default:
+			ok = r.check(out)
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // ---------- arith_word ----------
@@ -292,7 +519,7 @@ func (arithWord) GenerateV2(seed uint64, difficulty int) Item {
 		ans = cur[c]
 	}
 	prompt := strings.Join(s, " ") + "\n\n" + q + "\n\nThink step by step, then finish with `Final answer: <number>` (an integer, digits only)."
-	return Item{Family: "arith_word", Difficulty: d, Prompt: prompt, Answer: strconv.Itoa(ans), MaxTokens: 512}
+	return Item{Family: "arith_word", Difficulty: d, Prompt: prompt, Answer: strconv.Itoa(ans), MaxTokens: 1024}
 }
 
 // ---------- kv_retrieve ----------
@@ -432,7 +659,8 @@ func (kvRetrieve) GenerateV2(seed uint64, difficulty int) Item {
 // ---------- json_fill ----------
 
 // GenerateV2 mixes facts about two people and asks for one of them. From difficulty 2 some values must be
-// derived (age from the birth year, a sum of siblings, a sorted list) and one key has no fact and must be null.
+// derived (age from a year of birth, the city from the latest of two moves, a sum of siblings, a sorted list) and one
+// key has no fact and must be null. From difficulty 3 the year of birth follows from the other person's.
 func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 	d := clampDiff(difficulty)
 	r := NewRNG(seed)
@@ -445,18 +673,42 @@ func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 	fs = append(fs, jfField{"name", "string", jsonStr(name), ""})
 	year := r.Range(2015, 2026)
 	born := year - r.Range(19, 74)
+	rivalBorn := year - r.Range(19, 74)
+	for rivalBorn-born < 2 && born-rivalBorn < 2 {
+		rivalBorn = year - r.Range(19, 74)
+	}
 	if d == 1 {
 		fs = append(fs, jfField{"age", "integer", strconv.Itoa(year - born), fmt.Sprintf("%s is %d years old.", name, year-born)})
 	} else {
-		fs = append(fs, jfField{"age", fmt.Sprintf("integer, the age reached in %d", year), strconv.Itoa(year - born), fmt.Sprintf("%s was born in %d.", name, born)})
+		fact := fmt.Sprintf("%s was born in %d.", name, born)
+		if d >= 3 { // two steps: the other person's year of birth is stated
+			gap, side := rivalBorn-born, "before"
+			if gap < 0 {
+				gap, side = -gap, "after"
+			}
+			fact = fmt.Sprintf("%s was born %d years %s %s.", name, gap, side, rival)
+		}
+		fs = append(fs, jfField{"age", fmt.Sprintf("integer, the age reached in %d", year), strconv.Itoa(year - born), fact})
 	}
-	fs = append(fs, jfField{"city", "string", jsonStr(city), fmt.Sprintf("%s lives in %s.", name, city)})
+	var moved []string
+	if d == 1 {
+		fs = append(fs, jfField{"city", "string", jsonStr(city), fmt.Sprintf("%s lives in %s.", name, city)})
+	} else { // the latest move counts, wherever it stands in the list
+		old := pick(r, jfCities)
+		for old == city {
+			old = pick(r, jfCities)
+		}
+		y := year - r.Range(1, 4)
+		fs = append(fs, jfField{"city", fmt.Sprintf("string, the home city in %d", year), jsonStr(city), fmt.Sprintf("%s moved to %s in %d.", name, city, y)})
+		moved = append(moved, fmt.Sprintf("%s moved to %s in %d.", name, old, y-r.Range(1, 9)))
+	}
 	fs = append(fs, jfField{"job", "string", jsonStr(job), fmt.Sprintf("By trade, %s works as a %s.", name, job)})
 	facts := []string{
 		fmt.Sprintf("%s lives in %s.", rival, city2),
 		fmt.Sprintf("By trade, %s works as a %s.", rival, job2),
-		fmt.Sprintf("%s was born in %d.", rival, year-r.Range(19, 74)),
+		fmt.Sprintf("%s was born in %d.", rival, rivalBorn),
 	}
+	facts = append(facts, moved...)
 	if d >= 2 {
 		langs := append([]string(nil), jfLangs...)
 		shuffle(r, langs)
@@ -489,8 +741,8 @@ func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 		dept := pick(r, jfDepts)
 		fs = append(fs, jfField{"manager", "object with string fields \"name\" and \"department\"",
 			fmt.Sprintf(`{"department":%s,"name":%s}`, jsonStr(dept), jsonStr(boss)),
-			fmt.Sprintf("%s reports to %s, who runs the %s department.", name, boss, dept)})
-		facts = append(facts, fmt.Sprintf("%s reports to %s, who runs the %s department.", rival, people[3], pick(r, jfDepts)))
+			fmt.Sprintf("%s has a manager called %s (department: %s).", name, boss, dept)})
+		facts = append(facts, fmt.Sprintf("%s has a manager called %s (department: %s).", rival, people[3], pick(r, jfDepts)))
 		sells := r.Chance(50)
 		s := "bought a car and still has it"
 		if sells {
@@ -509,7 +761,7 @@ func (jsonFill) GenerateV2(seed uint64, difficulty int) Item {
 	shuffle(r, facts)
 	prompt := "Facts:\n- " + strings.Join(facts, "\n- ") + "\n\nFill in a JSON object about " + name + " with exactly these keys and types:\n" +
 		strings.Join(lines, "\n") + "\n\nUse only the facts above and do not add other keys. Finish with `Final answer:` followed by the JSON object on a single line."
-	return Item{Family: "json_fill", Difficulty: d, Prompt: prompt, Answer: "{" + strings.Join(parts, ",") + "}", MaxTokens: 384}
+	return Item{Family: "json_fill", Difficulty: d, Prompt: prompt, Answer: "{" + strings.Join(parts, ",") + "}", MaxTokens: 512}
 }
 
 // ---------- logic_grid ----------
