@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	urlRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>|,;{}\x60]*`)
+	urlRe   = regexp.MustCompile(`^://[^\s"'<>|,;{}\x60]*`) // after the scheme
 	driveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	uncRe   = regexp.MustCompile(`^\\\\+[^\\/\s"']+[\\/]+[^\\/\s"']`)
 	unixRe  = regexp.MustCompile(`^/[^\s/"'<>|,;:()\[\]{}]+/+[^\s/"'<>|,;:]`)
@@ -22,8 +22,10 @@ var (
 	homeSegRe = regexp.MustCompile(`((?:^|[^A-Za-z0-9])(?:home|Users|users)[\\/]+)([^\\/\s"'<>|,;:]+)([\\/]|$|[\s"'<>|,;:])`)
 	hashRe    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	hubRe     = regexp.MustCompile(`/models--([^/]+?)--([^/]+)/`)
-	extRe     = regexp.MustCompile(`\.[A-Za-z0-9]{1,11}$`)
-	commandRe = regexp.MustCompile(`\s(?:--?[A-Za-z]|/|~/|[A-Za-z]:[\\/])`)
+	// A path through a repository folder of the Hugging Face cache.
+	cacheRepoRe = regexp.MustCompile(`[^\s"'=,]*models--[^\s"'=,]+`)
+	extRe       = regexp.MustCompile(`\.[A-Za-z0-9]{1,11}$`)
+	commandRe   = regexp.MustCompile(`\s(?:--?[A-Za-z]|/|~/|[A-Za-z]:[\\/])`)
 )
 
 // redactPaths reduces every absolute path to its base name. whole says the string is a single value, so a path
@@ -42,14 +44,18 @@ func redactPaths(s string, whole bool) string {
 		}
 	}
 	var b strings.Builder
-	copied := 0
+	copied, word := 0, 0 // word: end of the possible URL scheme around i, found once per word
 	for i := 0; i < len(s); {
 		if i > 0 && isAlnum(s[i-1]) { // a path or URL starts at a word boundary
 			i++
 			continue
 		}
 		if isLetter(s[i]) {
-			if u := urlRe.FindString(s[i:]); u != "" {
+			if i >= word {
+				word = schemeEnd(s, i)
+			}
+			if u := urlRe.FindString(s[word:]); u != "" {
+				u = s[i:word] + u
 				u = strings.TrimRight(u, ".:)")
 				if !strings.Contains(u, "[") {
 					u = strings.TrimRight(u, "]")
@@ -74,6 +80,22 @@ func redactPaths(s string, whole bool) string {
 	return homeSegRe.ReplaceAllString(b.String(), "${1}"+Marker+"${3}")
 }
 
+// schemeEnd is the end of the letters, digits, "+", "." and "-" that start at i.
+func schemeEnd(s string, i int) int {
+	for i < len(s) && (isAlnum(s[i]) || s[i] == '+' || s[i] == '.' || s[i] == '-') {
+		i++
+	}
+	return i
+}
+
+// routeEnd is the end of the word at i, which may hold more than a path.
+func routeEnd(s string, i int) int {
+	if n := strings.IndexAny(s[i:], " \t\r\n\"'<>|,;:"); n >= 0 {
+		return i + n
+	}
+	return len(s)
+}
+
 // pathEnd returns the end of the absolute path starting at s[i], or i when none starts there.
 func pathEnd(s string, i int) int {
 	t := s[i:]
@@ -90,7 +112,7 @@ func pathEnd(s string, i int) int {
 		if !unixRe.MatchString(t) {
 			return i
 		}
-		if routeRe.MatchString(t) || verbRe.MatchString(s[max(0, i-8):i]) && !homeSegRe.MatchString(t) {
+		if routeRe.MatchString(t) || verbRe.MatchString(s[max(0, i-8):i]) && !homeSegRe.MatchString(s[i:routeEnd(s, i)]) {
 			return i
 		}
 	case t[0] == '~':
@@ -123,7 +145,7 @@ func pathEnd(s string, i int) int {
 			break
 		}
 		k := end + 1
-		if k >= len(s) || !isAlnum(s[k]) || driveRe.MatchString(s[k:]) || urlRe.MatchString(s[k:]) {
+		if k >= len(s) || !isAlnum(s[k]) || driveRe.MatchString(s[k:]) || isLetter(s[k]) && urlRe.MatchString(s[schemeEnd(s, k):]) {
 			break
 		}
 		// Look over at most three words for the one that continues the path.
@@ -201,6 +223,16 @@ func baseName(p string) string {
 	}
 	if base == "." || base == ".." || base == "~" {
 		return "<path>"
+	}
+	return base
+}
+
+// hideCacheRepo reduces a path matched by cacheRepoRe to the file it names, and to nothing when it names the repository.
+func hideCacheRepo(p string) string {
+	p = strings.TrimRight(p, `/\`)
+	base := p[strings.LastIndexAny(p, `/\`)+1:]
+	if hashRe.MatchString(base) || strings.HasPrefix(base, "models--") || base == "snapshots" {
+		return Marker
 	}
 	return base
 }

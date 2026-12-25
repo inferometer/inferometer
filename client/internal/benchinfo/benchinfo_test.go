@@ -527,3 +527,40 @@ func TestSchemaFileMatchesTypes(t *testing.T) {
 	}
 	check("doc", reflect.TypeOf(Doc{}), root)
 }
+
+func TestImpossibleNumbersBecomeUnknown(t *testing.T) {
+	d, warn := parseDoc([]byte(`{"schema":"inferometer.benchinfo","version":"1.1",
+		"runtime":{"context_size":10000000,"slots":1000000,"parallel":4},"limits":{"max_context":-1},
+		"model":{"weight_bytes":2251799813685248,"experts_total":-4,"context_length":32768,"parts":{"trunk":{"bytes":-3}}}}`))
+	if d == nil {
+		t.Fatal(warn)
+	}
+	if d.Runtime.ContextSize != 0 || d.Runtime.Slots != 0 || d.Limits.MaxContext != 0 || d.Model.WeightBytes != 0 || d.Model.ExpertsTotal != nil || d.Model.Parts.Trunk.Bytes != 0 {
+		t.Errorf("impossible values kept: %+v", d)
+	}
+	if d.Runtime.Parallel != 4 || d.Model.ContextLength != 32768 {
+		t.Error("a good value was dropped")
+	}
+	if len(warn) != 1 || !strings.Contains(warn[0], "runtime.slots") || !strings.Contains(warn[0], "model.weight_bytes") {
+		t.Errorf("warnings = %q", warn)
+	}
+}
+
+// A part without a size may be most of the model, so the share on the GPU stays unknown.
+func TestGPUFractionNeedsEverySize(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	trunk := &Part{Bytes: 100, VRAMBytes: n(100)}
+	if f, ok := gpuFraction(Parts{Trunk: trunk, Experts: &Part{RAMBytes: n(900)}}); ok {
+		t.Errorf("fraction %v although the experts have no size", f)
+	}
+	experts := 64
+	d := &Doc{Model: Model{ExpertsTotal: &experts, Parts: Parts{Trunk: trunk}}}
+	var e schema.EngineInfo
+	if ApplyEngine(d, &e); e.GPULayersFrac != nil {
+		t.Errorf("fraction %v although the engine left out the experts", *e.GPULayersFrac)
+	}
+	d.Model.ExpertsTotal = nil
+	if ApplyEngine(d, &e); e.GPULayersFrac == nil || *e.GPULayersFrac != 1 {
+		t.Errorf("fraction %v, want 1 for a model without experts", e.GPULayersFrac)
+	}
+}

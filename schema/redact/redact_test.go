@@ -78,6 +78,32 @@ func TestString(t *testing.T) {
 		{"mdns", "reach box.lan failed", "reach " + m + " failed"},
 		{"url host", "http://mybox:8080/v1", "http://" + m + ":8080/v1"},
 		{"windows host", `DESKTOP-AB12CD3\alice`, m},
+		{"user at address", "ssh bob@10.0.0.4", "ssh " + m},
+
+		// Secret words at the end of a longer name.
+		{"glued password", "koboldcpp --adminpassword hunter2 --port 1", "koboldcpp --adminpassword " + m + " --port 1"},
+		{"glued key", "koboldcpp --hordekey=hunter2 --port 1", "koboldcpp --hordekey=" + m + " --port 1"},
+		{"glued token", "tgi --ngrokauthtoken hunter2", "tgi --ngrokauthtoken " + m},
+		{"key flag", "srv --key hunter2 -c 1", "srv --key " + m + " -c 1"},
+		{"key flag equals", "srv --key=hunter2", "srv --key=" + m},
+		{"pass flag", "srv --pass hunter2 --admin-pass hunter3", "srv --pass " + m + " --admin-pass " + m},
+		{"horde config", "koboldcpp --hordeconfig MyModel 512 2048 hunter2 alicespc --port 1", "koboldcpp --hordeconfig " + m + " --port 1"},
+		{"password in a sentence", "login with password hunter2x failed", "login with password " + m + " failed"},
+		{"url key", "http://example.com/x?a=1&key=hunter2&b=2", "http://example.com/x?a=1&key=" + m + "&b=2"},
+		{"url signature", "http://example.com/x?sig=hunter2", "http://example.com/x?sig=" + m},
+		{"url amazon", "https://example.com/x?X-Amz-Credential=AKx&X-Amz-Signature=ff", "https://example.com/x?X-Amz-Credential=" + m + "&X-Amz-Signature=" + m},
+		{"key with quote", `srv --api-key "a\"b" -c 1`, `srv --api-key "` + m + `" -c 1`},
+
+		// Every host of a list.
+		{"host list", "srv --rpc 10.0.0.5:50052,mybox:50052 -c 1", "srv --rpc " + m + ":50052," + m + ":50052 -c 1"},
+		{"host list keeps loopback", "srv --rpc localhost:50052,box-b:50052", "srv --rpc localhost:50052," + m + ":50052"},
+		{"longer host flag", "srv --dist-init-addr mybox:5000", "srv --dist-init-addr " + m + ":5000"},
+
+		// Text the user wrote for the model.
+		{"prompt", `cli -p "my private text" -n 5`, `cli -p "` + m + `" -n 5`},
+		{"prompt without quotes", "srv --system-prompt You are Bob's helper at 5 Elm St --port 1", "srv --system-prompt " + m + " --port 1"},
+		{"prompt equals", `srv "--system-prompt=You are Bob" -c 1`, `srv "--system-prompt=` + m + `" -c 1`},
+		{"prompt with quotes in it", `srv --system-prompt "say \"hi Bob\" now" -c 1`, `srv --system-prompt "` + m + `" -c 1`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := String(c.in)
@@ -103,6 +129,9 @@ func TestStringKeeps(t *testing.T) {
 		"https://github.com/ggml-org/llama.cpp/releases/tag/b1", "std::vector a::b", "at 12:34:56", "pci 0000:0a:00.0",
 		"pp512@d4096: 5 reps", "--max-tokens 128 --eos-token </s> --tokenizer x", "n_tokens = 5, eos_token_id: 7, special_eos_token=2",
 		"7 / 2 and 7 // 2", "</s> <</SYS>>", "http://{host}:{port}", "srv --api-key {key}", "llama-server: error while loading shared libraries",
+		"llama-bench -p 512 -n 128", "docker run -p 8080:80 img", "srv --prompt-cache --no-display-prompt -c 1", "--hotkey f1 --cache-key model --max-token 5 --maxtoken 5",
+		"key: general.name", "3 tests pass: ok", "password required", "https://example.com/x?a=1&page=2&max_tokens=5", "monkey=1 signal=2 compass=3", "--rpc 127.0.0.1:50052",
+		"--num-keys many --sort-key size", "detoken=5us subtoken=7",
 		"NUMA node: 0", "vllm-openai@sha256:0123456789abcdef", "key general.name: missing",
 	} {
 		if got := String(s); got != s {
@@ -164,7 +193,6 @@ func TestSplitArgvAndFlagMaps(t *testing.T) {
 	run := golden(t)
 	run.Provenance = &schema.Provenance{LaunchArgv: []string{"srv", "--api-key", "hunter2", "-m", "/home/bob smith/x.gguf", "--model=/home/bob smith/y.gguf", "-c", "4096"}}
 	run.Engine.Flags = map[string]any{"api_key": "hunter2", "ctx": 4096, "host": "mybox", "bind": "127.0.0.1:80", "model_file": "/srv/m/x.gguf"}
-	run.Engine.FlagsExtra = map[string]any{"token": 12345, "/home/alice/x": true, "nested": map[string]any{"password": "pw"}}
 	out, _, err := Options{}.Run(run)
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +202,32 @@ func TestSplitArgvAndFlagMaps(t *testing.T) {
 	}
 	if want := map[string]any{"api_key": Marker, "ctx": 4096.0, "host": Marker, "bind": "127.0.0.1:80", "model_file": "x.gguf"}; !reflect.DeepEqual(out.Engine.Flags, want) {
 		t.Errorf("flags = %v", out.Engine.Flags)
+	}
+	run.Provenance.LaunchArgv = []string{"srv", "--host", "mybox", "--rpc", "mybox:50052,127.0.0.1:50053", "--api-key", "first1234", "second5678", "--hordeconfig", "m", "512", "hunter2", "pc",
+		"--system-prompt", "You are Bob", "--system-prompt=You are Bob", "--key=hunter2", "-p", "512", "--user", "bob", "--addr", "http://mybox:80", "--jinja", "--alias", "qwen"}
+	run.Engine.Flags = map[string]any{"rpc": []any{"mybox:50052"}, "key": "hunter2", "adminpassword": "hunter2", "system_prompt": "You are Bob", "prompt_cache": "on", "verbose_prompt": true}
+	if out, _, err = (Options{}).Run(run); err != nil {
+		t.Fatal(err)
+	}
+	const mk = Marker
+	if want := []string{"srv", "--host", mk, "--rpc", mk + ":50052,127.0.0.1:50053", "--api-key", mk, mk, "--hordeconfig", mk, mk, mk, mk,
+		"--system-prompt", mk, "--system-prompt=" + mk, "--key=" + mk, "-p", "512", "--user", mk, "--addr", "http://" + mk + ":80", "--jinja", "--alias", "qwen"}; !reflect.DeepEqual(out.Provenance.LaunchArgv, want) {
+		t.Errorf("argv = %q\nwant   %q", out.Provenance.LaunchArgv, want)
+	}
+	if want := map[string]any{"rpc": []any{mk + ":50052"}, "key": mk, "adminpassword": mk, "system_prompt": mk, "prompt_cache": "on", "verbose_prompt": true}; !reflect.DeepEqual(out.Engine.Flags, want) {
+		t.Errorf("flags = %v", out.Engine.Flags)
+	}
+	if again, n, _ := (Options{}).Run(out); n != 0 {
+		t.Errorf("not idempotent: %d changes, argv %q", n, again.Provenance.LaunchArgv)
+	}
+}
+
+func TestSecretFlagsExtra(t *testing.T) {
+	run := golden(t)
+	run.Engine.FlagsExtra = map[string]any{"token": 12345, "/home/alice/x": true, "nested": map[string]any{"password": "pw"}}
+	out, _, err := Options{}.Run(run)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if want := map[string]any{"token": Marker, "x": true, "nested": map[string]any{"password": Marker}}; !reflect.DeepEqual(out.Engine.FlagsExtra, want) {
 		t.Errorf("flags_extra = %v", out.Engine.FlagsExtra)

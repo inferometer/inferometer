@@ -358,7 +358,63 @@ func parseDoc(body []byte) (*Doc, []string) {
 		return nil, []string{fmt.Sprintf("benchinfo: unsupported major version %d (client supports %d.x); using probes",
 			major, SupportedMajor)}
 	}
-	return &d, nil
+	return &d, d.dropImpossible()
+}
+
+// The largest values a run document accepts (schema.Validate).
+const (
+	maxContext    = 8_000_000
+	maxSlots      = 100_000
+	maxModelBytes = int64(1) << 50
+)
+
+// dropImpossible makes numbers that no real engine has unknown, so that one wrong field does not make the finished run
+// impossible to upload. It returns one warning that names the fields.
+func (d *Doc) dropImpossible() []string {
+	var bad []string
+	small := func(name string, limit int, v *int) {
+		if *v < 0 || *v > limit {
+			*v = 0
+			bad = append(bad, name)
+		}
+	}
+	large := func(name string, v *int64) {
+		if *v < 0 || *v > maxModelBytes {
+			*v = 0
+			bad = append(bad, name)
+		}
+	}
+	small("runtime.context_size", maxContext, &d.Runtime.ContextSize)
+	small("limits.max_context", maxContext, &d.Limits.MaxContext)
+	small("model.context_length", maxContext, &d.Model.ContextLength)
+	small("runtime.slots", maxSlots, &d.Runtime.Slots)
+	small("runtime.parallel", maxSlots, &d.Runtime.Parallel)
+	small("limits.max_concurrency", maxSlots, &d.Limits.MaxConcurrency)
+	large("model.weight_bytes", &d.Model.WeightBytes)
+	large("model.file_bytes", &d.Model.FileBytes)
+	large("model.source.weight_bytes", &d.Model.Source.WeightBytes)
+	large("model.params_total", &d.Model.ParamsTotal)
+	large("model.params_active", &d.Model.ParamsActive)
+	for _, p := range []struct {
+		name string
+		part *Part
+	}{{"experts", d.Model.Parts.Experts}, {"trunk", d.Model.Parts.Trunk}, {"engram", d.Model.Parts.Engram},
+		{"draft", d.Model.Parts.Draft}, {"vision", d.Model.Parts.Vision}} {
+		if p.part != nil {
+			large("model.parts."+p.name+".bytes", &p.part.Bytes)
+		}
+	}
+	for name, v := range map[string]**int{"model.experts_total": &d.Model.ExpertsTotal, "model.experts_active": &d.Model.ExpertsActive} {
+		if *v != nil && **v < 0 {
+			*v = nil
+			bad = append(bad, name)
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	sort.Strings(bad)
+	return []string{"benchinfo: ignored impossible values in " + strings.Join(bad, ", ")}
 }
 
 // majorVersion parses the leading component of "1", "1.0" or "1.0.0".
@@ -495,7 +551,8 @@ func ApplyEngine(d *Doc, e *schema.EngineInfo) {
 	if s := d.Capabilities.Logprobs.Semantics; s == "raw" || s == "post_sampling" {
 		e.LogprobSemantics = s
 	}
-	if f, ok := gpuFraction(d.Model.Parts); ok && e.GPULayersFrac == nil {
+	moe := d.Model.ExpertsTotal != nil && *d.Model.ExpertsTotal > 0
+	if f, ok := gpuFraction(d.Model.Parts); ok && e.GPULayersFrac == nil && (d.Model.Parts.Experts != nil || !moe) {
 		e.GPULayersFrac = &f
 	}
 	if n := d.Runtime.ContextSize; n > 0 {
@@ -1071,11 +1128,12 @@ func (p *Part) run() *schema.QuantPart {
 // is made to stay in RAM or on disk. Unknown unless every main part states it.
 func gpuFraction(p Parts) (float64, bool) {
 	var total, vram int64
-	for _, x := range []*schema.QuantPart{p.Experts.run(), p.Trunk.run()} {
-		if x == nil {
+	for _, part := range []*Part{p.Experts, p.Trunk} {
+		if part == nil {
 			continue
 		}
-		if x.VRAMBytes == nil {
+		x := part.run()
+		if x == nil || x.VRAMBytes == nil { // a part without a size may be most of the model
 			return 0, false
 		}
 		total += x.Bytes

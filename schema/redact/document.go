@@ -126,13 +126,24 @@ var (
 	routeShapeRe = regexp.MustCompile(`^/?[a-z0-9_.-]+(?:/[a-z0-9_.-]+){0,4}/?$`)
 )
 
+// maxFieldDepth is the number of segments of the longest path in fieldClasses. Below that depth a field can only belong
+// to a "**" subtree, so walk stops recording the path there: a document may nest thousands of levels.
+var maxFieldDepth = func() int {
+	n := 0
+	for p := range fieldClasses {
+		n = max(n, strings.Count(p, ".")+1)
+	}
+	return n
+}()
+
 // classOf looks path up, then its "*" (one map key) and "**" (whole subtree) forms.
 func classOf(path []string) class {
-	p := strings.Join(path, ".")
-	if c, ok := fieldClasses[p]; ok {
-		return c
+	if len(path) <= maxFieldDepth {
+		if c, ok := fieldClasses[strings.Join(path, ".")]; ok {
+			return c
+		}
 	}
-	for i := len(path) - 1; i > 0; i-- {
+	for i := min(len(path)-1, maxFieldDepth); i > 0; i-- {
 		pre := strings.Join(path[:i], ".")
 		if i == len(path)-1 {
 			if c, ok := fieldClasses[pre+".*"]; ok {
@@ -215,19 +226,38 @@ func (c *compiled) walk(v any, path []string, n *int) any {
 		}
 		return out
 	case []any:
-		secretNext := false
+		flag, nth := "", 0 // the flag before, and how many of its values have been seen
 		for i, x := range t {
 			s, isString := x.(string)
-			// ["--api-key", "VALUE"]: the value is its own element.
-			if isString && secretNext && !openValue(s) && !strings.HasPrefix(s, "--") {
-				if s != Marker {
-					*n++
-				}
-				t[i], secretNext = Marker, false
+			if !isString {
+				flag = ""
+				t[i] = c.walk(x, path, n)
 				continue
 			}
-			secretNext = isString && strings.HasPrefix(s, "-") && !strings.Contains(s, "=") && secretName(s)
-			t[i] = c.walk(x, path, n)
+			// ["--api-key", "VALUE"]: the value is its own element. ["--api-key=VALUE"]: it runs to the end of the element.
+			out, done := s, false
+			if flag != "" {
+				out, done = argValue(flag, s, nth)
+				nth++
+			}
+			if !done {
+				flag, nth = "", 0
+				if name, v, ok := strings.Cut(s, "="); strings.HasPrefix(s, "-") && !ok {
+					flag = s
+				} else if ok && strings.HasPrefix(s, "-") {
+					if v, done = argValue(name, v, 0); done {
+						out = name + "=" + v
+					}
+				}
+			}
+			if !done {
+				t[i] = c.walk(x, path, n)
+				continue
+			}
+			if out != s {
+				*n++
+			}
+			t[i] = out
 		}
 		return t
 	case map[string]any:
@@ -238,10 +268,14 @@ func (c *compiled) walk(v any, path []string, n *int) any {
 		}
 		for _, k := range keys {
 			x := t[k]
-			sub := append(path[:len(path):len(path)], k)
+			sub := path
+			if len(path) <= maxFieldDepth+1 {
+				sub = append(path[:len(path):len(path)], k)
+			}
 			nv, nk := any(nil), k
 			switch s, isString := x.(string); {
-			case open && secretName(k) && x != nil && (!isString || !openValue(s)) && !isBool(x):
+			case open && secretFlag(k) && x != nil && (!isString || !openValue(s)) && !isBool(x),
+				open && isString && promptName(k) && !openPrompt(s):
 				nv = Marker
 				*n++
 			case open && isString && hostKey(k) && !keepHost(s):
@@ -249,11 +283,19 @@ func (c *compiled) walk(v any, path []string, n *int) any {
 				if nv != s {
 					*n++
 				}
+			case open && hostKey(k) && isStrings(x):
+				for i, h := range x.([]any) {
+					if out := replaceHostValue(h.(string)); out != h {
+						x.([]any)[i] = out
+						*n++
+					}
+				}
+				nv = x
 			default:
 				nv = c.walk(x, sub, n)
 			}
 			if open {
-				if nk = c.text(k, full|rWhole); nk != k {
+				if nk = c.field(k, classValue); nk != k {
 					*n++
 					delete(t, k)
 				}
@@ -290,18 +332,69 @@ func Argv(argv []string) []string {
 	return out
 }
 
+// argValue treats s as value number nth of a command-line flag. done=false: s is not a value that needs this, so the
+// ordinary rules apply to it.
+func argValue(flag, s string, nth int) (out string, done bool) {
+	next := strings.HasPrefix(s, "-") // the next flag, or a value like "-x9"
+	switch {
+	case strings.ContainsAny(flag, " \t"):
+		return s, false // a command line in one element
+	case s == Marker:
+		return s, secretFlag(flag) || promptName(flag)
+	case secretFlag(flag):
+		if openValue(s) || strings.HasPrefix(s, "--") || next && nth > 0 {
+			return s, false
+		}
+		// Some flags take a list: keys (vLLM), or model, sizes, key and worker name (KoboldCpp).
+		list := strings.Contains(flag, "key") && extraKeyRe.MatchString(" "+s) || strings.HasSuffix(strings.ToLower(flag), "hordeconfig")
+		return Marker, nth == 0 || list
+	case promptName(flag):
+		if nth == 0 && !openPrompt(s) && (!next || strings.Contains(s, " ")) {
+			return Marker, true
+		}
+	case hostKey(flag):
+		if nth == 0 && !next && !strings.Contains(s, "/") {
+			return replaceHostValue(s), true
+		}
+	}
+	return s, false
+}
+
+func isStrings(v any) bool {
+	l, ok := v.([]any)
+	for _, x := range l {
+		if _, isString := x.(string); !isString {
+			return false
+		}
+	}
+	return ok
+}
+
 func isBool(v any) bool { _, ok := v.(bool); return ok }
 
 func hostKey(k string) bool {
-	switch strings.ToLower(strings.TrimLeft(k, "-")) {
-	case "host", "hostname", "addr", "address", "bind", "listen", "user", "username", "login":
+	w := words(k)
+	if len(w) == 0 {
+		return false
+	}
+	switch w[len(w)-1] {
+	case "host", "hosts", "hostname", "addr", "address", "bind", "listen", "rpc", "peer", "peers", "user", "username", "login", "hordeworkername":
 		return true
+	case "server", "servers":
+		return len(w) > 1 && w[len(w)-2] == "rpc"
 	}
 	return false
 }
 
 // replaceHostValue removes a host name but keeps a loopback address with its port.
 func replaceHostValue(s string) string {
+	if strings.Contains(s, ",") {
+		parts := strings.Split(s, ",")
+		for i, p := range parts {
+			parts[i] = replaceHostValue(strings.TrimSpace(p))
+		}
+		return strings.Join(parts, ",")
+	}
 	h, port := s, ""
 	if i := strings.LastIndexByte(s, ':'); i >= 0 && strings.Count(s, ":") == 1 {
 		h, port = s[:i], s[i:]

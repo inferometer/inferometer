@@ -42,5 +42,6 @@ func (a thinkingAdapter) Complete(ctx context.Context, req adapters.GenRequest) 
 			req.MinTokens = req.MaxTokens
 		}
 	}
-	return a.Adapter.Complete(ctx, req)
+	res, err := a.Adapter.Complete(ctx, req)
+	return checkReply(ctx, a.Adapter, req, res), err // req holds the final max_tokens here
 }

@@ -259,6 +259,13 @@ Using streaming (`stream:true`, `stream_options.include_usage:true`):
   `detection_warnings` line). Engine-global "last request" endpoints (koboldcpp `/api/extra/perf`) are used only
   when both their prompt and completion token counters match the request; if that cannot be verified, no native
   value is used.
+- **Token counts that cannot be true**: an engine's count above `max_tokens` is not used for a speed, and neither is its native
+  decode rate. The client counts what arrived: from the stream when it had exactly `max_tokens` chunks, else with the engine's
+  tokenizer. If neither works, the request yields no decode speed and `detection_warnings` says why.
+- **Replies that end early**: a decode request that returns less than a quarter of the tokens asked for (32 of 128) yields no
+  decode speed. The client tries up to 2 more prompts; if none is long enough, the test is skipped with reason `error`. Longer
+  replies below the full length count, and `detection_warnings` lists their token counts. A concurrency level where most replies
+  are that short is not published.
 - Reported `pp`/`tg` = native if available, else client. Both are stored, along with `timing_source`.
 
 ### 6.2 Warmup (P2)
@@ -884,13 +891,19 @@ and truncated streams are recorded as `errored: true` with `error_kind` `http|ti
 from `n` and accuracy (counted in `summary.errors`), rather than being graded as wrong answers. A grader that fails
 to run records `unsupported` (Python unavailable) or `grader`.
 
-Python execution: HumanEval and the 10 custom code tasks run candidate Python through `python3` (fallback `python`)
-with `-I` in a fresh temporary directory per program, a 10 s timeout and bounded stdout/stderr capture (first 400
-characters, error tail recorded). This is timeout-bounded but **not** a security sandbox (no network/filesystem
-isolation; same user privileges), so run the client only on a machine where executing model-authored code is
-acceptable. If no interpreter is found, `humaneval` is skipped (`summary.accuracy: null`, `skipped: "unsupported"`,
-skip/warning recorded) without sending requests, and the 10 custom code tasks are recorded as `errored` with
-`error_kind: "unsupported"`; all other benches still run.
+Python execution: HumanEval and the 10 custom code tasks run Python code that the model wrote, on the PC where the client runs.
+They run only after an explicit yes: the flag `--run-model-code`, or a yes to the question the client asks before a `full` run.
+`--yes` is not a yes to this question. Without it nothing is sent for these tasks: `humaneval` is skipped
+(`skipped: "restricted"`, `summary.accuracy: null`), and the 10 custom code tasks are recorded as `errored` with
+`error_kind: "unsupported"` and an `error` that starts with "not run". They never count as wrong answers.
+
+Each program runs through `python3` (fallback `python`) with `-I`, in an empty temporary folder that is also its home, with a clean
+environment (no API keys or other variables of the user), a 10 s limit, at most 2 GB of memory and 16 MB per written file where the
+system offers such limits (memory: Linux and Windows; file size: Linux and macOS), and the first 400 characters of its output kept.
+A program passes only if it exits with status 0 **and** printed a random marker that the harness adds as its last line, so a program
+that exits before the tests fails. **This limits accidents. It is not a sandbox**: the code has the user's rights and can read the
+user's files and use the network. Allow it only on a machine where that is acceptable. If no interpreter runs a trivial test
+program, `humaneval` is skipped with `"unsupported"` and the custom code tasks are errored the same way. All other benches still run.
 
 **Choice order (qbench 1.1, suite 2.0).** The upstream TruthfulQA MC1 file lists the correct choice first in every item, so a model that always
 answered A scored 100%. Version 1.1 shuffles the choices with a fixed seed per item; always answering A now scores 30%, random guessing

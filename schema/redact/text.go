@@ -27,6 +27,9 @@ type Options struct {
 	HomeDir  string   // the user's home directory
 	Endpoint string   // engine endpoint URL; loopback endpoints are kept
 	Secrets  []string // API keys etc.; removed verbatim everywhere, also from model output
+	// HideCacheRepos removes repository names that appear only as a folder of the local Hugging Face cache
+	// (".../models--org--name/snapshots/<hash>"). Such a name may be that of a private repository.
+	HideCacheRepos bool
 }
 
 // String removes private data from free text using the pattern rules only.
@@ -87,6 +90,7 @@ type compiled struct {
 	home     []string         // spellings of the home directory
 	names    []*regexp.Regexp // host and login name, whole words
 	hostOut  *regexp.Regexp   // host name, only when distinctive enough to be removed from model output
+	hideRepo bool             // see Options.HideCacheRepos
 }
 
 // genericNames are account and host names that identify nobody. Removing them as whole words damages text
@@ -98,7 +102,7 @@ var genericNames = map[string]bool{
 }
 
 func (o Options) compile() *compiled {
-	c := &compiled{}
+	c := &compiled{hideRepo: o.HideCacheRepos}
 	for _, s := range o.Secrets {
 		if s = strings.TrimSpace(s); len(s) >= 4 {
 			c.exact = append(c.exact, s)
@@ -174,6 +178,9 @@ func (c *compiled) text(s string, r rules) string {
 	for _, e := range c.endpoint {
 		s = strings.ReplaceAll(s, e, Marker)
 	}
+	if c.hideRepo && strings.Contains(s, "models--") {
+		s = cacheRepoRe.ReplaceAllStringFunc(s, hideCacheRepo)
+	}
 	if r&rSecrets != 0 {
 		s = redactSecrets(s)
 	}
@@ -213,11 +220,14 @@ var (
 	domainRe = regexp.MustCompile(`(?i)\b[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.(?:local|lan|internal|home|corp|localdomain|ts\.net|ngrok\.io|ngrok\.app|ngrok-free\.app|trycloudflare\.com)\b`)
 	// host=name, machine: name, user=name. The value may be quoted.
 	nameKVRe = regexp.MustCompile(`(?i)\b(host(?:_?name)?|machine(?:_?name)?|computer(?:_?name)?|node(?:_?name)|user(?:_?name)?|login|owner|logname)("?\s*[=:]\s*["']?)([A-Za-z0-9][A-Za-z0-9._-]*)`)
-	// --host mybox, --addr mybox:8080.
-	hostFlagRe = regexp.MustCompile(`(?i)(^|[\s"'\[,])(--?(?:host(?:name)?|addr(?:ess)?|bind|listen|rpc)(?:\s*=\s*|"?\s*,\s*"?|\s+)["']?)([A-Za-z0-9][A-Za-z0-9._-]*)`)
-	winHostRe  = regexp.MustCompile(`\b(?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{5,}(?:\\+[A-Za-z0-9_.$-]+)?`)
-	awsHostRe  = regexp.MustCompile(`\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b`)
-	numberRe   = regexp.MustCompile(`^\d+$`)
+	// --host mybox, --addr mybox:8080, --rpc gpu1:50052,gpu2:50052.
+	hostFlagRe = regexp.MustCompile(`(?i)(^|[\s"'\[,])(--?(?:[a-z0-9]+[-_])*(?:host(?:s|name)?|addr(?:ess)?|bind|listen|rpc(?:[-_]?servers?)?|peers?|username|hordeworkername)(?:\s*=\s*|"?\s*,\s*"?|\s+)["']?)((?:` + Marker + `|[A-Za-z0-9])[A-Za-z0-9._,:<>-]*)`)
+	hostItemRe = regexp.MustCompile(`^(?:` + Marker + `|[A-Za-z0-9][A-Za-z0-9._-]*)(?::\d+)?$`)
+	// bob@10.0.0.4, after the address is gone.
+	userAtRe  = regexp.MustCompile(`\b[A-Za-z0-9][A-Za-z0-9._%+\-]*@` + Marker)
+	winHostRe = regexp.MustCompile(`\b(?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{5,}(?:\\+[A-Za-z0-9_.$-]+)?`)
+	awsHostRe = regexp.MustCompile(`\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b`)
+	numberRe  = regexp.MustCompile(`^\d+$`)
 )
 
 func redactNames(s string) string {
@@ -230,8 +240,28 @@ func redactNames(s string) string {
 	s = winHostRe.ReplaceAllString(s, Marker)
 	s = awsHostRe.ReplaceAllString(s, Marker)
 	s = replaceValue(nameKVRe, 3, s, keepHost)
-	s = replaceValue(hostFlagRe, 3, s, keepHost)
+	s = userAtRe.ReplaceAllString(s, Marker)
+	s = editValue(hostFlagRe, 3, s, hostList)
 	return domainRe.ReplaceAllString(s, Marker)
+}
+
+// hostList removes the host names from "host", "host:port" or a comma-separated list of those. A part that has another
+// shape ends the list.
+func hostList(v string) string {
+	parts := strings.Split(v, ",")
+	for i, p := range parts {
+		if i > 0 && !hostItemRe.MatchString(p) {
+			break
+		}
+		host, port, found := strings.Cut(p, ":")
+		if host == "" || host == Marker || keepHost(host) {
+			continue
+		}
+		if parts[i] = Marker; found {
+			parts[i] += ":" + port
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // keepHost reports values that name no private machine or person.
@@ -249,14 +279,26 @@ func keepHost(v string) bool {
 
 // replaceValue replaces submatch group g of every match unless keep accepts it.
 func replaceValue(re *regexp.Regexp, g int, s string, keep func(string) bool) string {
+	return editValue(re, g, s, func(v string) string {
+		if keep(v) {
+			return v
+		}
+		return Marker
+	})
+}
+
+// editValue passes submatch group g of every match through f.
+func editValue(re *regexp.Regexp, g int, s string, f func(string) string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
-		if keep(s[m[2*g]:m[2*g+1]]) {
+		v := s[m[2*g]:m[2*g+1]]
+		out := f(v)
+		if out == v {
 			continue
 		}
 		b.WriteString(s[last:m[2*g]])
-		b.WriteString(Marker)
+		b.WriteString(out)
 		last = m[2*g+1]
 	}
 	if last == 0 {
