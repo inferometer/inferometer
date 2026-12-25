@@ -443,7 +443,7 @@ JSON grammar. Every answer is graded. The cases are fixed and the same for every
 | Id | Shape | Graded answers |
 |---|---|---|
 | `dialog` | 4 chats of 11 turns. The user gives 8 notes and changes some of them; the replies are 16 tokens at most. Then come 3 questions: a changed fact, a sum, an unchanged fact | 12 |
-| `tool_calls` | 12 single requests with the same 8 tools and no `tool_choice`, so the engine uses its default, `auto`. For 3 of them no tool fits, and a call is wrong | 12 |
+| `tool_calls` | 12 single requests with the same 4 tools and no `tool_choice`, so the engine uses its default, `auto`. For 3 of them no tool fits, and a call is wrong | 12 |
 | `json_schema` | 8 `json_fill` items (§8.1) with `response_format: json_schema` | 8 |
 
 **Requests.** Chat template, `temperature` 0, thinking off in every profile. The chats start with a unique line and then reuse their own turns.
