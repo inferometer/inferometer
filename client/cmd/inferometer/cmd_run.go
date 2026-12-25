@@ -244,7 +244,7 @@ func onSignal(f func(), which ...os.Signal) (stop func()) {
 // sanitizeCmd removes secrets and private data from a launch command and reduces path-like tokens to their base
 // name (never collect full file paths). Secrets go first, while quoting still shows where a value ends.
 func sanitizeCmd(s string) string {
-	fs := strings.Fields(redact.Options{Secrets: []string{apiKey}}.String(s))
+	fs := strings.Fields(redact.Options{Secrets: []string{apiKey}, HideCacheRepos: true}.String(s))
 	for i, t := range fs {
 		fs[i] = provenance.ScrubArg(t)
 	}
@@ -454,7 +454,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	cmdCwd := "" // where the paths in engineCmd start, when it was read from a process
 	engineName := o.engineName
 	in := bufio.NewReader(stdin)
-	local := decideLocal(w, o)
+	local := decideLocal(in, w, o)
 	if prec, ok := applyLocalModelPrecision(local, a, &id); ok {
 		fmt.Fprintf(w, "Model precision: %s (%s)\n", prec.Quant, precisionSourceLabel(prec.Source))
 	}
@@ -469,11 +469,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	enginePID, engineRoots = o.launchedPID, nil // never carry a previous engine (compare mode) into this run
 	libsBackend := ""
 	inspect := local && wantInspect(in, w, o)
-	if local {
+	backendKnown := normalizeBackend(o.engineBackend) != "" || normalizeBackend(eng.Backend) != "" || o.manifestBackend != ""
+	if local && (inspect || !backendKnown) {
 		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint); haveTree {
 			// Backend inference belongs to the default path, not to the opt-in: only the library *names* next to
-			// the serving executable are read (llama.cpp's API does not report its backend). Engine identity and
-			// the git checkout stay behind --inspect-process.
+			// the serving executable are read (llama.cpp's API does not report its backend), and only when nothing
+			// else says the backend. Engine identity and the git checkout stay behind --inspect-process.
 			libsBackend, _ = procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID)
 		} else if inspect {
 			fmt.Fprintln(w, "note: no local process found listening on that port")
@@ -522,6 +523,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	size := findModelSize(ctx, local, a, modelsize.Request{Launched: o.launchedModel, Cmdline: engineCmd, Engine: engineName,
 		Cwd: cmdCwd, HFRepo: engineReportedRepo(doc, mod)})
 	size.print(w)
+	cacheRepo := size.takeCacheRepo(engineCmd, mod)
 	engineCmd = sanitizeCmd(engineCmd)
 	backend, backendSource := pickBackend(o.engineBackend, eng.Backend, libsBackend, procinfo.BackendFromCmd(engineCmd))
 	if o.manifestBackend != "" {
@@ -679,6 +681,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	}
 	if err := os.WriteFile(o.out, data, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", o.out, err)
+	}
+	if err := upload.SaveCacheRepo(o.out, cacheRepo); err != nil {
+		fmt.Fprintf(w, "warning: %v\n", err)
 	}
 	if challenge != nil {
 		if err := upload.SaveChallenge(o.out, challenge); err != nil {
@@ -880,9 +885,9 @@ func precisionSourceLabel(src string) string {
 // The rule is host-based: an endpoint that is loopback (127.0.0.1, ::1, localhost) or one of this
 // machine's own interface addresses is this machine, so the common "benchmark an already-running
 // server" case records local hardware and telemetry. Only a genuinely different host is remote.
-// A tunnel that forwards a remote engine onto a loopback port is the exception; say so explicitly
-// with --engine-local no.
-func decideLocal(w io.Writer, o runOpts) bool {
+// A tunnel that forwards a remote engine onto a loopback port is the exception, and nothing in the endpoint shows it.
+// So an interactive run asks; otherwise the user says it with --engine-local no.
+func decideLocal(in *bufio.Reader, w io.Writer, o runOpts) bool {
 	switch strings.ToLower(o.engineLocal) {
 	case "yes", "y", "true":
 		return true
@@ -893,7 +898,17 @@ func decideLocal(w io.Writer, o runOpts) bool {
 		fmt.Fprintln(w, "Engine host is another machine: RUN REMOTELY (this machine's hardware is not recorded).")
 		return false
 	}
+	if o.launchedPID == 0 && !o.yes {
+		switch strings.ToLower(ask(in, w, "Does the engine run on this PC? Answer n if this address is an SSH tunnel or port forward to another machine. Y/n", "y")) {
+		case "n", "no":
+			fmt.Fprintln(w, "RUN REMOTELY: this machine's hardware is not recorded.")
+			return false
+		}
+	}
 	fmt.Fprintln(w, "Engine host is this machine (loopback or own address): recording local hardware and telemetry.")
+	if o.launchedPID == 0 && o.yes {
+		fmt.Fprintln(w, "If it is a tunnel to another machine, stop and add --engine-local no.")
+	}
 	return true
 }
 

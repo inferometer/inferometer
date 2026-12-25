@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/modelsize"
+	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -110,5 +113,59 @@ func TestRunRecordsModelSizeWithoutPaths(t *testing.T) {
 	_, r = run(runOpts{engineCmd: "vllm serve --model /nope/alice/m", engineName: "vllm"}, &quick)
 	if sz := r.Model.Evidence.Size; sz != nil {
 		t.Fatalf("missing model recorded %+v", sz)
+	}
+}
+
+// A repository that is known only from the cache folder may be private: its name reaches neither run.json nor the upload
+// without a yes, also not through the path the engine was started with.
+func TestCacheOnlyRepoNeedsAYes(t *testing.T) {
+	const repo, dir = "alice-smith/unreleased-model", "/data/hub/models--alice-smith--unreleased-model/snapshots/0123456789012345678901234567890123456789"
+	served := schema.ModelInfo{Evidence: schema.ModelEvidence{ServedIDs: []string{dir}}}
+	for name, c := range map[string]struct {
+		cmd  string
+		m    schema.ModelInfo
+		want string
+	}{
+		"only the folder":        {"vllm serve " + dir, served, repo},
+		"typed by the user":      {"vllm serve " + repo, served, ""},
+		"served under this name": {"", schema.ModelInfo{Evidence: schema.ModelEvidence{ServedIDs: []string{repo}}}, ""},
+		"reported by the engine": {"", schema.ModelInfo{Evidence: schema.ModelEvidence{HFRepo: repo}}, ""},
+	} {
+		s := measuredSize{Size: modelsize.Size{WeightBytes: 1, HFRepo: repo}}
+		if got := s.takeCacheRepo(c.cmd, c.m); got != c.want || (s.HFRepo == "") != (c.want != "") {
+			t.Errorf("%s: %q held back, %q kept", name, got, s.HFRepo)
+		}
+	}
+
+	if out := sanitizeCmd("vllm serve " + dir + " --port 1"); strings.Contains(out, "unreleased") {
+		t.Errorf("launch command keeps the name: %s", out)
+	}
+	run := &schema.Run{Model: served}
+	clean, _, err := upload.Scrub(run, scrubOptions(""))
+	if err != nil || strings.Contains(clean.Model.Evidence.ServedIDs[0], "unreleased") {
+		t.Errorf("served id %q, err %v", clean.Model.Evidence.ServedIDs, err)
+	}
+	if got := sanitizeCmd("llama-server -m " + dir + "/Public-Model-Q4_K_M.gguf"); got != "llama-server -m Public-Model-Q4_K_M.gguf" {
+		t.Errorf("file name lost: %s", got)
+	}
+
+	for answer, want := range map[string]string{"y\n": repo, "\n": "", "n\n": ""} {
+		run := &schema.Run{}
+		askCacheRepo(bufio.NewReader(strings.NewReader(answer)), io.Discard, run, repo, false)
+		if run.Model.Evidence.HFRepo != want {
+			t.Errorf("answer %q: repo %q", answer, run.Model.Evidence.HFRepo)
+		}
+	}
+	run = &schema.Run{}
+	if askCacheRepo(nil, io.Discard, run, repo, true); run.Model.Evidence.HFRepo != "" {
+		t.Error("--yes included the name")
+	}
+
+	path := filepath.Join(t.TempDir(), "run.json")
+	if err := upload.SaveCacheRepo(path, repo); err != nil || upload.LoadCacheRepo(path) != repo {
+		t.Errorf("note not kept: %v", err)
+	}
+	if err := upload.SaveCacheRepo(path, ""); err != nil || upload.LoadCacheRepo(path) != "" {
+		t.Errorf("the note of an earlier run stays: %v", err)
 	}
 }
