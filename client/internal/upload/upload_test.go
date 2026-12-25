@@ -160,7 +160,7 @@ func TestScrubCoversEveryLeakSeenInPublicRuns(t *testing.T) {
 func TestPreview(t *testing.T) {
 	run := goldenRun(t)
 	p := Preview(run, 1234)
-	for _, want := range []string{"Upload preview", run.Engine.Name, "Sections that will be sent", "- perf", "- hardware", "- engine", "- telemetry_summary", "bytes gzip", "1234 bytes", "Never sent"} {
+	for _, want := range []string{"Upload preview", run.Engine.Name, "Sections that will be sent", "- perf", "- hardware", "- engine", "- telemetry_summary", "bytes gzip", "1234 bytes", "Never sent", "https://inferometer.fyi/privacy"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("preview missing %q:\n%s", want, p)
 		}

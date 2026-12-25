@@ -45,6 +45,7 @@ func CheckPrivacy(packBytes []byte) error {
 }
 
 func checkMeta(meta, id, host, uname string) error {
+	uname = uname[strings.LastIndexAny(uname, `\/`)+1:] // Windows reports DOMAIN\user
 	// values only: parse strings out of the JSON to avoid flagging "/" in JSON syntax
 	var v any
 	_ = json.Unmarshal([]byte(meta), &v)
