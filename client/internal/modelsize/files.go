@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -166,7 +167,7 @@ func measureGGUF(path string, table *tableFile) (Size, error) {
 	for _, m := range metas {
 		switch {
 		case !hasEngram:
-			weights += m.FileBytes
+			weights += m.FileBytes - m.DraftBytes()
 		case m.TableOnly():
 			hasTable = true
 			engram += m.FileBytes
@@ -174,7 +175,7 @@ func measureGGUF(path string, table *tableFile) (Size, error) {
 			n := m.TableBytes()
 			hasTable = hasTable || n > 0
 			engram += n
-			weights += m.FileBytes - n
+			weights += m.FileBytes - n - m.DraftBytes()
 		}
 	}
 	if table != nil {
@@ -293,8 +294,9 @@ func measureStrata(path string, table *tableFile) (Size, error) {
 // ---- .basalt ----
 
 // A .basalt pack (Basalt, Tegel) is a table of named sections, optionally spread over NAME-01.basalt, NAME-02.basalt
-// and so on (model_format.hpp). One pack can hold the engram table, a draft head and a vision projector next to the
-// weights; those are taken out of the weights.
+// and so on (model_format.hpp). The weights are the tensors that the "meta" section lists plus the "experts" section.
+// Everything else is left out: the engram table, a draft head ("mtp" and "dspark" tensors or sections), a vision projector, the tokenizer, and second copies of
+// some weights in another layout ("dense", "hc8"), which would make the same quant look bigger than in other engines.
 const (
 	basaltMagic     = "BASALTMF"
 	basaltHeader    = 64
@@ -321,7 +323,7 @@ func measureBasalt(path string, table *tableFile) (Size, error) {
 	if fi.Size() != int64(le.Uint64(h[16:])) {
 		return Size{}, errPartial
 	}
-	files, total := []string{path}, fi.Size()
+	files := []string{path}
 	for i := range extra {
 		stem, ok := strings.CutSuffix(path, "-01.basalt")
 		if !ok {
@@ -332,9 +334,9 @@ func measureBasalt(path string, table *tableFile) (Size, error) {
 		if err != nil || fi.Size() != int64(le.Uint64(h[basaltHeader+sections*basaltEntry+i*basaltPartEntry:])) {
 			return Size{}, errPartial
 		}
-		files, total = append(files, p), total+fi.Size()
+		files = append(files, p)
 	}
-	var engram, other int64
+	var engram, weights int64
 	var meta struct {
 		KV      map[string]any `json:"gguf_kv"`
 		Tensors map[string]struct {
@@ -348,12 +350,12 @@ func measureBasalt(path string, table *tableFile) (Size, error) {
 		if off < 0 || n < 0 || in >= len(files) {
 			return Size{}, errNotModel
 		}
-		switch group, _, _ := strings.Cut(name, "/"); {
-		case name == "engram":
+		switch name {
+		case "engram":
 			engram += n
-		case group == "mtp" || group == "dspark" || group == "vision":
-			other += n
-		case name == "meta":
+		case "experts":
+			weights += n
+		case "meta":
 			if n > maxBasaltMeta {
 				return Size{}, errNotModel
 			}
@@ -362,22 +364,32 @@ func measureBasalt(path string, table *tableFile) (Size, error) {
 			}
 		}
 	}
-	// Most packs keep the table among the other tensors, and the metadata lists its size.
 	declared := gguf.DeclaresEngram(meta.KV)
-	if engram == 0 && declared {
-		for name, t := range meta.Tensors {
-			if gguf.IsEngramTensor(name) {
-				engram += t.Bytes
-			}
+	draft := gguf.DraftBlocks(maps.Keys(meta.Tensors))
+	var tensors, listed int64
+	for name, t := range meta.Tensors {
+		switch {
+		case t.Bytes < 0:
+			return Size{}, errNotModel
+		case declared && gguf.IsEngramTensor(name):
+			listed += t.Bytes
+		case !gguf.InBlocks(draft, name) && !strings.HasPrefix(name, "mtp.") && !strings.HasPrefix(name, "dspark."):
+			tensors += t.Bytes
 		}
 	}
-	weights := total - engram - other
+	if tensors == 0 {
+		return Size{}, errNotModel // a pack that holds only a draft head, or one without a tensor list
+	}
+	weights += tensors
+	if engram == 0 { // most packs keep the table among the other tensors
+		engram = listed
+	}
 	if table != nil {
 		engram = table.bytes
 	} else if declared && engram == 0 {
 		return Size{}, errPartial
 	}
-	if weights <= 0 || engram < 0 {
+	if weights < 0 || engram < 0 {
 		return Size{}, errNotModel
 	}
 	return Size{WeightBytes: weights, EngramBytes: engram, FileName: fileName(path)}, nil
