@@ -442,8 +442,6 @@ These checks make each number say how far it can be trusted. They add fields; th
   re-measured once, and if still affected stored with `contaminated: true` and kept out of rankings. Engines without counters store
   `contamination_check: "unavailable"`.
 
----
-
 ### 6.7 Speed by kind of text (P3c and P7, suite 2.0)
 
 A drafting engine (speculative decoding) guesses the next tokens and keeps the right guesses, so its speed depends on how predictable the
@@ -480,7 +478,8 @@ of known speed (`client/internal/fakeengine`), worst of five drafting setups wit
 | 128 tokens | 2% | 6% |
 | 256 tokens | 1% | 3% |
 
-Without drafting the method has no error at any length. Real clocks add a little: the same table over real sockets was within about 2 points from 64 tokens on.
+Without drafting the method has no error at any length. Over real sockets and real clocks (one sweep) the typical errors were
+within about 2 points of these from 64 tokens on.
 
 ---
 
