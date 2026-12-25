@@ -88,6 +88,7 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 			o.telemetry = ""
 		}
 	}
+	askCacheRepo(in, w, run, upload.LoadCacheRepo(runPath), o.yes || o.dryRun)
 	c := &upload.Client{Server: server, Scrub: scrubOptions(o.endpoint), Challenge: upload.LoadChallenge(runPath, time.Now())}
 	if run.Challenge != nil && c.Challenge == nil {
 		fmt.Fprintln(w, "note: the run's server challenge is missing or expired; it will be uploaded as unchallenged")
@@ -131,6 +132,22 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 		}
 	}
 	return err
+}
+
+// askCacheRepo asks whether to include a repository name that is known only from the local Hugging Face cache. Nothing
+// here can tell a private repository from a public one, so without a yes the name stays out.
+func askCacheRepo(in *bufio.Reader, w io.Writer, run *schema.Run, repo string, noQuestion bool) {
+	if repo == "" || run.Model.Evidence.HFRepo != "" {
+		return
+	}
+	if noQuestion {
+		fmt.Fprintf(w, "note: the name of the model's Hugging Face repository (%s) is left out, because it is known only from your local cache and may be private\n", repo)
+		return
+	}
+	switch strings.ToLower(ask(in, w, "The model files are from "+repo+" in your Hugging Face cache. Include that name? Say no if the repository is private. y/N", "n")) {
+	case "y", "yes":
+		run.Model.Evidence.HFRepo = repo
+	}
 }
 
 // scrubOptions lists the private values this process knows: names and home directory, the engine API key and the

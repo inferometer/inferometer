@@ -57,6 +57,9 @@ shown separately instead of being mixed into upstream.
   reduced to the file name. The server applies the same rules again (`schema/redact`).
 - Model answers are uploaded as the model wrote them, because the server grades them again. Only your API key, home
   directory and host name are removed from them.
+- The values of prompt flags (such as `--system-prompt`) are removed from the launch command, and so is every host name of a list.
+- The client can't tell a private Hugging Face repository from a public one. If it knows the name only from your local cache folder, it asks
+  before including it, and `--yes` leaves it out. A repository or file name that you typed in the launch command is kept: check the preview.
 - `run`, `upload` and `pelican` show the same preview and ask before they upload, unless you pass `--yes`.
 - `inferometer delete <id>` deletes a run you uploaded, at any time: the run, its model answers and its telemetry. The public totals
   follow within minutes. Database backups are kept for 30 days.
@@ -69,8 +72,14 @@ This machine's hardware is then **not** attached. Run `inferometer detect --json
 ### Process inspection is opt-in
 For a local engine, the client can identify the engine (for example, PolyStrata reports itself as "strata" over HTTP) and its
 fork, branch and tag by looking at the command line of the process serving the port and the git checkout it runs from. It only does
-this if you say yes or pass `--inspect-process`. Without that, it still looks up which program serves the port, and which libraries
-lie next to it, to find the backend (CUDA, Vulkan, …). It is read-only, and everything it finds appears in the upload preview.
+this if you say yes or pass `--inspect-process`. Without that, it only looks up which program serves the port, and which libraries
+lie next to it, when nothing else says the backend (CUDA, Vulkan, …). It is read-only, and everything it finds appears in the upload preview.
+
+### Code written by the model
+The `full` profile has 174 coding tasks. To score them, the client runs Python code that the model wrote **on your PC**. It asks first,
+and `--yes` does not answer that question; use `--run-model-code` to allow it without the question. Each program gets an empty
+temporary folder, none of your environment variables, and limits on time and memory. That limits accidents, but it is not a sandbox:
+the code could still read your files or use the network. Without a yes the tasks are skipped, not counted as wrong.
 
 ## Verifying releases
 Builds are reproducible, and `checksums.txt` is signed with Sigstore by the release workflow:

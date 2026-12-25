@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/benchinfo"
@@ -42,6 +44,17 @@ func engineReportedRepo(doc *benchinfo.Doc, m schema.ModelInfo) string {
 		return ""
 	}
 	return m.Evidence.HFRepo
+}
+
+// takeCacheRepo returns the repository name that is known only from the folder the files are in, and forgets it. A name
+// that the user or the engine also states stays.
+func (s *measuredSize) takeCacheRepo(cmd string, m schema.ModelInfo) string {
+	repo := s.HFRepo
+	if repo == "" || m.Evidence.HFRepo == repo || strings.Contains(cmd, repo) || slices.Contains(m.Evidence.ServedIDs, repo) {
+		return ""
+	}
+	s.HFRepo = ""
+	return repo
 }
 
 func (s measuredSize) apply(e *schema.ModelEvidence) {

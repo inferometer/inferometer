@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,7 +84,7 @@ func adapterFactory(want string) (adapters.Factory, bool) {
 func defaultDetectAdapter(ctx context.Context, endpoint, model, want string) (adapters.Adapter, error) {
 	// The endpoint may need the engine API key for /health and /v1/models too, so detection and
 	// probing use the authenticated client; with no key it is a plain client.
-	hc := engineHTTPClient()
+	hc := engineHTTPClient(endpoint)
 	if f, ok := adapterFactory(want); ok {
 		return f(endpoint, model, hc), nil
 	}
@@ -147,7 +148,12 @@ type runOpts struct {
 	quantDetail     string
 	gpus            string
 	ngramQuant      string
+	runModelCode    bool
+	// onStop is called when the user stops the whole run, so that compare mode ends too.
+	onStop func()
 }
+
+const runModelCodeHelp = "allow Python code written by the model to run on this PC, to score the coding tasks of the full profile (time and memory are limited, but it is not a sandbox); --yes does not include this"
 
 func init() {
 	var o runOpts
@@ -199,14 +205,27 @@ func init() {
 	f.StringVar(&o.quantDetail, "quant-detail", "", "pack composition as JSON or k=v pairs (e.g. tier=Compact,geometry=qwen4exp_q4_lite,ple_bpw=2.5); Strata fills it from /metrics")
 	f.StringVar(&o.gpus, "gpus", "", "indices of the GPUs the engine actually used, comma-separated (e.g. 0,1); default: every detected GPU")
 	f.StringVar(&o.ngramQuant, "ngram-quant", "", "engram/ngram table dtype the engine loaded (e.g. q8_0, bf16, f16); recorded as engine.flags.ngram_quant")
+	f.BoolVar(&o.runModelCode, "run-model-code", false, runModelCodeHelp)
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
 
 // onInterrupt calls f for every Ctrl-C until the returned function is called.
-func onInterrupt(f func()) (stop func()) {
+func onInterrupt(f func()) (stop func()) { return onSignal(f, os.Interrupt) }
+
+// endSignals are the signals that end a program from outside: kill, and a closed terminal unless nohup ignores it.
+func endSignals() []os.Signal {
+	out := []os.Signal{syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		out = append(out, syscall.SIGHUP)
+	}
+	return out
+}
+
+// onSignal calls f for every one of the signals until the returned function is called.
+func onSignal(f func(), which ...os.Signal) (stop func()) {
 	sig, done := make(chan os.Signal, 1), make(chan struct{})
-	signal.Notify(sig, os.Interrupt)
+	signal.Notify(sig, which...)
 	go func() {
 		for {
 			select {
@@ -226,7 +245,7 @@ func onInterrupt(f func()) (stop func()) {
 // sanitizeCmd removes secrets and private data from a launch command and reduces path-like tokens to their base
 // name (never collect full file paths). Secrets go first, while quoting still shows where a value ends.
 func sanitizeCmd(s string) string {
-	fs := strings.Fields(redact.Options{Secrets: []string{apiKey}}.String(s))
+	fs := strings.Fields(redact.Options{Secrets: []string{apiKey}, HideCacheRepos: true}.String(s))
 	for i, t := range fs {
 		fs[i] = provenance.ScrubArg(t)
 	}
@@ -342,6 +361,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 			return
 		}
 		prog.line("Stopping the run ...")
+		if o.onStop != nil {
+			o.onStop()
+		}
 		stop()
 	})()
 
@@ -366,7 +388,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	// benchinfo first: an engine that describes itself is more reliable than /props, filenames
 	// and launch-command heuristics. The endpoint is optional and fail-soft; all existing
 	// probes stay in place when it is absent, unsupported or malformed.
-	doc, benchWarnings := benchinfo.Fetch(ctx, engineHTTPClient(), o.endpoint)
+	doc, benchWarnings := benchinfo.Fetch(ctx, engineHTTPClient(o.endpoint), o.endpoint)
 	if doc != nil {
 		fmt.Fprintf(w, "benchinfo: engine metadata from the endpoint (v%s)\n", doc.Version)
 		a = benchinfo.Wrap(a, doc)
@@ -384,7 +406,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	// reports it in /metrics; --quant-detail fills or corrects anything the endpoint does not know.
 	var qv *schema.QuantDetail
 	if quantdetail.StrataEngines[a.Name()] {
-		qv = quantdetail.FromMetrics(ctx, engineHTTPClient(), o.endpoint)
+		qv = quantdetail.FromMetrics(ctx, engineHTTPClient(o.endpoint), o.endpoint)
 	}
 	if parts := benchinfo.QuantDetail(doc); parts != nil {
 		qv = quantdetail.Merge(qv, parts)
@@ -421,7 +443,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	cmdCwd := "" // where the paths in engineCmd start, when it was read from a process
 	engineName := o.engineName
 	in := bufio.NewReader(stdin)
-	local := decideLocal(w, o)
+	local := decideLocal(in, w, o)
 	if prec, ok := applyLocalModelPrecision(local, a, &id); ok {
 		fmt.Fprintf(w, "Model precision: %s (%s)\n", prec.Quant, precisionSourceLabel(prec.Source))
 	}
@@ -436,11 +458,13 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	enginePID, engineRoots = o.launchedPID, nil // never carry a previous engine (compare mode) into this run
 	libsBackend := ""
 	inspect := local && wantInspect(in, w, o)
-	if local {
+	backendKnown := normalizeBackend(o.engineBackend) != "" || normalizeBackend(eng.Backend) != "" || o.manifestBackend != ""
+	if local && (inspect || !backendKnown) {
 		if tree, haveTree = procinfo.ForEndpoint(ctx, o.endpoint, inspect); haveTree {
-			// Backend inference belongs to the default path, not to the opt-in: only the executable
-			// paths of the serving process and its children, and the library *names* next to them, are read (llama.cpp's API does not report its backend). Engine identity and
-			// the git checkout stay behind --inspect-process.
+			// Backend inference belongs to the default path, not to the opt-in: only the executable paths of the serving
+			// process and its children, and the library *names* next to them, are read (llama.cpp's API does not report its
+			// backend), and only when nothing else says the backend. Engine identity and the git checkout stay behind
+			// --inspect-process.
 			libsBackend, _ = procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID)
 		} else if inspect {
 			fmt.Fprintln(w, "note: no local process found listening on that port")
@@ -489,6 +513,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	size := findModelSize(ctx, local, a, modelsize.Request{Launched: o.launchedModel, Cmdline: engineCmd, Engine: engineName,
 		Cwd: cmdCwd, HFRepo: engineReportedRepo(doc, mod)})
 	size.print(w)
+	cacheRepo := size.takeCacheRepo(engineCmd, mod)
 	engineCmd = sanitizeCmd(engineCmd)
 	backend, backendSource := pickBackend(o.engineBackend, eng.Backend, libsBackend, procinfo.BackendFromCmd(engineCmd))
 	if o.manifestBackend != "" {
@@ -500,6 +525,8 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 			backend, backendSource = ans, schema.BackendSourceUser
 		}
 	}
+
+	phases.RunModelCode = allowModelCode(in, w, o)
 
 	var pre schema.EngineInfo
 	pre.LaunchCmdRaw = engineCmd
@@ -532,12 +559,12 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	var tele runner.TelemetrySampler
 	var teleStop func() *schema.TelemetrySummary
 	tele, teleStop = startTelemetry(ctx, local)
-	var phases map[string]runner.Phase
+	var phaseSet map[string]runner.Phase
 	if extraPhases != nil {
-		phases = extraPhases()
+		phaseSet = extraPhases()
 	}
-	if !local && phases != nil {
-		delete(phases, "P1") // microbenchmarks would measure this machine, not the engine host
+	if !local && phaseSet != nil {
+		delete(phaseSet, "P1") // microbenchmarks would measure this machine, not the engine host
 	}
 
 	instID, ierr := install.ID()
@@ -577,7 +604,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Client:   client,
 		Hardware: hw, Engine: pre,
 		Model:  schema.ModelInfo{UserConfirmed: &id, QuantDetail: qv},
-		Phases: phases, Tele: tele,
+		Phases: phaseSet, Tele: tele,
 		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
 		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,
 		GPUCheck:    gpuCheckFor(local, hw),
@@ -647,6 +674,9 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 	if err := os.WriteFile(o.out, data, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", o.out, err)
 	}
+	if err := upload.SaveCacheRepo(o.out, cacheRepo); err != nil {
+		fmt.Fprintf(w, "warning: %v\n", err)
+	}
 	if challenge != nil {
 		if err := upload.SaveChallenge(o.out, challenge); err != nil {
 			fmt.Fprintf(w, "warning: challenge not saved (upload will be unchallenged): %v\n", err)
@@ -688,6 +718,11 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 // command will refuse it loudly.
 func preUploadCheck(run *schema.Run, w io.Writer) {
 	if err := run.CheckSizes(); err != nil {
+		run.Complete = false
+		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, "not uploadable: "+err.Error())
+		fmt.Fprintf(w, "warning: run would be rejected on upload: %v\n", err)
+	}
+	if err := run.Validate(); err != nil {
 		run.Complete = false
 		run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, "not uploadable: "+err.Error())
 		fmt.Fprintf(w, "warning: run would be rejected on upload: %v\n", err)
@@ -842,9 +877,9 @@ func precisionSourceLabel(src string) string {
 // The rule is host-based: an endpoint that is loopback (127.0.0.1, ::1, localhost) or one of this
 // machine's own interface addresses is this machine, so the common "benchmark an already-running
 // server" case records local hardware and telemetry. Only a genuinely different host is remote.
-// A tunnel that forwards a remote engine onto a loopback port is the exception; say so explicitly
-// with --engine-local no.
-func decideLocal(w io.Writer, o runOpts) bool {
+// A tunnel that forwards a remote engine onto a loopback port is the exception, and nothing in the endpoint shows it.
+// So an interactive run asks; otherwise the user says it with --engine-local no.
+func decideLocal(in *bufio.Reader, w io.Writer, o runOpts) bool {
 	switch strings.ToLower(o.engineLocal) {
 	case "yes", "y", "true":
 		return true
@@ -855,7 +890,17 @@ func decideLocal(w io.Writer, o runOpts) bool {
 		fmt.Fprintln(w, "Engine host is another machine: RUN REMOTELY (this machine's hardware is not recorded).")
 		return false
 	}
+	if o.launchedPID == 0 && !o.yes {
+		switch strings.ToLower(ask(in, w, "Does the engine run on this PC? Answer n if this address is an SSH tunnel or port forward to another machine. Y/n", "y")) {
+		case "n", "no":
+			fmt.Fprintln(w, "RUN REMOTELY: this machine's hardware is not recorded.")
+			return false
+		}
+	}
 	fmt.Fprintln(w, "Engine host is this machine (loopback or own address): recording local hardware and telemetry.")
+	if o.launchedPID == 0 && o.yes {
+		fmt.Fprintln(w, "If it is a tunnel to another machine, stop and add --engine-local no.")
+	}
 	return true
 }
 
@@ -908,6 +953,23 @@ func wantInspect(in *bufio.Reader, w io.Writer, o runOpts) bool {
 	ans := strings.ToLower(ask(in, w,
 		"Identify the engine from the local process serving this port and its git checkout? Reads the process list, runs `git` in the engine's folder and reads the size of the model files its command names; shown to you before any upload. Also lets Inferometer count other programs using the GPU (a count only; without it that check is skipped). y/n", "n"))
 	return strings.HasPrefix(ans, "y")
+}
+
+// allowModelCode asks before the coding tasks run Python that the model wrote. --yes is not an answer to this question.
+func allowModelCode(in *bufio.Reader, w io.Writer, o runOpts) bool {
+	if schema.Profile(o.profile) != schema.ProfileFull {
+		return false
+	}
+	if o.runModelCode {
+		return true
+	}
+	if o.yes {
+		fmt.Fprintln(w, "note: the coding tasks will not run. They need --run-model-code, because they run code written by the model on this PC.")
+		return false
+	}
+	ans := strings.ToLower(ask(in, w,
+		"Run the coding tasks? Python code written by the model will then run on this PC, with your user account's rights. Time and memory are limited, but this is not a sandbox. Without a yes these tasks are skipped, not counted as wrong. y/N", "n"))
+	return ans == "y" || ans == "yes"
 }
 
 // loadHardware reads `inferometer detect --json` output (plain Hardware or {hardware, microbench}).

@@ -385,3 +385,34 @@ func TestAccuracyPhaseUntimedAndUncapped(t *testing.T) {
 		t.Errorf("planner elapsed advanced by %s during paused P8 (clock advanced 1h during request)", after-before)
 	}
 }
+
+// Without the user's explicit yes, no code from the model runs: the code tasks are not sent, and they have no result
+// instead of a wrong one.
+func TestAccuracyPhaseWithoutPermissionToRunCode(t *testing.T) {
+	defer func(old bool) { RunModelCode = old }(RunModelCode)
+	RunModelCode = false
+	benches := qbenchSubset(t, map[string][]int{"humaneval": {0}, "custom": {0, 20}})
+	ad := &qAdapter{reply: func(adapters.GenRequest) (adapters.GenResult, error) { return okResult("5"), nil }}
+	env := accuracyEnv(ad, schema.ProfileFull)
+	if err := (Accuracy{Benches: benches}).Run(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if len(ad.reqs) != 1 {
+		t.Errorf("%d requests, want only the one task without code", len(ad.reqs))
+	}
+	he, custom := env.Run.Accuracy.Benches[0], env.Run.Accuracy.Benches[1]
+	if he.Skipped == nil || *he.Skipped != schema.SkipRestricted || he.Summary.N != 0 || len(he.Items) != 0 {
+		t.Errorf("humaneval = %+v", he)
+	}
+	if custom.Summary.N != 1 || custom.Summary.Correct != 1 || custom.Summary.Errors != 1 {
+		t.Errorf("custom = %+v; a task that did not run must not count", custom.Summary)
+	}
+	for _, it := range custom.Items {
+		if it.Index == 20 && (!it.Errored || !strings.HasPrefix(it.Error, "not run")) {
+			t.Errorf("code task = %+v, want it marked as not run", it)
+		}
+	}
+	if w := strings.Join(env.Run.Hardware.DetectionWarnings, "\n"); !strings.Contains(w, "--run-model-code") {
+		t.Errorf("the warnings do not say how to allow it: %s", w)
+	}
+}

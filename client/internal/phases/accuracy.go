@@ -21,13 +21,22 @@ import (
 // and it is not truncated by the phase budget or the wall-clock cap. Only cancellation of
 // the run itself stops it, and partial completed items are still recorded in that case.
 type Accuracy struct {
-	// Python executes HumanEval and custom-code programs. Nil uses the system python3/python.
+	// Python executes HumanEval and custom-code programs. Nil uses the system python3/python, and only with RunModelCode.
 	Python qbench.Python
 	// Benches optionally overrides the embedded suite (tests use a small sliced subset).
 	Benches []qbench.Bench
 }
 
 func (Accuracy) ID() string { return "P8" }
+
+// RunModelCode is the user's explicit permission (--run-model-code, or a yes to its question) to run Python code that
+// the model wrote on this machine. Without it the code tasks are not run.
+var RunModelCode bool
+
+const (
+	noPythonReason = "python3/python interpreter unavailable"
+	notRunReason   = "not run: no permission to run code written by the model (--run-model-code)"
+)
 
 type accuracyBenchState struct {
 	bench   qbench.Bench
@@ -49,7 +58,12 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		defer env.Planner.Resume()
 	}
 	py := qbench.SystemPythonOr(a.Python)
-	pyAvailable := py.Available()
+	pyAvailable, whyNot, skip := false, noPythonReason, schema.SkipUnsupported
+	if a.Python == nil && !RunModelCode {
+		whyNot, skip = notRunReason, schema.SkipRestricted
+	} else {
+		pyAvailable = py.Available()
+	}
 
 	benches := a.Benches
 	if benches == nil {
@@ -77,9 +91,8 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		st.present = make([]bool, len(b.Items))
 		if b.ID == "humaneval" && !pyAvailable {
 			st.skipped = true
-			reason := schema.SkipUnsupported
-			env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:humaneval", Reason: reason})
-			msg := "qbench humaneval skipped: python3/python interpreter unavailable (install python3 to grade code tasks)"
+			env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:humaneval", Reason: skip})
+			msg := "qbench humaneval skipped: " + whyNot
 			env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 			env.Emit("item", "qbench:humaneval", msg, 0, 0)
 			continue
@@ -88,7 +101,7 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 			if !pyAvailable && it.NeedsPython {
 				st.items[ii] = schema.AccuracyItem{
 					Index: it.Index, Name: it.Name, Errored: true, ErrorKind: schema.AccuracyErrUnsupported,
-					Error: "python3/python interpreter unavailable",
+					Error: whyNot,
 				}
 				st.present[ii] = true
 				pythonSkippedCustom++
@@ -102,8 +115,8 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		}
 	}
 	if pythonSkippedCustom > 0 {
-		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:custom:python", Reason: schema.SkipUnsupported})
-		msg := fmt.Sprintf("qbench custom: %d python code tasks errored (unsupported): python3/python interpreter unavailable", pythonSkippedCustom)
+		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "qbench:custom:python", Reason: skip})
+		msg := fmt.Sprintf("qbench custom: %d python code tasks have no result: %s", pythonSkippedCustom, whyNot)
 		env.Run.Hardware.DetectionWarnings = append(env.Run.Hardware.DetectionWarnings, msg)
 		env.Emit("item", "qbench:custom", msg, 0, 0)
 	}
@@ -172,8 +185,7 @@ func (a Accuracy) Run(ctx context.Context, env *runner.Env) error {
 		st := &states[bi]
 		b := schema.AccuracyBench{ID: st.bench.ID, Items: []schema.AccuracyItem{}}
 		if st.skipped {
-			reason := schema.SkipUnsupported
-			b.Skipped = &reason
+			b.Skipped = &skip
 		}
 		for ii := range st.items {
 			if !st.present[ii] {
@@ -196,7 +208,7 @@ func runQBenchItem(ctx context.Context, env *runner.Env, it qbench.Item, py qben
 	if it.NeedsPython && !pyAvailable {
 		return accuracyResult{present: true, item: schema.AccuracyItem{
 			Index: it.Index, Name: it.Name, Errored: true, ErrorKind: schema.AccuracyErrUnsupported,
-			Error: "python3/python interpreter unavailable",
+			Error: noPythonReason,
 		}}
 	}
 	if err := ctx.Err(); err != nil {

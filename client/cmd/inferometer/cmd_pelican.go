@@ -131,13 +131,13 @@ func runPelican(parent context.Context, in *bufio.Reader, w io.Writer, o pelican
 	if o.engineName != "" {
 		eng.Name = o.engineName
 	}
-	// Backend detection, in the same order as run: explicit flag, the local server's ggml-<backend>
-	// library names, then whatever the engine API reported. llama.cpp's API does not report a backend,
+	// Backend detection, in the same order as run: explicit flag, whatever the engine API reported, then the local
+	// server's ggml-<backend> library names. llama.cpp's API does not report a backend,
 	// so a local pelican without this probe would always store an empty one.
 	switch {
 	case normalizeBackend(o.engineBackend) != "":
 		eng.Backend, eng.BackendSource = normalizeBackend(o.engineBackend), schema.BackendSourceFlag
-	case local:
+	case local && normalizeBackend(eng.Backend) == "":
 		if tree, ok := procinfo.ForEndpoint(ctx, endpoint, false); ok {
 			if b, _ := procinfo.BackendFromLibs(tree.Engine().Exe, tree.Engine().PID); b != "" {
 				eng.Backend, eng.BackendSource = b, schema.BackendSourceLibs
