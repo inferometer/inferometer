@@ -458,16 +458,19 @@ the right values. Each wrong answer gets a reason code, such as `old_value`, `no
 
 **Engine or model.** After a wrong answer the client asks for the same thing in one plain user message: the notes and the question, the tool list as
 text, or the JSON task without `response_format`. If the plain answer is wrong too, the cause is the `model`. If it is right, the cause is the `engine`
-only when the reply shows it: a refused request, an empty reply, broken or wrongly typed arguments, a call that stands in the text, or two wrong answers in one chat.
+only when the reply shows it: a refused request, an empty reply, broken or wrongly typed arguments, a call that stands in the text (the bare name of a tool is not a call), or two wrong
+answers in one chat, not counting answers that name several values or were cut off.
 Everything else is `unknown`, because a model also slips by chance. Two failures need no plain message, because the engine promised the form: a reply that is not JSON, or JSON that does not
 follow the schema, is always the engine's (unless the token limit cut it off). An HTTP error on a request is a wrong answer (`rejected`). A timeout or a cut connection
 is not counted (`errors`).
 
 **Skipped.** `unsupported` when the engine profile declares no tools or no JSON schema, or when the engine refuses every such request (with a
-`detection_warnings` line). `ctx` when the context is too small, `budget` when no time is left.
+`detection_warnings` line). `ctx` when the context is too small, `budget` when no time is left, also in the middle of the tool or JSON requests. An engine that the client does not know
+has the JSON check only if its `/benchinfo` declares it.
 
 **Run document.** `engine_checks` holds the replies only (4 KiB per text), no verdicts. Client and server grade them with the same code. Summaries count
-right answers, wrong ones by cause, and runs; the site shows them per run, and added up per engine and backend.
+right answers, wrong ones by cause, and runs; the site shows them per run, and added up per engine and backend, with only the newest run of each
+contributor.
 
 Suite 1 had five ungraded scenarios here: `chat_multiturn` (6 turns), `rag_long`, `agent_tools`, `summarize` and `json_constrained`.
 
