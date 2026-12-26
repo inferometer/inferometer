@@ -330,7 +330,7 @@ func TestConstraintsV2Rules(t *testing.T) {
 				}
 			}
 		}
-		must(t, strings.Join(got, ";") == it.Answer && len(p) == d+1, "index %d: read %v, key %s\n%s", i, got, it.Answer, it.Prompt)
+		must(t, strings.Join(got, ";") == it.Answer && len(p) == []int{2, 3, 4, 4}[d-1], "index %d: read %v, key %s\n%s", i, got, it.Answer, it.Prompt)
 		has := func(kinds ...string) (n int) {
 			for _, k := range kinds {
 				if _, ok := p[k]; ok {
@@ -347,7 +347,7 @@ func TestConstraintsV2Rules(t *testing.T) {
 		must(t, has("title", "paragraphs") < 2, "index %d: %s", i, it.Answer)
 		if w := p["words_range"]; w != "" {
 			lo, hi, _ := strings.Cut(w, "-")
-			must(t, atoi(hi)-atoi(lo) == []int{0, 20, 20, 10}[d-1], "index %d: %s", i, w)
+			must(t, atoi(hi)-atoi(lo) == []int{0, 20, 20, 20}[d-1], "index %d: %s", i, w)
 		}
 		if w := p["word_exact"]; w != "" {
 			n := atoi(w[len(w)-1:])

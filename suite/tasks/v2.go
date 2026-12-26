@@ -213,12 +213,15 @@ func calendarV2(seed uint64, index int) Item {
 
 // ---------- constraints ----------
 
-// constraintsV2 uses 2 to 5 rules by difficulty. Counting is what models fail at, so it rises in small steps:
+// constraintsV2 uses 2 to 4 rules by difficulty. Counting is what models fail at, so it rises in small steps:
 //
 //	1  one plain rule, and at most N words or a number of bullets or paragraphs
 //	2  two plain rules, and one of: a word window 20 wide, a word used exactly twice, bullets, paragraphs
 //	3  two plain rules, bullets or paragraphs, and one of: a window 20 wide, a word used 2-3 times
-//	4  two plain rules, bullets or paragraphs, a word used 2-4 times, and a window 10 wide
+//	4  one plain rule, bullets or paragraphs, a word used 2-3 times, and a window 20 wide in a longer text
+//
+// Difficulty 4 had five rules with a window 10 wide at first. Each rule alone was met about every second time, so a 35B model met all of
+// them once in ten texts and a 4B model never.
 //
 // Capital letters throughout are a hard rule for small models too, so they appear from difficulty 3. A title is never
 // combined with paragraphs, because the prompt does not say whether the title is one.
@@ -242,7 +245,8 @@ func constraintsV2(seed uint64, index int) Item {
 	case 3:
 		rules = []rule{structure, pick(r, []rule{window(20), uses(3)})}
 	default:
-		rules = []rule{structure, uses(4), window(10)}
+		lo += 20 // room for the paragraphs
+		rules = []rule{structure, uses(3), window(20)}
 	}
 	paragraphs := false
 	for _, x := range rules {
@@ -250,7 +254,7 @@ func constraintsV2(seed uint64, index int) Item {
 	}
 	shuffle(r, groups)
 	title := false
-	for _, g := range groups[:min(d, 2)] {
+	for _, g := range groups[:[]int{1, 2, 2, 1}[d-1]] {
 		switch g {
 		case "case":
 			if d >= 3 && r.Chance(50) {
