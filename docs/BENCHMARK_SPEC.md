@@ -714,7 +714,7 @@ The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty
 | Family | What is asked | Grader | `max_tokens` |
 |---|---|---|---|
 | `trace` | What does a short Python program print? 1: a `for` loop with `break`, `if`, one list. 2: `while`, slices, negative indexes, `//` and `%` of negative numbers. 3: two names for one list, a function that changes its argument, a list changed while a loop goes over its copy, strings, a dict. 4: recursion with two calls, closures, stable sorting with a key, comprehensions with `enumerate`, rows shared in a nested list | every printed line | 2048 |
-| `arith_word` | Word problem. 1: five steps forwards. 2: forwards with packs that must be bought, percentages, a rate, a rest or a discount. 3: backwards or with one unknown: the start of a story, a relation, a price before a raise, an average, a tank. 4: several unknowns or conditions: three rests at once, the cheapest mix of packs, two possible gifts, three kinds of tickets, catching up after a break. Half of the items from difficulty 2 also state a number that does not matter | number | 2048 |
+| `arith_word` | Word problem. 1: forwards with packs that must be bought, percentages, a rate, a rest or a discount. 2: backwards or with one unknown: the start of a story, a relation, a price before a raise, an average, a tank. 3: several unknowns or conditions: three rests at once, the cheapest mix of packs, two possible gifts, three kinds of tickets, catching up after a break. 4: two ideas that depend on each other: a chase with a rest, a detour and a change of speed; three sizes of packs with a price limit and a minimum; tickets on two evenings; two people who give each other shares, compared with the start; two rests and a digit sum. Half of the items also state a number that does not matter | number | 2048 |
 | `doc_qa` | Ten questions on each of four documents of about 2k, 4k, 8k and 12k tokens: real prose with 48 numbered notes. Six notes correct an earlier one. 1 fact; 2 facts; 3 facts or a corrected one; 3 facts with a corrected one, or a sum | the right badge, number, person or place and no other one | 768 |
 | `constraints` | Write a short text that follows 2, 3, 4 or 4 rules, of which 1, 1, 2 or 3 need counting | rule checkers | 512 |
 | `json_fill` | Fill 4, 6, 8 or 10 JSON fields from facts about two people. Difficulty 1 asks for the age and the latest city, 2 adds a sorted list and a field that is null, 3 a sum and an object, 4 a birth year that follows from another one | JSON with equal fields | 1024 |
@@ -724,8 +724,9 @@ The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty
 | `minutes` | Summary of a meeting transcript in at most 50, 60, 70 or 80 words. It must state 3 to 6 final decisions. Some values were changed or rejected, or belong to another project | every final value is there, no other value is, word limit | 256 |
 
 - **Hard in kind, not in length.** Models write every step down, so a longer program or story only costs tokens: a 4B model had 40 of 40 stories
-  of up to 14 steps and 38 of 40 programs right. So items are short, and difficulty 3 and 4 need an insight. Each of these difficulties has five templates
-  with two items each (`traceTemplates` and `arithTemplates` in `suite/tasks`).
+  of up to 14 steps and 38 of 40 programs right. So items are short, and difficulty 3 and 4 need an insight. These difficulties of `trace` and all of `arith_word` have five templates
+  with two items each (`traceTemplates` and `arithTemplates` in `suite/tasks`). In `arith_word` the levels were moved up by one, with a new hardest one, after a 4B
+  and a 35B model had 40 of 40.
 - **The usual slips change the answer.** A `trace` program is used only if its typical mistake (a slice that includes its end, a second name taken for a copy, equal
   keys in another order) gives another output. An `arith_word` story is used only if the usual wrong ways, and applying all numbers in the order of the text, give another answer.
 - **One answer.** For each family a second solver that reads only the prompt text is checked against the key over thousands of items

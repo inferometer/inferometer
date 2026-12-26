@@ -11,19 +11,21 @@ import (
 // arith_word, suite major 2. Steps in the order of the text are no difficulty: a 4B model did 40 of 40 stories of 5 to 14
 // such steps. So a story is short, and the difficulty is what has to be found out:
 //
-//	1  five steps forwards, two people
-//	2  forwards with a percentage, a rate, a rest or a rounded division
-//	3  backwards, or one unknown
-//	4  two or three unknowns or conditions together
+//	1  forwards with a percentage, a rate, a rest or a rounded division
+//	2  backwards, or one unknown
+//	3  two or three unknowns or conditions together
+//	4  two ideas that depend on each other, so that no single formula gives the answer: cases or a search are needed
+//
+// Difficulty 1 to 3 were 2 to 4 until a 4B and a 35B model both had 40 of 40.
 //
 // arithTemplates is the place to turn: move a template to another line to change its difficulty, or change the numbers at
 // the top of the template. Every answer is a whole number, the only one that fits the text, and not one of the values that
 // a careless reading gives: the usual wrong ones of the template, and all numbers applied in the order of the text.
 var arithTemplates = [4][]func(*RNG, awWords) (awStory, bool){
-	{awForward},
 	{awPacks, awPercent, awMachine, awRest, awChange},
 	{awReverse, awRatio, awPriceBefore, awAverage, awTank},
 	{awPacking, awCheapest, awExchange, awTicketSale, awCatchUp},
+	{awChase, awBudget, awTwoEvenings, awShares, awDigitSum},
 }
 
 // awWords are the names and things of a story, all different.
@@ -38,8 +40,7 @@ type awStory struct {
 }
 
 func arithV2(seed uint64, index int) Item {
-	r, d := NewRNG(seed), DifficultyFor(index)
-	ts := arithTemplates[d-1]
+	r, ts := NewRNG(seed), arithTemplates[DifficultyFor(index)-1]
 	for {
 		w := awWords{slices.Clone(awNames), slices.Clone(awItems)}
 		shuffle(r, w.names)
@@ -51,12 +52,12 @@ func arithV2(seed uint64, index int) Item {
 		if !s.ordered {
 			shuffle(r, s.lines)
 		}
-		inOrder := d > 1 && awInOrder(strings.Join(s.lines, " ")) == s.answer
-		if d > 1 && r.Chance(50) { // a number that does not matter
+		inOrder := awInOrder(strings.Join(s.lines, " ")) == s.answer
+		if r.Chance(50) { // a number that does not matter
 			s.lines = slices.Insert(s.lines, r.Range(0, len(s.lines)), fmt.Sprintf(pick(r, awAsides), w.names[0], r.Range(21, 68)))
 		}
 		text := strings.Join(s.lines, " ")
-		if inOrder || d > 1 && awInOrder(text) == s.answer {
+		if inOrder || awInOrder(text) == s.answer {
 			continue
 		}
 		return Item{Answer: strconv.Itoa(s.answer),
@@ -102,178 +103,6 @@ func awInOrder(text string) int {
 }
 
 // ---------- difficulty 1 ----------
-
-// awStep is one event of a story: a kind, the person it happens to, another person, and a number.
-type awStep struct{ kind, a, b, k, m int }
-
-const (
-	awBuys = iota
-	awLoses
-	awBags     // m bags of k
-	awTimes    // the count times k
-	awGives    // k to b
-	awShare    // 1/k of the own count to b
-	awSameAs   // buys as many as b has
-	awSellHalf // sells half
-	awKinds
-)
-
-// awApply returns the counts after a step. ok is false when the step asks for a part that is not a whole number.
-func awApply(cur []int, s awStep) (next []int, ok bool) {
-	next = append([]int(nil), cur...)
-	switch s.kind {
-	case awBuys:
-		next[s.a] += s.k
-	case awLoses:
-		next[s.a] -= s.k
-	case awBags:
-		next[s.a] += s.k * s.m
-	case awTimes:
-		next[s.a] *= s.k
-	case awGives:
-		next[s.a] -= s.k
-		next[s.b] += s.k
-	case awShare:
-		if cur[s.a]%s.k != 0 {
-			return nil, false
-		}
-		next[s.a] -= cur[s.a] / s.k
-		next[s.b] += cur[s.a] / s.k
-	case awSameAs:
-		next[s.a] += cur[s.b]
-	case awSellHalf:
-		if cur[s.a]%2 != 0 {
-			return nil, false
-		}
-		next[s.a] /= 2
-	}
-	return next, true
-}
-
-// awFits reports whether a step makes sense in a story: nobody runs out or gets too much, and no part is tiny.
-func awFits(cur, next []int, s awStep) bool {
-	small := s.kind == awShare && cur[s.a]/s.k < 3 || s.kind == awSellHalf && cur[s.a] < 8
-	return !small && next[s.a] >= 1 && next[s.a] <= 2000 && next[s.b] <= 2000
-}
-
-func awRun(cur []int, steps []awStep) (end []int, ok bool) {
-	for _, s := range steps {
-		if cur, ok = awApply(cur, s); !ok {
-			return nil, false
-		}
-	}
-	return cur, true
-}
-
-func awSay(s awStep, names []string, thing string) string {
-	A, B := names[s.a], names[s.b]
-	switch s.kind {
-	case awBuys:
-		return fmt.Sprintf("%s buys %d more %s.", A, s.k, thing)
-	case awLoses:
-		return fmt.Sprintf("%s loses %d %s.", A, s.k, thing)
-	case awBags:
-		return fmt.Sprintf("%s receives %d bags with %d %s in each bag.", A, s.m, s.k, thing)
-	case awTimes:
-		return fmt.Sprintf("%s's number of %s %s.", A, thing, []string{"doubles", "triples"}[s.k-2])
-	case awGives:
-		return fmt.Sprintf("%s gives %d %s to %s.", A, s.k, thing, B)
-	case awShare:
-		return fmt.Sprintf("%s gives %s exactly %s of the %s that %s has at this moment.", A, B, []string{"half", "one third", "one quarter", "one fifth"}[s.k-2], thing, A)
-	case awSameAs:
-		return fmt.Sprintf("%s buys as many %s as %s has at this moment.", A, thing, B)
-	}
-	return fmt.Sprintf("%s sells exactly half of the %s that %s has at this moment.", A, thing, A)
-}
-
-// awForward keeps the counts of two people over five steps, with transfers and steps that refer to a current count.
-// It is only used when most steps are needed, swapping neighbours changes the answer in at least two places, no sentence
-// occurs twice, and no two steps in a row are of the same kind for the same people.
-func awForward(r *RNG, w awWords) (awStory, bool) {
-	const np, total = 2, 5
-	names, thing := w.names[:np], w.things[0]
-	ask := r.Intn(3) // the total, a difference, one person's count
-	start := make([]int, np)
-	for i := range start {
-		start[i] = r.Range(12, 90)
-	}
-	cur := start
-	var steps []awStep
-	said := map[string]bool{}
-	for tries := 0; len(steps) < total && tries < 1000; tries++ {
-		a := r.Intn(np)
-		s := awStep{kind: r.Intn(awKinds), a: a, b: a}
-		switch s.kind {
-		case awBuys:
-			s.k = r.Range(13, 97)
-		case awLoses:
-			s.k = r.Range(7, 60)
-		case awBags:
-			s.k, s.m = r.Range(4, 15), r.Range(3, 9)
-		case awTimes:
-			s.k = r.Range(2, 3)
-		case awGives:
-			s.k = r.Range(5, 50)
-		case awShare:
-			s.k = r.Range(2, 5)
-		}
-		if s.kind == awGives || s.kind == awShare || s.kind == awSameAs {
-			s.b = (a + 1 + r.Intn(np-1)) % np
-		}
-		next, ok := awApply(cur, s)
-		text := awSay(s, names, thing)
-		if n := len(steps); !ok || !awFits(cur, next, s) || said[text] || n > 0 && steps[n-1].kind == s.kind && steps[n-1].a == s.a && steps[n-1].b == s.b {
-			continue
-		}
-		cur, said[text] = next, true
-		steps = append(steps, s)
-	}
-	if len(steps) < total {
-		return awStory{}, false
-	}
-	who, mate := 0, 1
-	if ask == 2 {
-		who, mate = r.Intn(2), 0
-	} else if cur[0] < cur[1] {
-		who, mate = 1, 0
-	}
-	answer := func(c []int) int { return []int{c[0] + c[1], c[who] - c[mate], c[who]}[ask] }
-	changes := func(steps []awStep) bool {
-		c, ok := awRun(start, steps)
-		return !ok || answer(c) != answer(cur)
-	}
-	needed, swaps := 0, 0
-	for i := range steps {
-		if changes(slices.Delete(slices.Clone(steps), i, i+1)) {
-			needed++
-		}
-		if i > 0 {
-			swapped := slices.Clone(steps)
-			swapped[i-1], swapped[i] = swapped[i], swapped[i-1]
-			if changes(swapped) {
-				swaps++
-			}
-		}
-	}
-	if needed*3 < 2*total || swaps < 2 {
-		return awStory{}, false
-	}
-	s := awStory{ordered: true, answer: answer(cur)}
-	for i := range names {
-		s.lines = append(s.lines, fmt.Sprintf("%s starts with %d %s.", names[i], start[i], thing))
-	}
-	for _, x := range steps {
-		s.lines = append(s.lines, awSay(x, names, thing))
-	}
-	s.ask = []string{
-		fmt.Sprintf("How many %s do %s and %s have in total at the end?", thing, names[0], names[1]),
-		fmt.Sprintf("At the end, how many more %s does %s have than %s?", thing, names[who], names[mate]),
-		fmt.Sprintf("How many %s does %s have at the end?", thing, names[who]),
-	}[ask]
-	return s, true
-}
-
-// ---------- difficulty 2 ----------
 
 func say(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 
@@ -359,14 +188,37 @@ func awChange(r *RNG, w awWords) (awStory, bool) {
 	}, price*pct%100 == 0 && price > 40*note && price < 100*note
 }
 
-// ---------- difficulty 3 ----------
+// ---------- difficulty 2 ----------
+
+const (
+	awBuys = iota
+	awLoses
+	awDoubles
+	awShare // gives 1/k of the own count
+)
+
+func awSay(kind, k int, A, B, thing string) string {
+	switch kind {
+	case awBuys:
+		return say("%s buys %d more %s.", A, k, thing)
+	case awLoses:
+		return say("%s loses %d %s.", A, k, thing)
+	case awDoubles:
+		return say("%s's number of %s doubles.", A, thing)
+	}
+	part := "one " + awParts[k]
+	if k == 2 {
+		part = "half"
+	}
+	return say("%s gives %s exactly %s of the %s that %s has at this moment.", A, B, part, thing, A)
+}
 
 // awReverse: the end is given and the start is asked.
 func awReverse(r *RNG, w awWords) (awStory, bool) {
 	A, B, t := w.names[0], w.names[1], w.things[0]
 	kinds := []int{awShare, awShare, awBuys, awLoses}
 	if r.Chance(40) {
-		kinds[1] = awTimes
+		kinds[1] = awDoubles
 	}
 	shuffle(r, kinds)
 	start := r.Range(20, 150)
@@ -380,19 +232,19 @@ func awReverse(r *RNG, w awWords) (awStory, bool) {
 			if n%k != 0 || k == 2 && r.Chance(50) {
 				return awStory{}, false
 			}
-			lines = append(lines, awSay(awStep{kind: awShare, a: 0, b: 1, k: k}, []string{A, B}, t))
+			lines = append(lines, awSay(kind, k, A, B, t))
 			n -= n / k
-		case awTimes:
+		case awDoubles:
 			k = 2
-			lines = append(lines, awSay(awStep{kind: awTimes, k: k}, []string{A}, t))
+			lines = append(lines, awSay(kind, k, A, B, t))
 			n *= k
 		case awBuys:
 			k = r.Range(11, 60)
-			lines = append(lines, awSay(awStep{kind: awBuys, k: k}, []string{A}, t))
+			lines = append(lines, awSay(kind, k, A, B, t))
 			n += k
 		default:
 			k = r.Range(11, 60)
-			lines = append(lines, awSay(awStep{kind: awLoses, k: k}, []string{A}, t))
+			lines = append(lines, awSay(kind, k, A, B, t))
 			n -= k
 		}
 		if n < 6 {
@@ -405,7 +257,7 @@ func awReverse(r *RNG, w awWords) (awStory, bool) {
 		switch k := ks[i]; kind {
 		case awShare:
 			forwards, undone = forwards-forwards/k, undone*k/(k-1)
-		case awTimes:
+		case awDoubles:
 			forwards, undone = forwards*k, undone/k
 		case awBuys:
 			forwards, undone = forwards+k, undone-k
@@ -495,7 +347,7 @@ func awTank(r *RNG, _ awWords) (awStory, bool) {
 	}, true
 }
 
-// ---------- difficulty 4 ----------
+// ---------- difficulty 3 ----------
 
 // awPacking: the smallest number with three given rests.
 func awPacking(r *RNG, w awWords) (awStory, bool) {
@@ -595,4 +447,201 @@ func awCatchUp(r *RNG, w awWords) (awStory, bool) {
 		answer: t,
 		wrong:  []int{slow * later / (fast - slow), slow * (later + rest) / (fast - slow), t + later},
 	}, later > rest && left%(fast-slow) == 0 && fast*(walk+rest-later) < slow*walk && t+later > walk+rest
+}
+
+// ---------- difficulty 4 ----------
+
+// awMeet follows a walker and a rider minute by minute: the first minute of the ride at which the rider is level with the
+// walker or past. exact says that they are level just then.
+func awMeet(walk, until, rest, later, behind, fast, first, slow int) (minute int, exact bool) {
+	walker, rider := 0, -behind
+	for now := 1; now < 1000; now++ {
+		if now <= until || now > until+rest {
+			walker += walk
+		}
+		switch ride := now - later; {
+		case ride > first:
+			rider += slow
+		case ride > 0:
+			rider += fast
+		}
+		if rider >= walker {
+			return now - later, rider == walker
+		}
+	}
+	return 0, false
+}
+
+// awChase: the walker rests and the rider starts from another place and becomes slower. Whether they meet before, during
+// or after the rest has to be found out.
+func awChase(r *RNG, w awWords) (awStory, bool) {
+	walk, until, rest := 10*r.Range(4, 8), r.Range(10, 40), r.Range(6, 20)
+	later, behind := r.Range(5, 30), 100*r.Range(2, 9)
+	slow := walk + 10*r.Range(2, 8)
+	fast, first := slow+10*r.Range(3, 10), r.Range(4, 12)
+	A, B := w.names[0], w.names[1]
+	t, exact := awMeet(walk, until, rest, later, behind, fast, first, slow)
+	s := awStory{ordered: true,
+		lines: []string{
+			say("%s leaves a bridge on foot and walks %d metres per minute.", A, walk),
+			say("After walking for %d minutes, %s rests for %d minutes and then walks on at the same speed.", until, A, rest),
+			say("%s starts at a mill %d minutes after %s left the bridge.", B, later, A),
+			say("From the mill it is %d metres to the bridge, and from there %s follows %s on the same road.", behind, B, A),
+			say("%s rides %d metres per minute for the first %d minutes and %d metres per minute after that.", B, fast, first, slow)},
+		ask:    say("How many minutes after starting at the mill does %s catch up with %s?", B, A),
+		answer: t,
+	}
+	for _, x := range [][5]int{{0, later, behind, fast, slow}, {rest, 0, behind, fast, slow}, {rest, later, 0, fast, slow}, {rest, later, behind, fast, fast}, {rest, later, behind, slow, slow}} {
+		m, _ := awMeet(walk, until, x[0], x[1], x[2], x[3], first, x[4])
+		s.wrong = append(s.wrong, m)
+	}
+	return s, exact && t > first && t <= 60 && t+later > until && later < until+rest
+}
+
+// awBudget: three sizes of packs, a limit for the price and one pack of each size at least.
+func awBudget(r *RNG, w awWords) (awStory, bool) {
+	size := []int{r.Range(4, 7), r.Range(8, 12), r.Range(13, 19)}
+	price := []int{r.Range(3, 7), r.Range(6, 12), r.Range(10, 18)}
+	limit := r.Range(35, 75)
+	free := limit - price[0] - price[1] - price[2] // what is left after one of each
+	each := size[0] + size[1] + size[2]
+	if price[0] >= price[1] || price[1] >= price[2] || free < price[2] {
+		return awStory{}, false
+	}
+	ways := 0
+	most := func(money int) (best int) {
+		for a := 0; a*price[2] <= money; a++ {
+			for b := 0; a*price[2]+b*price[1] <= money; b++ {
+				ways++
+				best = max(best, a*size[2]+b*size[1]+(money-a*price[2]-b*price[1])/price[0]*size[0])
+			}
+		}
+		return best
+	}
+	greedy := func(order ...int) (n int) { // as many as possible of one size after the other
+		money := free
+		for _, i := range order {
+			n, money = n+money/price[i]*size[i], money%price[i]
+		}
+		return n + each
+	}
+	best := each + most(free)
+	n := ways
+	A, t := w.names[0], w.things[0]
+	return awStory{
+		lines: []string{
+			say("A pack of %d %s costs %d euros.", size[0], t, price[0]), say("A pack of %d %s costs %d euros.", size[1], t, price[1]),
+			say("A pack of %d %s costs %d euros.", size[2], t, price[2]),
+			say("%s buys at least one pack of each of the three sizes and spends at most %d euros in total.", A, limit)},
+		ask:    say("What is the largest number of %s that %s can buy in this way?", t, A),
+		answer: best,
+		wrong:  []int{most(limit), greedy(2, 1, 0), greedy(1, 2, 0), greedy(1, 0), greedy(0), greedy(2, 0), limit * size[2] / price[2]},
+	}, n >= 5 && n <= 12
+}
+
+// awTwoEvenings: one equation with many whole solutions, of which a condition on each evening leaves one.
+func awTwoEvenings(r *RNG, _ awWords) (awStory, bool) {
+	adult, child := r.Range(9, 16), r.Range(4, 8)
+	adults, children, more, fewer := r.Range(5, 30), r.Range(6, 40), r.Range(2, 9), r.Range(2, 9)
+	total := adults*adult + children*child
+	ask := r.Intn(3)
+	value := func(a, c int) int { return []int{a, c, a + c + more - fewer}[ask] }
+	s := awStory{ordered: true,
+		lines: []string{
+			say("A theatre ticket costs %d euros for an adult and %d euros for a child.", adult, child),
+			say("On Friday the adults and children in the theatre pay %d euros in total, and there are more children than adults.", total),
+			say("On Saturday there are %d more adults and %d fewer children than on Friday, and now there are more adults than children.", more, fewer)},
+		ask:    []string{"How many adults are there on Friday?", "How many children are there on Friday?", "How many adults and children are there together on Saturday?"}[ask],
+		answer: value(adults, children),
+	}
+	all, friday, saturday, both := 0, 0, 0, 0
+	for a := 0; a*adult <= total; a++ {
+		if (total-a*adult)%child != 0 {
+			continue
+		}
+		c := (total - a*adult) / child
+		one, two := c > a, c >= fewer && a+more > c-fewer
+		all++
+		if one && two {
+			both++
+		} else {
+			s.wrong = append(s.wrong, value(a, c))
+			if one {
+				friday++
+			} else if two {
+				saturday++
+			}
+		}
+	}
+	return s, children > adults && adults+more > children-fewer && children > fewer && both == 1 && friday > 0 && saturday > 0 && all >= 4 && all <= 9
+}
+
+// awShares: two people give each other shares, and the end is only known by comparison with the start. So the story can be
+// told neither forwards nor backwards with numbers; the sum, which stays the same, is needed too.
+func awShares(r *RNG, w awWords) (awStory, bool) {
+	A, B, t := w.names[0], w.names[1], w.things[0]
+	a, b, k, m := r.Range(15, 130), r.Range(15, 130), r.Range(2, 5), r.Range(2, 5)
+	sum := a + b
+	tell := func(a int) (end int, ok bool) { // what A has in the end
+		if a%k != 0 || (sum-a+a/k)%m != 0 {
+			return 0, false
+		}
+		return a - a/k + (sum-a+a/k)/m, true
+	}
+	end, ok := tell(a)
+	more := end - b
+	word := "more"
+	if more < 0 {
+		word = "fewer"
+	}
+	s := awStory{ordered: true,
+		lines: []string{
+			say("%s and %s have %d %s together.", A, B, sum, t), awSay(awShare, k, A, B, t), awSay(awShare, m, B, A, t),
+			say("After these two gifts, %s has %d %s %s than %s had at the start.", A, max(more, -more), word, t, B)},
+	}
+	who := r.Intn(2)
+	s.ask, s.answer = say("How many %s did %s have at the start?", t, w.names[who]), []int{a, b}[who]
+	for x := 0; x <= sum; x++ { // other comparisons
+		if e, ok := tell(x); ok && x != a && (e == sum-e+more || e == x+more || e == sum-x || e == sum-x-more) {
+			s.wrong = append(s.wrong, []int{x, sum - x}[who])
+		}
+	}
+	s.wrong = append(s.wrong, end, sum-end, []int{b, a}[who], (sum+more)/2, (sum-more)/2)
+	return s, ok && max(more, -more) > 1 && a/k > 2 && (sum-end)/m > 2
+}
+
+// awDigitSum: two rests leave some ten candidates, and the sum of the digits one of them.
+func awDigitSum(r *RNG, w awWords) (awStory, bool) {
+	m := pick(r, [][2]int{{5, 9}, {6, 7}, {5, 11}, {7, 8}, {6, 11}, {7, 9}, {7, 10}, {8, 9}, {7, 11}})
+	low, x := 100*r.Range(1, 3), 0
+	high := low + 100*r.Range(4, 6)
+	x = r.Range(low+1, high-1)
+	sum := func(n int) int { return n/100 + n/10%10 + n%10 }
+	A, t := w.names[0], w.things[0]
+	s := awStory{
+		lines: []string{
+			say("In boxes of %d, %d of the %s are left over.", m[0], x%m[0], t), say("In bags of %d, %d of the %s are left over.", m[1], x%m[1], t),
+			say("%s has more than %d and fewer than %d %s.", A, low, high, t), say("The three digits of the number of %s add up to %d.", t, sum(x))},
+		ask:    say("How many %s does %s have?", t, A),
+		answer: x,
+	}
+	found := 0
+	for n := high - 1; n > low; n-- {
+		one, two, digits := n%m[0] == x%m[0], n%m[1] == x%m[1], sum(n) == sum(x)
+		if one && two && digits {
+			found++
+		}
+		if n != x && one && two { // each candidate
+			s.wrong = append(s.wrong, n)
+		}
+	}
+	first := func(ok func(n int) bool) int {
+		for n := low + 1; ; n++ {
+			if ok(n) {
+				return n
+			}
+		}
+	}
+	s.wrong = append(s.wrong, first(func(n int) bool { return n%m[0] == x%m[0] && sum(n) == sum(x) }), first(func(n int) bool { return n%m[1] == x%m[1] && sum(n) == sum(x) }))
+	return s, found == 1 && x%m[0] != 0 && x%m[1] != 0 && len(s.wrong) >= 6
 }
