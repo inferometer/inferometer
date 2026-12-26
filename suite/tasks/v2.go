@@ -29,7 +29,7 @@ var generatorsV2 = map[string]func(seed uint64, index int) Item{
 // maxTokensV2 is the reply limit of each family. There is no second attempt, so an item must be solvable within about
 // 80% of it.
 var maxTokensV2 = map[string]int{
-	"trace": 2048, "logic_grid": 2048, "arith_word": 1536, "calendar": 1536, "strings": 768, "doc_qa": 768,
+	"trace": 2048, "logic_grid": 2048, "arith_word": 2048, "calendar": 2048, "strings": 1024, "doc_qa": 768,
 	"json_fill": 1024, "constraints": 512, "minutes": 256,
 }
 
