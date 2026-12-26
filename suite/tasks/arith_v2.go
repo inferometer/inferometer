@@ -591,7 +591,7 @@ func awCatchUp(r *RNG, w awWords) (awStory, bool) {
 			say("%s leaves the village on foot and walks %d metres per minute.", A, slow),
 			say("%s leaves the village %d minutes later on the same road and rides %d metres per minute.", B, later, fast),
 			say("After walking for %d minutes, %s takes a break of %d minutes and then walks on at the same speed.", walk, A, rest)},
-		ask:    say("How many minutes after leaving the village does %s catch up with %s?", B, A),
+		ask:    say("How many minutes does %s ride before catching up with %s?", B, A),
 		answer: t,
 		wrong:  []int{slow * later / (fast - slow), slow * (later + rest) / (fast - slow), t + later},
 	}, later > rest && left%(fast-slow) == 0 && fast*(walk+rest-later) < slow*walk && t+later > walk+rest

@@ -239,7 +239,7 @@ var arithSolvers = []struct {
 		}
 		return out
 	}},
-	{`^How many minutes after leaving the village`, 4, func(g arithRead, _ []string, _ string) []int {
+	{`^How many minutes does \w+ ride`, 4, func(g arithRead, _ []string, _ string) []int {
 		v, _ := g(`walks (\d+) metres per minute`)
 		u, _ := g(`leaves the village (\d+) minutes later on the same road and rides (\d+) metres`)
 		p, _ := g(`After walking for (\d+) minutes, \w+ takes a break of (\d+) minutes`)

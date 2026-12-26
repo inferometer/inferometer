@@ -57,7 +57,7 @@ arith_word 15 46649cfdfd6ae26a255b6ada
 arith_word 16 095b4215b766d886353f5087
 arith_word 17 90e55c13d9e8ba4b80203c07
 arith_word 18 564c5cb8d6d584b2a12a4cdf
-arith_word 19 3b4fbd1ad88a3400469c5ad5
+arith_word 19 00481d3ade0410a483ec5922
 arith_word 20 9a2707a14947822d6b0a39e0
 arith_word 21 23e8a1b6938ce18e0af96087
 arith_word 22 a236ad5f5b82a27869365807
@@ -77,7 +77,7 @@ arith_word 35 7cb578fc82f5037cd9509fa0
 arith_word 36 2ff69eb1f16748f197c026c8
 arith_word 37 9144758d75f52d050cf59119
 arith_word 38 9ceb867b469343e25099cffe
-arith_word 39 7c5fb32e171020e3b1d908f8
+arith_word 39 a5e1019ea46dc6dad8b2a256
 doc_qa 0 e860715d04fdb57e8bc2c6a2 Which badge does Tobin Brandsma carry? -> NB-2295
 doc_qa 1 c4129057682171ffd9eb37a4 Which badge does the person who runs the Pellimar annex carry? -> JT-2760
 doc_qa 2 a77f4546ed3d2464bec66973 Which badge does the person who runs the place where the Feldrin ledger is stored carry? -> JT-2760
