@@ -514,7 +514,7 @@ func taskItems(env *runner.Env) []tasks.Item {
 }
 
 // taskReplyShare is the tokens generated per item relative to its token limit. The limits are set so that few replies
-// reach them. The value is an estimate; replace it with a measured one after the calibration runs (client/tools/taskcal).
+// reach them. Measured on the first version of the 2.0 set: 0.47 (gemma-4-E4B Q4).
 const taskReplyShare = 0.5
 
 // taskLoads is the size of the fixed task set, which never changes within a build: the questions about documents, which

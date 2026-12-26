@@ -155,12 +155,15 @@ func valueIs(item Item, got string) bool {
 	return false
 }
 
-// traceAnswer brings the printed lines into one form: "4, [1, 2]", "4 \| [1,2]" and "4|[1, 2]" are the same output.
+// traceAnswer brings the printed lines into one form: "4, [1, 2]", "4 \| [1,2]" and "4|[1, 2]" are the same output,
+// and quotes around a printed string do not count.
 func traceAnswer(s string) string {
-	s = strings.NewReplacer(`\|`, "|", `\mid`, "|").Replace(v2Dashes.Replace(s))
-	if i := strings.IndexByte(s, '['); i > 0 {
-		s = strings.NewReplacer(",", "|", ";", "|").Replace(s[:i]) + s[i:]
+	s = strings.NewReplacer(`\|`, "|", `\mid`, "|", "'", "", `"`, "").Replace(v2Dashes.Replace(s))
+	i := strings.IndexByte(s, '[')
+	if i < 0 {
+		i = len(s)
 	}
+	s = strings.NewReplacer(",", "|", ";", "|").Replace(s[:i]) + s[i:]
 	return strings.NewReplacer("||", "|", "],[", "]|[").Replace(normalizeTrace(s))
 }
 

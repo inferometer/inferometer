@@ -21,7 +21,7 @@ import (
 
 // traceSample is made once, because drawing a program that fits takes some 10 ms.
 var traceSample = sync.OnceValue(func() []Item {
-	n := 3000
+	n := 6000
 	if testing.Short() {
 		n = 300
 	}
@@ -29,7 +29,21 @@ var traceSample = sync.OnceValue(func() []Item {
 })
 
 // The programs are run by a real Python: its // and % on negative numbers, its slices and its break are what the
-// question is about. The second run has "pass" for every "break", which must print something else.
+// question is about. The second run has the mistake that the program is made for (traceMistakes), which must print something else.
+var traceMistakes = [][2]string{
+	{`break`, `pass`},                        // the loop goes on
+	{`ys = xs\n`, "ys = xs[:]\n"},            // two names, one list
+	{`step\(xs, `, `step(xs[:], `},           // the function changes its argument
+	{`in xs\[:\]:`, `in xs:`},                // the loop goes over a copy
+	{`u = s\[(\d):(\d)\]`, `u = s[$1:$2+1]`}, // a slice leaves out its end
+	{`(?s)for k in ("\w+"):(.*)list\(d\.values\(\)\)`, `for k in $1:${2}[d[k] for k in dict.fromkeys("ab" + $1) if k in d]`}, // a key that was deleted comes back last
+	{`if n <= \d`, `if n <= 0`},                             // where the recursion ends
+	{`lambda j:`, `lambda j, i=i:`},                         // the lambda sees the last i
+	{`key=lambda v: v % (\d)`, `key=lambda v: (v % $1, v)`}, // equal keys keep their order
+	{`for i, v in enumerate\(xs, (\d)\) if (.*)\]`, `for i, v in enumerate([v for i, v in enumerate(xs, $1) if $2], $1)]`},
+	{`\brow([,\]])`, `row[:]$1`}, // the same row more than once
+}
+
 func TestTraceV2InPython(t *testing.T) {
 	its := traceSample()
 	py, err := exec.LookPath("python3")
@@ -41,7 +55,12 @@ func TestTraceV2InPython(t *testing.T) {
 	for i := 0; i < seedsFor(t, len(its)); i++ {
 		it := its[i]
 		p := code.FindStringSubmatch(it.Prompt)[1]
-		programs = append(programs, p, strings.ReplaceAll(p, "break", "pass"))
+		wrong := p
+		for _, m := range traceMistakes {
+			wrong = regexp.MustCompile(m[0]).ReplaceAllString(wrong, m[1])
+		}
+		must(t, (wrong != p) == (it.Difficulty != 2), "index %d: no mistake for this program\n%s", i, p)
+		programs = append(programs, p, wrong)
 		answers = append(answers, it.Answer)
 	}
 	in, _ := json.Marshal(programs)
@@ -53,8 +72,8 @@ for p in json.load(sys.stdin):
     with contextlib.redirect_stdout(b):
         try:
             exec(p, {})
-        except IndexError:
-            print("IndexError")
+        except Exception as e:
+            print(type(e))
     out.append(" | ".join(b.getvalue().splitlines()))
 json.dump(out, sys.stdout)`)
 	cmd.Stdin = strings.NewReader(string(in))
@@ -68,7 +87,7 @@ json.dump(out, sys.stdout)`)
 	}
 	for i, want := range answers {
 		must(t, got[2*i] == want, "index %d: Python prints %q, key %q\n%s", i, got[2*i], want, programs[2*i])
-		must(t, got[2*i+1] != want, "index %d: the break does not matter\n%s", i, programs[2*i])
+		must(t, got[2*i+1] != want || its[i].Difficulty == 2, "index %d: the usual mistake prints the same\n%s", i, programs[2*i])
 	}
 }
 
@@ -84,16 +103,23 @@ func TestTraceV2Shape(t *testing.T) {
 		it := its[i]
 		m := code.FindStringSubmatch(it.Prompt)
 		must(t, m != nil, "index %d: fallback item", i)
-		shape := traceShapes[it.Difficulty-1]
 		lines := strings.Count(m[1], "\n")
+		for _, n := range regexp.MustCompile(`\d+`).FindAllString(it.Answer, -1) {
+			most = max(most, atoi(n))
+		}
+		if it.Difficulty > len(traceShapes) {
+			must(t, lines >= 8 && lines <= 22, "index %d: %d lines\n%s", i, lines, m[1])
+			must(t, strings.Contains(it.Prompt, fmt.Sprintf("prints %d lines", strings.Count(m[1], "print("))) && strings.Count(it.Answer, " | ") == strings.Count(m[1], "print(")-1, "index %d: line count", i)
+			continue
+		}
+		shape := traceShapes[it.Difficulty-1]
 		must(t, lines <= shape.lines, "index %d: %d lines", i, lines)
 		must(t, !idle.MatchString(m[1]), "index %d: a statement that does nothing\n%s", i, m[1])
 		printed := strings.Split(it.Answer, " | ")
 		must(t, strings.Contains(it.Prompt, fmt.Sprintf("prints %d lines", len(printed))), "index %d: line count", i)
 		must(t, strings.Count(m[1], "print(") == len(printed) && len(printed) == 2+shape.lists, "index %d: prints", i)
-		must(t, strings.Contains(m[1], "break") && regexp.MustCompile(`//|%`).MatchString(m[1]), "index %d:\n%s", i, m[1])
+		must(t, strings.Contains(m[1], "break") != shape.while && strings.Contains(m[1], "while") == shape.while && regexp.MustCompile(`//|%`).MatchString(m[1]), "index %d:\n%s", i, m[1])
 		must(t, !shape.slice || strings.Contains(m[1], ":]") || regexp.MustCompile(`\[\d*:-?\d+\]`).MatchString(m[1]), "index %d: no slice\n%s", i, m[1])
-		must(t, !shape.nested || regexp.MustCompile(`(?m)^        if .*\n(?:            .*\n)*            if `).MatchString(m[1]) || regexp.MustCompile(`(?m)^    if .*\n(?:        .*\n)*        if `).MatchString(m[1]), "index %d: no nested if\n%s", i, m[1])
 		first := map[string]string{}
 		for _, x := range assign.FindAllStringSubmatch(m[1], 3+shape.lists) {
 			first[x[1]] = x[2]
@@ -102,9 +128,6 @@ func TestTraceV2Shape(t *testing.T) {
 			must(t, first[name] != "" && printed[k] != first[name], "index %d: %s did not change", i, name)
 		}
 		must(t, printed[0] != printed[1], "index %d: a line is printed twice", i)
-		for _, n := range regexp.MustCompile(`\d+`).FindAllString(it.Answer, -1) {
-			most = max(most, atoi(n))
-		}
 	}
 	must(t, most <= traceMaxVal, "a value of %d", most)
 }
@@ -241,7 +264,15 @@ func TestCalendarV2IndependentSolver(t *testing.T) {
 			if got = "another date"; days(it.Answer) == from+span {
 				got = it.Answer
 			}
-			span = min(max(span, []int{2, 31, 121, 401}[it.Difficulty-1]), []int{30, 120, 400, 2000}[it.Difficulty-1]) // to a few days
+			year, feb := it.Answer[:4] > m[2][:4], false
+			for _, y := range []string{m[2][:4], it.Answer[:4]} {
+				leap := y + "-02-29"
+				feb = feb || isoValid(leap) && m[2] < leap && leap <= it.Answer
+			}
+			w := [][2]int{{2, 15}, {16, 30}, {31, 45}, {50, 60}}[it.Difficulty-1]
+			must(t, n >= w[0] && n <= w[1], "index %d: %d working days", i, n)
+			must(t, it.Difficulty < 3 || it.Difficulty == 3 && (year || feb) || year && feb, "index %d: crosses a year: %v, February 29: %v", i, year, feb)
+			span = []int{2, 31, 121, 401}[it.Difficulty-1] // has its own range
 		} else if m := was.FindStringSubmatch(it.Prompt); m != nil {
 			kind, span = "was", days(m[3])-days(m[1])
 			must(t, names[days(m[1])%7] == m[2] && span%7 != 0 && m[1] < "2026" && m[3] < "2026", "index %d: %s", i, it.Prompt)

@@ -65,8 +65,10 @@ func AnswerFinished(family, output string) bool {
 	case family == "json_fill":
 		_, _, _, whole := jsonObject(rest)
 		return whole
-	case family == "trace": // the printed list comes last
-		return strings.Contains(rest, "]")
+	case family == "trace": // all printed lines in one line, or one each and then an empty line or the end of the code fence
+		rest = strings.TrimLeft(rest, " *_`\t\r\n")
+		line, tail, more := strings.Cut(rest, "\n")
+		return more && (strings.Contains(line, "|") || strings.Contains(tail, "\n\n") || strings.Contains(tail, "```"))
 	}
 	for {
 		line, tail, more := strings.Cut(rest, "\n")

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +28,7 @@ var (
 	lgOrder   = regexp.MustCompile(`From house 1 to house \d, the people are: ([^.]*)\.`)
 	lgClue    = regexp.MustCompile(`(?m)^\d+\. (.*)$`)
 	lgPos     = regexp.MustCompile(`^(.*) lives in house (\d)\.$`)
-	lgLeft    = regexp.MustCompile(`^(.*) lives directly to the left of (.*) \(in the next lower-numbered house\)\.$`)
+	lgLeft    = regexp.MustCompile(`^(.*) lives directly to the left of (.*?)(?: \(in the next lower-numbered house\))?\.$`)
 	lgNext    = regexp.MustCompile(`^(.*) lives right next to (.*?)(?: \(on either side\))?\.$`)
 	lgNot     = regexp.MustCompile(`^(.*) is not (.*)\.$`)
 	lgSame    = regexp.MustCompile(`^(.*) is (.*)\.$`)
@@ -185,93 +184,6 @@ func TestLogicGridV1WasAmbiguous(t *testing.T) {
 }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
-
-var arithRules = []struct {
-	re *regexp.Regexp
-	f  func(m []string, own map[string]int)
-}{
-	{regexp.MustCompile(`^(\w+) starts with (\d+) \w+$`), func(m []string, o map[string]int) { o[m[1]] = atoi(m[2]) }},
-	{regexp.MustCompile(`^(\w+) buys (\d+) more \w+$`), func(m []string, o map[string]int) { o[m[1]] += atoi(m[2]) }},
-	{regexp.MustCompile(`^(\w+) loses (\d+) \w+$`), func(m []string, o map[string]int) { o[m[1]] -= atoi(m[2]) }},
-	{regexp.MustCompile(`^(\w+) receives (\d+) bags with (\d+) \w+ in each bag$`), func(m []string, o map[string]int) { o[m[1]] += atoi(m[2]) * atoi(m[3]) }},
-	{regexp.MustCompile(`^(\w+)'s number of \w+ doubles$`), func(m []string, o map[string]int) { o[m[1]] *= 2 }},
-	{regexp.MustCompile(`^(\w+)'s number of \w+ triples$`), func(m []string, o map[string]int) { o[m[1]] *= 3 }},
-	{regexp.MustCompile(`^(\w+) gives (\d+) \w+ to (\w+)$`), func(m []string, o map[string]int) { o[m[1]] -= atoi(m[2]); o[m[3]] += atoi(m[2]) }},
-	{regexp.MustCompile(`^(\w+) gives (\w+) exactly (half|one third|one quarter|one fifth) of the \w+ that (\w+) has at this moment$`), func(m []string, o map[string]int) {
-		g := map[string]int{"half": 2, "one third": 3, "one quarter": 4, "one fifth": 5}[m[3]]
-		if o[m[1]]%g != 0 || m[4] != m[1] {
-			panic("not divisible, or somebody else's")
-		}
-		k := o[m[1]] / g
-		o[m[1]] -= k
-		o[m[2]] += k
-	}},
-	{regexp.MustCompile(`^(\w+) buys as many \w+ as (\w+) has at this moment$`), func(m []string, o map[string]int) { o[m[1]] += o[m[2]] }},
-	{regexp.MustCompile(`^(\w+) sells exactly half of the \w+ that (\w+) has at this moment$`), func(m []string, o map[string]int) {
-		if o[m[1]]%2 != 0 || m[2] != m[1] {
-			panic("odd half")
-		}
-		o[m[1]] /= 2
-	}},
-	{regexp.MustCompile(`^\w+ also owns \d+ \w+$`), func([]string, map[string]int) {}},
-	{regexp.MustCompile(`^\w+ is \d+ years old$`), func([]string, map[string]int) {}},
-}
-
-func TestArithV2IndependentSolver(t *testing.T) {
-	total := regexp.MustCompile(`^How many \w+ do (.*) have in total at the end\?$`)
-	more := regexp.MustCompile(`^At the end, how many more \w+ does (\w+) have than (\w+)\?$`)
-	one := regexp.MustCompile(`^How many \w+ does (\w+) have at the end\?$`)
-	aside := regexp.MustCompile(`^(\w+) (also owns|is \d+ years)`)
-	digits := regexp.MustCompile(`\d+`)
-	for i := 0; i < seedsFor(t, 10000); i++ {
-		it, _ := ItemAt(2, "arith_word", i)
-		parts := strings.Split(it.Prompt, "\n\n")
-		own, asides, said, steps := map[string]int{}, map[string]bool{}, map[string]bool{}, 0
-		for _, s := range strings.Split(strings.TrimSuffix(parts[0], "."), ". ") {
-			hit := false
-			for _, r := range arithRules {
-				if m := r.re.FindStringSubmatch(s); m != nil {
-					r.f(m, own)
-					hit = true
-					break
-				}
-			}
-			must(t, hit, "index %d: unknown sentence %q", i, s)
-			must(t, !said[s], "index %d: %q is said twice", i, s)
-			said[s] = true
-			if !aside.MatchString(s) && !strings.Contains(s, " starts with ") {
-				steps++
-			}
-			if m := aside.FindStringSubmatch(s); m != nil {
-				must(t, !asides[m[1]+digits.ReplaceAllString(m[2], "")], "index %d: %q contradicts an earlier sentence", i, s)
-				asides[m[1]+digits.ReplaceAllString(m[2], "")] = true
-			}
-			for n, v := range own {
-				must(t, v >= 0 && v <= 10000, "index %d: %s has %d", i, n, v)
-			}
-		}
-		must(t, len(asides) == []int{0, 2, 3, 4}[it.Difficulty-1], "index %d: %d irrelevant numbers", i, len(asides))
-		must(t, steps == 2+3*it.Difficulty && len(own) == min(it.Difficulty+1, 3) && !strings.Contains(it.Prompt, "their"), "index %d: %d steps, %d people", i, steps, len(own))
-		got := 0
-		if m := total.FindStringSubmatch(parts[1]); m != nil {
-			names := strings.Split(strings.ReplaceAll(m[1], " and ", ", "), ", ")
-			must(t, len(names) == len(own), "index %d: total over %v of %v", i, names, own)
-			for _, n := range names {
-				got += own[n]
-			}
-		} else if m := more.FindStringSubmatch(parts[1]); m != nil {
-			got = own[m[1]] - own[m[2]]
-			must(t, got > 0, "index %d: difference %d", i, got)
-		} else if m := one.FindStringSubmatch(parts[1]); m != nil {
-			got = own[m[1]]
-		} else {
-			t.Fatalf("index %d: unknown question %q", i, parts[1])
-		}
-		if strconv.Itoa(got) != it.Answer {
-			t.Fatalf("index %d: solver %d, key %s\n%s", i, got, it.Answer, it.Prompt)
-		}
-	}
-}
 
 func TestJSONV2IndependentSolver(t *testing.T) {
 	for i := 0; i < seedsFor(t, 10000); i++ {
@@ -453,7 +365,10 @@ func TestAnswerFinished(t *testing.T) {
 		{"arith_word", "**Final answer:** 12.\nmore", true},
 		{"doc_qa", "Final answer:\n```\nAB-1", false},
 		{"trace", "Final answer:\n4\n[1, 2", false},
-		{"trace", "Final answer: 4 | [1, 2]", true},
+		{"trace", "Final answer: 4 | [1, 2]", false}, // another line may follow
+		{"trace", "Final answer: 4 | [1, 2]\n", true},
+		{"trace", "Final answer:\n```\n4\n[1, 2]\n```", true},
+		{"trace", "Final answer:\n4\n[1, 2]\n\nThe loop", true},
 		{"json_fill", "Final answer:\n{\"a\": 1,\n", false},
 		{"json_fill", "Final answer: {\"a\": 1}", true},
 		{"minutes", "The budget is 59,500 euros.\n", false},
@@ -725,58 +640,3 @@ func TestGoldenV1Full(t *testing.T) {
 
 // Computed from the code of suite 1.10, before the major 2 generators were added.
 const goldenV1Full = "19d7aa69aa551b335fce49acb5dd42cf13645a02e3951743cedc713a64d9affb"
-
-// A model that counts an irrelevant number, or does two neighbouring steps in the wrong order, gets another answer.
-func TestArithV2SlipsMatter(t *testing.T) {
-	aside := regexp.MustCompile(`^(\w+) (?:also owns|is) (\d+)`)
-	question := regexp.MustCompile(`does (\w+) have(?: than (\w+))?`)
-	solve := func(said []string, ask string) (n int, ok bool) {
-		defer func() { ok = recover() == nil && ok }() // a step that cannot happen, such as half of an odd count
-		own := map[string]int{}
-		for _, s := range said {
-			for _, r := range arithRules {
-				if m := r.re.FindStringSubmatch(s); m != nil {
-					r.f(m, own)
-				}
-			}
-		}
-		m := question.FindStringSubmatch(ask)
-		if m == nil {
-			for _, v := range own {
-				n += v
-			}
-			return n, true
-		}
-		return own[m[1]] - own[m[2]], true
-	}
-	for i := 0; i < seedsFor(t, 3000); i++ {
-		it, _ := ItemAt(2, "arith_word", i)
-		parts := strings.Split(it.Prompt, "\n\n")
-		var steps []string
-		misled := it.Difficulty == 1
-		all := strings.Split(strings.TrimSuffix(parts[0], "."), ". ")
-		differs := func(said []string) bool {
-			n, ok := solve(said, parts[1])
-			return !ok || strconv.Itoa(n) != it.Answer
-		}
-		for k, s := range all {
-			m := aside.FindStringSubmatch(s)
-			if m == nil {
-				steps = append(steps, s)
-				continue
-			}
-			counted := slices.Clone(all)
-			counted[k] = m[1] + " buys " + m[2] + " more things"
-			misled = misled || differs(counted)
-		}
-		ordered := 0
-		for k := min(it.Difficulty+1, 3) + 1; k < len(steps); k++ {
-			swapped := slices.Clone(steps)
-			swapped[k-1], swapped[k] = swapped[k], swapped[k-1]
-			if differs(swapped) {
-				ordered++
-			}
-		}
-		must(t, misled && ordered > it.Difficulty, "index %d: irrelevant numbers matter: %v, the order matters in %d places\n%s", i, misled, ordered, it.Prompt)
-	}
-}

@@ -7,32 +7,31 @@ import (
 	"strings"
 )
 
-// trace, suite major 2: small Python programs. They are short, because length only costs tokens (30 of 30 programs of
-// up to 20 plain statements were right for three models of 4 to 9 billion parameters), but every statement counts and
-// the usual slips change the output:
+// trace, suite major 2: short Python programs. More steps do not make a program harder: a 4B model writes every step
+// down and makes no mistake (38 of 40 with up to 21 steps). So the difficulty is what the program does, not how long it is:
 //
-//   - // and % of a negative number round down, not towards zero,
-//   - a loop ends early with break,
-//   - from difficulty 2 a slice leaves out its end, and there are two lists,
-//   - from difficulty 3 an "if" stands inside an "if" inside a loop.
+//	1  a loop that ends early with break, "if", one list
+//	2  while with a changing condition, slices and negative indexes, two lists
+//	3  one of five templates about names, copies, strings and dicts (trace_templates_v2.go)
+//	4  one of five templates about recursion, closures, sorting, comprehensions and shared rows
 //
-// A program is only used when making that slip, or leaving out any statement of the top level, changes what it prints.
-// The interpreter is checked against python3 (TestTraceV2InPython).
+// Difficulty 1 and 2 are drawn at random by the code in this file. Such a program is only used when the usual slips change
+// what it prints: // and % that round towards zero, a break that does nothing or one more round of the while loop, a slice
+// that includes its end, and leaving out any statement of the top level.
+// All programs are checked against python3 (TestTraceV2InPython).
 
 type traceShape struct {
 	top, steps [2]int // statements at the top level; executed statements (each loop round and each "if" counts as one)
 	lines      int
 	lists      int
-	slice      bool // a slice must matter
-	nested     bool // an "if" inside an "if" must run
+	slice      bool // slices are used, and one must matter
+	while      bool // the loop is a while loop, else a for loop with break
 }
 
-// A 4B model wrote about 550 tokens plus 40 per executed statement, so difficulty 4 needs about 1,400 of the 2,048.
-var traceShapes = [4]traceShape{
-	{top: [2]int{3, 4}, steps: [2]int{8, 11}, lines: 17, lists: 1},
-	{top: [2]int{4, 5}, steps: [2]int{11, 13}, lines: 21, lists: 2, slice: true},
-	{top: [2]int{4, 6}, steps: [2]int{14, 17}, lines: 26, lists: 2, slice: true, nested: true},
-	{top: [2]int{5, 7}, steps: [2]int{18, 21}, lines: 30, lists: 2, slice: true, nested: true},
+// A 4B model wrote about 550 tokens plus 40 per executed statement.
+var traceShapes = [2]traceShape{
+	{top: [2]int{3, 4}, steps: [2]int{9, 12}, lines: 18, lists: 1},
+	{top: [2]int{4, 5}, steps: [2]int{10, 14}, lines: 21, lists: 2, slice: true, while: true},
 }
 
 const (
@@ -64,7 +63,7 @@ type pyCond struct {
 }
 
 type pyStmt struct {
-	op    string // "=", "+=", "-=", "append", "insert", "pop", "put", "slice", "range", "each", "if", "break"
+	op    string // "=", "+=", "-=", "append", "insert", "pop", "put", "slice", "range", "each", "while", "if", "break"
 	name  string // the target; for "insert", "put" and "append" the list
 	list  string // "pop": the list
 	n     int    // position, or number of rounds
@@ -132,8 +131,8 @@ func pyRender(sb *strings.Builder, block []pyStmt, pad string) {
 			line = fmt.Sprintf("for %s in range(%d):", s.name, s.n)
 		case "each":
 			line = fmt.Sprintf("for %s in %s:", s.name, s.cut)
-		case "if":
-			line = fmt.Sprintf("if %s %s %s:", s.cond.a, s.cond.op, s.cond.b)
+		case "if", "while":
+			line = fmt.Sprintf("%s %s %s %s:", s.op, s.cond.a, s.cond.op, s.cond.b)
 		case "break":
 			line = "break"
 		}
@@ -152,8 +151,7 @@ func pyRender(sb *strings.Builder, block []pyStmt, pad string) {
 type pyMachine struct {
 	pyVars
 	steps  int
-	rounds int  // of the loop
-	deep   bool // an "if" inside an "if" was reached
+	rounds int // of the loop
 	slip   pySlip
 	tidy   bool // fail when a value or a list grows out of bounds, which Python would not do
 }
@@ -185,6 +183,7 @@ const (
 	slipRound        // // and % round towards zero
 	slipBreak        // break does nothing, like pass
 	slipSlice        // a slice includes its end
+	slipWhile        // a while loop does one more round
 )
 
 func (m *pyMachine) small(v int) bool { return !m.tidy || v <= traceMaxVal && v >= -traceMaxVal }
@@ -257,8 +256,28 @@ func (m *pyMachine) slice(s pySlice) []int {
 	return l[lo:max(lo, hi)]
 }
 
+func (m *pyMachine) holds(c pyCond) (yes, ok bool) {
+	a, ok1 := m.eval(c.a)
+	b, ok2 := m.eval(c.b)
+	switch c.op {
+	case "<":
+		yes = a < b
+	case ">":
+		yes = a > b
+	case "==":
+		yes = a == b
+	case "!=":
+		yes = a != b
+	case "<=":
+		yes = a <= b
+	case ">=":
+		yes = a >= b
+	}
+	return yes, ok1 && ok2
+}
+
 // run executes a block. stop says that a break leaves the innermost loop.
-func (m *pyMachine) run(block []pyStmt, ifs int) (stop, ok bool) {
+func (m *pyMachine) run(block []pyStmt) (stop, ok bool) {
 	set := func(list string, l []int) bool {
 		m.lists[pyListAt(list)] = l
 		return !m.tidy || len(l) > 0 && len(l) <= traceMaxLen
@@ -328,7 +347,7 @@ func (m *pyMachine) run(block []pyStmt, ifs int) (stop, ok bool) {
 				m.steps++
 				m.rounds++
 				m.set(s.name, x)
-				stop, ok := m.run(s.block, 0)
+				stop, ok := m.run(s.block)
 				if !ok {
 					return false, false
 				}
@@ -336,33 +355,34 @@ func (m *pyMachine) run(block []pyStmt, ifs int) (stop, ok bool) {
 					break
 				}
 			}
-		case "if":
-			m.deep = m.deep || ifs > 0
-			a, ok1 := m.eval(s.cond.a)
-			b, ok2 := m.eval(s.cond.b)
-			if !ok1 || !ok2 {
-				return false, false
+		case "while":
+			for more := m.slip == slipWhile; ; {
+				m.steps++
+				yes, ok := m.holds(s.cond)
+				if !ok {
+					return false, false
+				}
+				if !yes {
+					if !more {
+						break
+					}
+					more = false
+				}
+				m.rounds++
+				if _, ok := m.run(s.block); !ok {
+					return false, false
+				}
 			}
-			yes := false
-			switch s.cond.op {
-			case "<":
-				yes = a < b
-			case ">":
-				yes = a > b
-			case "==":
-				yes = a == b
-			case "!=":
-				yes = a != b
-			case "<=":
-				yes = a <= b
-			case ">=":
-				yes = a >= b
+		case "if":
+			yes, ok := m.holds(s.cond)
+			if !ok {
+				return false, false
 			}
 			branch := s.els
 			if yes {
 				branch = s.block
 			}
-			if stop, ok := m.run(branch, ifs+1); stop || !ok {
+			if stop, ok := m.run(branch); stop || !ok {
 				return stop, ok
 			}
 		case "break":
@@ -378,7 +398,7 @@ func (m *pyMachine) run(block []pyStmt, ifs int) (stop, ok bool) {
 // pyRun runs a program from its initial values and returns the printed values: a, b and the lists.
 func pyRun(start pyVars, block []pyStmt, slip pySlip, tidy bool) (m *pyMachine, ok bool) {
 	m = &pyMachine{pyVars: start, slip: slip, tidy: tidy}
-	_, ok = m.run(block, 0)
+	_, ok = m.run(block)
 	return m, ok
 }
 
@@ -510,14 +530,14 @@ func (g *pyGen) plain(scope []string) pyStmt {
 	case c < 88:
 		return pyStmt{op: "put", name: list, n: pick(r, []int{-1, 0, 1, 2}), e: g.expr(1, scope)}
 	}
+	if !g.shape.slice {
+		return pyStmt{op: "append", name: list, e: g.expr(1, scope)}
+	}
 	return g.cuts()
 }
 
-func (g *pyGen) branch(scope []string, nested bool) pyStmt {
+func (g *pyGen) branch(scope []string) pyStmt {
 	s := pyStmt{op: "if", cond: g.cond(scope), block: []pyStmt{g.plain(scope)}}
-	if nested {
-		s.block = append(s.block, g.branch(scope, false))
-	}
 	if g.r.Chance(50) {
 		s.els = []pyStmt{g.plain(scope)}
 	}
@@ -525,16 +545,32 @@ func (g *pyGen) branch(scope []string, nested bool) pyStmt {
 }
 
 func (g *pyGen) loop() pyStmt {
+	if g.shape.while { // a variable moves towards a limit that may move too
+		v, r := pick(g.r, g.ints), g.r
+		up := r.Chance(50)
+		s := pyStmt{op: "while", cond: pyCond{op: pick(r, []string{">", ">="}), a: &pyExpr{op: "v", name: v}, b: g.leaf(g.ints)}}
+		step := pyStmt{op: "-=", name: v, e: &pyExpr{op: "n", n: r.Range(2, 5)}}
+		if up {
+			s.cond.op, step.op = pick(r, []string{"<", "<="}), "+="
+		}
+		for s.cond.b.op == "v" && s.cond.b.name == v {
+			s.cond.b = g.leaf(g.ints)
+		}
+		s.block = []pyStmt{g.plain(g.ints), step}
+		if r.Chance(40) {
+			s.block = append(s.block, g.branch(g.ints))
+		}
+		shuffle(r, s.block)
+		return s
+	}
 	s := pyStmt{op: "range", name: "i", n: g.r.Range(3, 5)}
 	if g.r.Chance(40) {
 		s = pyStmt{op: "each", name: "v", cut: g.slice(pick(g.r, g.lists))}
 	}
 	scope := append(slices.Clone(g.ints), s.name)
 	s.block = []pyStmt{g.plain(scope)}
-	if g.shape.nested {
-		s.block = append(s.block, g.branch(scope, true))
-	} else if g.r.Chance(40) {
-		s.block = append(s.block, g.branch(scope, false))
+	if g.r.Chance(40) {
+		s.block = append(s.block, g.branch(scope))
 	}
 	end := pyStmt{op: "if", cond: g.cond(scope), block: []pyStmt{{op: "break"}}}
 	if g.r.Chance(30) {
@@ -546,8 +582,12 @@ func (g *pyGen) loop() pyStmt {
 
 // traceV2 draws programs until one fits its difficulty.
 func traceV2(seed uint64, index int) Item {
-	shape := traceShapes[DifficultyFor(index)-1]
-	r := NewRNG(seed)
+	r, d := NewRNG(seed), DifficultyFor(index)
+	if d > len(traceShapes) {
+		ts := traceTemplates[d]
+		return ts[kindFor(index, len(ts))](r)
+	}
+	shape := traceShapes[d-1]
 	g := &pyGen{r: r, ints: []string{"a", "b", "c"}, lists: []string{"xs", "ys"}[:shape.lists], shape: shape}
 	for try := 0; try < traceTries; try++ {
 		var start pyVars
@@ -567,12 +607,12 @@ func traceV2(seed uint64, index int) Item {
 		for n := r.Range(shape.top[0], shape.top[1]); len(body) < n; {
 			s := g.plain(g.ints)
 			if r.Chance(20) {
-				s = g.branch(g.ints, false)
+				s = g.branch(g.ints)
 			}
 			body = slices.Insert(body, r.Range(0, len(body)), s)
 		}
 		end, ok := pyRun(start, body, slipNone, true)
-		if !ok || end.steps < shape.steps[0] || end.steps > shape.steps[1] || end.rounds < 2 || shape.nested && !end.deep || end.ints[0] == end.ints[1] {
+		if !ok || end.steps < shape.steps[0] || end.steps > shape.steps[1] || end.rounds < 2 || end.ints[0] == end.ints[1] {
 			continue
 		}
 		idle := start.ints[0] == end.ints[0] || start.ints[1] == end.ints[1] // a printed line is still the first value
@@ -583,7 +623,7 @@ func traceV2(seed uint64, index int) Item {
 			m, ok := pyRun(start, block, slip, false)
 			return ok && m.printsAs(&end.pyVars)
 		}
-		if idle || same(slipRound, body) || same(slipBreak, body) || shape.slice && same(slipSlice, body) {
+		if idle || same(slipRound, body) || !shape.while && same(slipBreak, body) || shape.while && same(slipWhile, body) || shape.slice && same(slipSlice, body) {
 			continue
 		}
 		for i := range body { // every statement of the top level matters
@@ -609,10 +649,14 @@ func traceV2(seed uint64, index int) Item {
 		if strings.Count(sb.String(), "\n") > shape.lines {
 			continue
 		}
-		prompt := "What does the following Python program print?\n\n```python\n" + sb.String() + "```\n\n" +
-			fmt.Sprintf("The program prints %d lines. Think step by step, then finish with `Final answer: <answer>` where <answer> is the printed lines in order, separated by ` | ` (for example `5 | [1, 2, 3]`).", len(out))
-		return Item{Prompt: prompt, Answer: strings.Join(out, " | ")}
+		return traceItem(sb.String(), out)
 	}
 	// Not reached for any tested seed (TestTraceV2Shape); a fixed item keeps the function total.
 	return Item{Prompt: "What does the Python program `print(1)` print?\n\nFinish with `Final answer: <answer>`.", Answer: "1"}
+}
+
+// traceItem asks for the output of a program.
+func traceItem(program string, out []string) Item {
+	return Item{Answer: strings.Join(out, " | "), Prompt: "What does the following Python program print?\n\n```python\n" + program + "```\n\n" +
+		fmt.Sprintf("The program prints %d lines. Think step by step, then finish with `Final answer: <answer>` where <answer> is the printed lines in order, separated by ` | ` (for example `5 | [1, 2, 3]`).", len(out))}
 }

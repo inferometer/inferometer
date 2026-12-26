@@ -64,6 +64,12 @@ func TestGraderAttack(t *testing.T) {
 		{"trace", "4 | 5 | [3, 7] | [1]", "Final answer: 4 | 5 | [1] | [3, 7]", false},
 		{"trace", "4 | 5 | [3, 7] | [1]", "Final answer: 4 | 5 | [3, 7, 1]", false},
 		{"trace", "4 | 5 | [3, 7] | [1]", "Final answer: 45 | [3, 7] | [1]", false},
+		{"trace", "lvket | tokvl-11 | 5", "Final answer: lvket | tokvl-11 | 5", true},
+		{"trace", "lvket | tokvl-11 | 5", `Final answer: "lvket" | 'tokvl-11' | 5`, true},
+		{"trace", "lvket | tokvl-11 | 5", "Final answer: lvket, tokvl-11, 5", true},
+		{"trace", "lvket | tokvl-11 | 5", "Final answer:\nlvket\ntokvl-11\n5", true},
+		{"trace", "lvket | tokvl-11 | 5", "Final answer: lvket | tokvl11 | 5", false},
+		{"trace", "lvket | tokvl-11 | 5", "Final answer: tekvl | tokvl-11 | 5", false},
 		// JSON.
 		{"json_fill", hiro, "Final answer: " + hiro, true},
 		{"json_fill", hiro, "Final answer:\n```json\n{\n  \"name\": \"Hiro\",\n  \"age\": 44,\n  \"tags\": [\"a\", \"b\"]\n}\n```", true},
