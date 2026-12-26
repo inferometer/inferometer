@@ -710,19 +710,21 @@ The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty
 
 | Family | What is asked | Grader | `max_tokens` |
 |---|---|---|---|
-| `trace` | What does a short Python program print? It has a loop that ends early with `break`, `//` or `%` of a negative number, and one or two lists with indexes, `pop`, `insert` and slices; from difficulty 3 also an `if` inside an `if`. 8–11, 11–13, 14–17 or 18–21 executed statements | every printed line | 2048 |
-| `arith_word` | Word problem of 5, 8, 11 or 14 steps about two people, or three from difficulty 2, with transfers, steps that refer to a current count and 0, 2, 3 or 4 numbers that do not matter | number | 1536 |
+| `trace` | What does a short Python program print? 1: a `for` loop with `break`, `if`, one list. 2: `while`, slices, negative indexes, `//` and `%` of negative numbers. 3: two names for one list, a function that changes its argument, a list changed while a loop goes over its copy, strings, a dict. 4: recursion with two calls, closures, stable sorting with a key, comprehensions with `enumerate`, rows shared in a nested list | every printed line | 2048 |
+| `arith_word` | Word problem. 1: five steps forwards. 2: forwards with packs that must be bought, percentages, a rate, a rest or a discount. 3: backwards or with one unknown: the start of a story, a relation, a price before a raise, an average, a tank. 4: several unknowns or conditions: three rests at once, the cheapest mix of packs, two possible gifts, three kinds of tickets, catching up after a break. Half of the items from difficulty 2 also state a number that does not matter | number | 1536 |
 | `doc_qa` | Ten questions on each of four documents of about 2k, 4k, 8k and 12k tokens: real prose with 48 numbered notes. Six notes correct an earlier one. 1 fact; 2 facts; 3 facts or a corrected one; 3 facts with a corrected one, or a sum | the right badge, number, person or place and no other one | 768 |
 | `constraints` | Write a short text that follows 2, 3, 4 or 5 rules, of which 1, 1, 2 or 3 need counting | rule checkers | 512 |
-| `json_fill` | Fill 4, 6, 8 or 10 JSON fields from facts about two people. Difficulty 1 asks for the age and the latest city, 2 adds a sorted list and a field that is null, 3 a sum and an object, 4 a birth year that follows from another one | JSON with equal fields | 512 |
+| `json_fill` | Fill 4, 6, 8 or 10 JSON fields from facts about two people. Difficulty 1 asks for the age and the latest city, 2 adds a sorted list and a field that is null, 3 a sum and an object, 4 a birth year that follows from another one | JSON with equal fields | 1024 |
 | `strings` | Reverse, shift letters, count a letter, sort words, copy a line of mixed scripts; two of each per difficulty | exact text | 768 |
-| `calendar` | A date after or before another, days between two dates, a date some working days ahead, the weekday of a date; two of each per difficulty. Spans of 2–30, 31–120, 121–400 or 401–2000 days. The prompt states a weekday where one is needed | date, number or weekday | 1536 |
+| `calendar` | A date after or before another, days between two dates, a date some working days ahead, the weekday of a date; two of each per difficulty. Spans of 2–30, 31–120, 121–400 or 401–2000 days; at most 60 working days, which cross the end of a year or February 29 at difficulty 3 and both at 4. The prompt states a weekday where one is needed | date, number or weekday | 1536 |
 | `logic_grid` | Puzzle about 3 or 4 houses with one solution. Difficulty 1 and 4 also state some positions directly | name or word | 2048 |
 | `minutes` | Summary of a meeting transcript in at most 50, 60, 70 or 80 words. It must state 3 to 6 final decisions. Some values were changed or rejected, or belong to another project | every final value is there, no other value is, word limit | 256 |
 
-- **The usual slips change the answer.** A `trace` program is used only if rounding towards zero, ignoring the `break`, a slice that
-  includes its end (from difficulty 2) or leaving out any top-level statement gives another output. An `arith_word` story is used only
-  if leaving out most of its steps, swapping neighbouring steps in several places, or counting a number that does not matter gives another answer.
+- **Hard in kind, not in length.** Models write every step down, so a longer program or story only costs tokens: a 4B model had 40 of 40 stories
+  of up to 14 steps and 38 of 40 programs right. So items are short, and difficulty 3 and 4 need an insight. Each of these difficulties has five templates
+  with two items each (`traceTemplates` and `arithTemplates` in `suite/tasks`).
+- **The usual slips change the answer.** A `trace` program is used only if its typical mistake (a slice that includes its end, a second name taken for a copy, equal
+  keys in another order) gives another output. An `arith_word` story is used only if the usual wrong ways, and applying all numbers in the order of the text, give another answer.
 - **One answer.** For each family a second solver that reads only the prompt text is checked against the key over thousands of items
   (`trace`: python3 itself).
 - **`doc_qa` runs one question at a time and in order**, with the engine's prompt cache allowed, so an engine that keeps the last prompt
@@ -788,7 +790,7 @@ before bundling.
   cut or changed afterwards.
 - **One attempt (suite 2.0).** A reply that stops on the token limit is graded as it is. It is marked `truncated`, and counted per family, unless
   its answer was finished: a line break follows the `Final answer:` line ("Final answer: 12" may be the start of 123), or the JSON object
-  or the printed lists are closed. Only a reply that spent its whole budget in the reasoning field, with empty content, is asked once more with
+  is closed. Only a reply that spent its whole budget in the reasoning field, with empty content, is asked once more with
   `max_tokens + 1024` and marked `truncated_retry`. If that request fails, the item is a harness error.
 - **Time limit (suite 2.0).** 5 min + 0.5 s per `max_tokens` for each request.
 - **Context (suite 2.0).** An item runs only if its prompt and `max_tokens` fit the served context (`n_ctx`; prompts are counted
@@ -876,10 +878,9 @@ before bundling.
 - **Verdict.** `a_higher` or `b_higher` when the interval excludes 0, else `no_difference_shown`, which does not prove equality. With fewer than 36 shared
   items in any family (8 in suite 1) the verdict is `not_enough_items`. Many pairs tested together give some false differences: about 1 in 20.
 - **Majors never mix.** Suite 1 and suite 2 have different items. No score, median, interval or difference uses both; `ComparePaired` returns an error.
-- **Difficulty is not calibrated yet.** An item is useful when some models get it right and others do not. An earlier version of this set was run on
-  three models of about 4B to 9B parameters (69, 76 and 80 points): 190 of its 320 items were right for all three and 36 wrong for all three. The items above were
-  changed because of that and have not been measured. Before the release, run `client/tools/taskcal`, which asks exactly this set, on models of
-  about 4B, 9B and 30B. A change to an item after the release needs a new major.
+- **Difficulty is not calibrated yet.** An item is useful when some models get it right and others do not. `trace` and `arith_word` were rebuilt after a first
+  run of this set (gemma-4-E4B Q4: 38 and 40 of 40) and have not been measured since. Before the release, run `client/tools/taskcal`, which asks exactly
+  this set, on models of about 4B, 9B and 30B. A change to an item after the release needs a new major.
 - **What a difference needs.** Between two quants or engines of one model, 9–19% of the suite 1 items had a different result (0–1% when the same engine ran
   twice). With 320 shared items of suite 1 a true difference of about 5–7 points is found in 80% of cases; 4 points need about 450–930 items.
 
