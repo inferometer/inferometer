@@ -234,7 +234,7 @@ func gradeMinutes(it Item, out string) bool {
 }
 
 var (
-	mmGroupedRE = regexp.MustCompile(`^\d{1,3}(?:[,. ']\d{3})+`)
+	mmGroupedRE = regexp.MustCompile(`^\d{1,3}(?:[,. ']\d{3}){1,4}`)
 	mmPlainRE   = regexp.MustCompile(`^\d+`)
 	mmTailRE    = regexp.MustCompile(`^(?:[.,](\d{1,3}))?(?:\s?(k|thousand)\b)?`)
 	mmSmallNum  = map[string]int{"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,

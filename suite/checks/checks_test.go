@@ -298,6 +298,18 @@ func TestSummary(t *testing.T) {
 				c.Items[i].Reply, c.Items[i].Plain = text("I do not know."), &ok
 			}
 		}, Result{Passed: 10, Total: 12, EngineFaults: 2, Failures: []Failure{{3, ReasonWrong, CauseEngine}, {4, ReasonWrong, CauseEngine}}}},
+		{"a model that talks a lot is not a lost chat", schema.CheckDialog, func(c *schema.EngineCheck) {
+			for i := range 3 {
+				ok, d := Right(2, schema.CheckDialog, i), DialogAt(2, 0).Questions[i]
+				c.Items[i].Reply, c.Items[i].Plain = schema.CheckReply{Text: d.want, Cut: true}, &ok
+				if i < 2 {
+					c.Items[i].Reply = text("")
+					c.Items[i].Reply.Text, c.Items[i].Reply.Cut = "I would say", true
+				}
+			}
+		}, Result{Passed: 10, Total: 12, Failures: []Failure{{0, ReasonCut, CauseUnknown}, {1, ReasonCut, CauseUnknown}}}},
+		{"the tool is only named", schema.CheckToolCalls, put(0, text("I can look that up with get_weather (it knows Kyoto). Shall I?"), &right), Result{Passed: 11, Total: 12, Failures: []Failure{{0, ReasonNoCall, CauseUnknown}}}},
+		{"a call in Python form in the text", schema.CheckToolCalls, put(0, text(`[get_weather(city="Kyoto", unit="c")]`), &right), Result{Passed: 11, Total: 12, EngineFaults: 1, Failures: []Failure{{0, ReasonNoCall, CauseEngine}}}},
 		{"plain message wrong", schema.CheckToolCalls, put(0, bad, &bad), Result{Passed: 11, Total: 12, ModelFaults: 1, Failures: []Failure{{0, ReasonNoCall, CauseModel}}}},
 		{"no plain message", schema.CheckToolCalls, put(0, bad, nil), Result{Passed: 11, Total: 12, Failures: []Failure{{0, ReasonNoCall, CauseUnknown}}}},
 		{"plain message failed", schema.CheckToolCalls, put(0, bad, &refused), Result{Passed: 11, Total: 12, Failures: []Failure{{0, ReasonNoCall, CauseUnknown}}}},

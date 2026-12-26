@@ -98,11 +98,18 @@ func ToolPlain(i int) string {
 		`{"tool": "<name>", "arguments": {...}} to use a tool, or {"tool": null} if no tool fits the request.` + "\n\nRequest: " + toolCases[i].ask
 }
 
+// maxJSONStarts bounds the opening braces tried as the start of a call: uploads come from anybody.
+const maxJSONStarts = 64
+
 // plainCalls reads a call written as text.
 func plainCalls(text string) []schema.CheckCall {
+	starts := 0
 	for i, c := range text {
 		if c != '{' {
 			continue
+		}
+		if starts++; starts > maxJSONStarts {
+			break
 		}
 		var o struct {
 			Tool      *string
@@ -116,6 +123,17 @@ func plainCalls(text string) []schema.CheckCall {
 		}
 	}
 	return nil
+}
+
+// callInText reports whether a call of the tool stands in the text, in one of the forms that models write: JSON, tags or
+// name(arguments). The bare name is not enough: "I can look that up with search_orders" is the model's choice.
+func callInText(text, tool string) bool {
+	if !strings.Contains(text, tool) {
+		return false
+	}
+	_, args, called := strings.Cut(text, tool+"(")
+	return called && !strings.HasPrefix(args, ")") || strings.Contains(text, `"`+tool+`"`) && strings.Contains(text, "{") ||
+		strings.Contains(text, "<tool_call") || strings.Contains(text, "<function")
 }
 
 func gradeTool(want *call, r schema.CheckReply, plain bool) string {

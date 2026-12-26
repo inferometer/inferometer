@@ -56,7 +56,7 @@ var genericProfile = data.Engine{
 			},
 		},
 		Endpoints: data.APIEndpoints{ChatPrefix: "/v1", RawCompletions: true},
-		Caps:      data.APICaps{Logprobs: true, JSONSchema: true},
+		Caps:      data.APICaps{Logprobs: true}, // JSON schema only if benchinfo says so: an unknown server may ignore response_format
 	},
 }
 

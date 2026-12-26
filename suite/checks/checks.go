@@ -9,6 +9,7 @@ package checks
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,7 +101,7 @@ func engineBroke(id string, index int, r schema.CheckReply, why string) bool {
 	case ReasonRejected, ReasonEmpty, ReasonArgsNotJSON, ReasonWrongType:
 		return true
 	case ReasonNoCall:
-		return id == schema.CheckToolCalls && strings.Contains(r.Text, toolCases[index].want.tool)
+		return id == schema.CheckToolCalls && callInText(r.Text, toolCases[index].want.tool)
 	}
 	return false
 }
@@ -162,10 +163,15 @@ func grade(suite int, c schema.EngineCheck) Result {
 	if !whole {
 		return res
 	}
-	lost := map[int]int{} // by dialog: wrong answers that the model knows from the plain message
+	// By dialog: wrong answers that the model knows from the plain message. A reply that names several values or was cut off
+	// says that the model talks a lot, not that the conversation got lost.
+	lost := map[int]int{}
 	for _, it := range items {
-		if c.ID == schema.CheckDialog && it.Plain != nil && counts(it.Reply) &&
-			Grade(suite, c.ID, it.Index, it.Reply, false) != "" && Grade(suite, c.ID, it.Index, *it.Plain, true) == "" {
+		if c.ID != schema.CheckDialog || it.Plain == nil || !counts(it.Reply) {
+			continue
+		}
+		why := Grade(suite, c.ID, it.Index, it.Reply, false)
+		if why != "" && why != ReasonSeveral && why != ReasonCut && Grade(suite, c.ID, it.Index, *it.Plain, true) == "" {
 			lost[it.Index/DialogQuestions]++
 		}
 	}
@@ -187,7 +193,7 @@ func grade(suite int, c schema.EngineCheck) Result {
 		case it.Plain == nil || it.Plain.Error != "":
 		case Grade(suite, c.ID, it.Index, *it.Plain, true) != "":
 			f.Cause = CauseModel
-		case engineBroke(c.ID, it.Index, it.Reply, why), lost[it.Index/DialogQuestions] > 1: // two of three: the conversation got lost
+		case engineBroke(c.ID, it.Index, it.Reply, why), why != ReasonSeveral && why != ReasonCut && lost[it.Index/DialogQuestions] > 1: // two of three: the conversation got lost
 			f.Cause = CauseEngine
 		}
 		switch f.Cause {
@@ -232,7 +238,12 @@ func object(s string) (map[string]any, bool) {
 // quote is s as a JSON string.
 func quote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
+// isInt follows JSON Schema: 45.0 is an integer.
 func isInt(v any) bool {
 	n, ok := v.(json.Number)
-	return ok && !strings.ContainsAny(n.String(), ".eE")
+	if !ok {
+		return false
+	}
+	f, err := n.Float64()
+	return err == nil && f == math.Trunc(f)
 }

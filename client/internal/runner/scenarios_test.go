@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -122,7 +123,7 @@ func TestChecksTellEngineFromModel(t *testing.T) {
 					a, _ := right(r)
 					return &schema.CheckReply{Text: strings.Replace(a.Text, `"name":"`, `"name":"X`, 1)}, nil
 				}
-				return &schema.CheckReply{Text: "get_weather convert_currency create_event search_orders Sunday"}, nil // calls that no parser took out
+				return &schema.CheckReply{Text: "<tool_call>get_weather convert_currency create_event search_orders</tool_call> Sunday"}, nil // calls that no parser took out
 			}
 		})
 		// Three tool cases want no call, and any text is right there.
@@ -195,7 +196,11 @@ func TestChecksFailedRequests(t *testing.T) {
 	if d, c := got[schema.CheckDialog], got[schema.CheckToolCalls]; d.Errors != 2 || d.Passed != 10 || d.Total != 10 || c.Errors != 1 || c.Passed != 11 {
 		t.Errorf("timeout: %+v", got)
 	}
-	got = fail(errors.New("connection refused"))
+	got = fail(errors.New("connection reset by peer")) // during a reply: the others stay
+	if d, c := got[schema.CheckDialog], got[schema.CheckToolCalls]; d.Errors != 2 || d.Passed != 10 || c.Errors != 1 || c.Passed != 11 {
+		t.Errorf("broken connection: %+v", got)
+	}
+	got = fail(&net.OpError{Op: "dial", Err: errors.New("connection refused")})
 	if d, c := got[schema.CheckDialog], got[schema.CheckToolCalls]; d.Total != 3 || d.Passed != 3 || c.Skipped != schema.SkipError {
 		t.Errorf("engine gone: %+v", got)
 	}

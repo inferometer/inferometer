@@ -19,6 +19,14 @@ import (
 // stand before the marker: models write "Here is the final answer: 43".
 var v2DeniedRE = regexp.MustCompile(`(?i)(?:\b(?:no|not|without)|n't)(?:\s+(?:a|the|my|our|yet))*\s*$`)
 
+// Uploads come from anybody, so no reply may cost more than a scan or a few: the work that a reply can repeat is bounded.
+// Real replies stay far below these limits.
+const (
+	maxUnwraps    = 8   // nested decorations around an answer
+	maxDenial     = 100 // bytes read before a marker to find "not my"
+	maxJSONStarts = 64  // opening braces tried as the start of an object
+)
+
 // answerAfter returns the text after the last "Final answer:" marker.
 func answerAfter(output string) (string, bool) {
 	const marker = "final answer"
@@ -33,7 +41,9 @@ func answerAfter(output string) (string, bool) {
 			j++
 		}
 		line := output[strings.LastIndexByte(output[:i], '\n')+1 : i]
-		if j < len(output) && output[j] == ':' && !v2DeniedRE.MatchString(strings.TrimRight(line, " \t\r*_`#")) {
+		line = strings.TrimRight(line, " \t\r*_`#")
+		line = line[max(0, len(line)-maxDenial):]
+		if j < len(output) && output[j] == ':' && !v2DeniedRE.MatchString(line) {
 			return output[j+1:], true
 		}
 		end = i
@@ -77,7 +87,7 @@ var (
 // unwrapAnswer removes decoration that a reply may put around a correct value: the angle brackets of the
 // `<answer>` placeholder, a tag pair, TeX math delimiters and \boxed{}. It never changes the value itself.
 func unwrapAnswer(s string) string {
-	for {
+	for range maxUnwraps {
 		t := cleanAnswer(s)
 		for _, d := range [][2]string{{"$", "$"}, {`\(`, `\)`}, {`\[`, `\]`}} {
 			if len(t) > len(d[0])+len(d[1]) && strings.HasPrefix(t, d[0]) && strings.HasSuffix(t, d[1]) {
@@ -92,10 +102,11 @@ func unwrapAnswer(s string) string {
 			t = m[1]
 		}
 		if t == s {
-			return t
+			break
 		}
 		s = t
 	}
+	return s
 }
 
 // ---------- grading ----------
@@ -253,10 +264,11 @@ func foldJSON(v any) any {
 // jsonObject finds the first JSON object in s. unique is false when a key occurs twice in one object. rest is the text
 // behind the object.
 func jsonObject(s string) (obj map[string]any, unique bool, rest string, ok bool) {
-	for i := 0; i < len(s); i++ {
+	for i, starts := 0, 0; i < len(s) && starts < maxJSONStarts; i++ {
 		if s[i] != '{' {
 			continue
 		}
+		starts++
 		dec := json.NewDecoder(strings.NewReader(s[i:]))
 		dec.UseNumber()
 		var m map[string]any

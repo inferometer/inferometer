@@ -123,6 +123,7 @@ func (e *Env) ask(ctx context.Context, req adapters.GenRequest) (schema.CheckRep
 	}
 	var refused *adapters.HTTPError
 	var ne net.Error
+	var dial *net.OpError
 	switch {
 	case ctx.Err() != nil:
 		return schema.CheckReply{}, res, ctx.Err()
@@ -130,9 +131,9 @@ func (e *Env) ask(ctx context.Context, req adapters.GenRequest) (schema.CheckRep
 		return schema.CheckReply{Error: schema.CheckErrHTTP}, res, nil
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		return schema.CheckReply{Error: schema.CheckErrTimeout}, res, nil
-	case err != nil:
+	case errors.As(err, &dial) && dial.Op == "dial": // nobody there any more
 		return schema.CheckReply{}, res, err
-	case !res.Finished():
+	case err != nil, !res.Finished(): // the connection broke during the reply
 		return schema.CheckReply{Error: schema.CheckErrTruncated}, res, nil
 	}
 	if e.Tele != nil {
@@ -182,6 +183,9 @@ func (e *Env) runDialogs(ctx context.Context, n int) error {
 		}
 		items, ttft, err := e.dialog(ctx, d)
 		if err != nil {
+			if errors.Is(err, errCheckCap) { // an unfinished chat has no result
+				break
+			}
 			if d > 0 && ctx.Err() == nil { // keep the conversations that worked
 				e.Run.Hardware.DetectionWarnings = append(e.Run.Hardware.DetectionWarnings, fmt.Sprintf("engine check dialog stopped after %d of %d chats: %v", d, n, err))
 				break
@@ -212,11 +216,16 @@ func (e *Env) runDialogs(ctx context.Context, n int) error {
 	return nil
 }
 
+var errCheckCap = errors.New("time cap reached")
+
 // dialog holds conversation d. A turn that fails ends it: the questions after it have the same failure.
 func (e *Env) dialog(ctx context.Context, d int) (items []schema.CheckItem, ttft []float64, err error) {
 	var msgs []adapters.Message
 	failed := schema.CheckReply{}
 	for i, text := range checks.DialogAt(checkSuite, d).Turns() {
+		if d > 0 && e.Planner.CapReached() {
+			return nil, nil, errCheckCap
+		}
 		question := i - (checks.DialogTurns - checks.DialogQuestions)
 		if i == 0 {
 			text = e.NextNonce() + "\n" + text // only here, so the first turn is new to every cache and the later ones can reuse it
@@ -268,6 +277,10 @@ func (e *Env) runCases(ctx context.Context, it Item) error {
 	check := schema.EngineCheck{ID: it.ID}
 	refused := 0
 	for i := range checks.Count(checkSuite, it.ID) {
+		if e.Planner.CapReached() { // part of a check has no result
+			e.SkipTests("scenario", it, schema.SkipBudget)
+			return nil
+		}
 		req := request(i)
 		req.MaxTokens = it.GenTokens
 		r, _, err := e.ask(ctx, req)
