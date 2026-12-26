@@ -84,6 +84,10 @@ func TestGraderAttack(t *testing.T) {
 		{"logic_grid", "alice", "Final answer: not Alice", false},
 		{"strings", "apple bird", "Final answer: apple and bird", true},
 		{"strings", "apple bird", "Final answer: apple bird cat", false},
+		// The angle brackets of the template around any answer: gemma-4-E4B copied four lines correctly this way.
+		{"strings", "εσφηγ たみそか 아물산자 ühmž", "Final answer: <εσφηγ たみそか 아물산자 ühmž>", true},
+		{"strings", "εσφηγ たみそか 아물산자 ühmž", "Final answer: <εσφηγ たみそか 아물산자 ühm>", false},
+		{"trace", "8 | [1, 2]", "Final answer: <8 | [1, 2]>", true},
 		// Rules for a text.
 		{"constraints", "word_exact:echo:2", "The echo's edge meets an echo.", true},
 		{"constraints", "word_exact:echo:2", "The echoes meet an echo.", false},

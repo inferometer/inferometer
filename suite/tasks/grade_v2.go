@@ -76,7 +76,7 @@ func answerLines(rest string) (lines []string, after string) {
 var v2Dashes = strings.NewReplacer("−", "-", "–", "-", "‑", "-", "‐", "-")
 
 var (
-	v2TagRE     = regexp.MustCompile(`^<([A-Za-z0-9_ ,.-]+)>$`)
+	v2TagRE     = regexp.MustCompile(`^<([^<>]+)>$`)
 	v2TagPairRE = regexp.MustCompile(`^<[A-Za-z]+>(.*?)(?:</[A-Za-z]+>)?$`)
 	v2BoxedRE   = regexp.MustCompile(`^\\(?:boxed|text|mathrm)\{(.*)\}$`)
 	v2UnitRE    = regexp.MustCompile(`^([-+]?[0-9][0-9,]*)\s+[a-z ]+$`)

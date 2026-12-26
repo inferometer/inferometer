@@ -198,8 +198,9 @@ func TestCopiedLineForms(t *testing.T) {
 	// The same line with every accent and Hangul syllable taken apart, as some engines write it (Unicode NFD).
 	apart := "z\u030cun\u0303e\u0301 7340 \u1100\u1161\u11bc\u1109\u1161\u11ab\u1100\u1161 βγ さか"
 	for reply, want := range map[string]bool{
-		it.Answer: true, "`" + it.Answer + "`": true, "\"" + it.Answer + "\"": true, apart: true, "<" + it.Answer + ">": false,
-		"žune 7340 강산가 βγ さか": false, "žuñé 7340 강산가 βγ さ": false, "Žuñé 7340 강산가 βγ さか": false, "žuñé7340 강산가 βγ さか": false,
+		it.Answer: true, "`" + it.Answer + "`": true, "\"" + it.Answer + "\"": true, apart: true, "<" + it.Answer + ">": true, // the prompt shows `<answer>`
+		"<" + it.Answer + ">x": false,
+		"žune 7340 강산가 βγ さか":  false, "žuñé 7340 강산가 βγ さ": false, "Žuñé 7340 강산가 βγ さか": false, "žuñé7340 강산가 βγ さか": false,
 	} {
 		if got := GradeAt(2, 0, it, "Final answer: "+reply); got != want {
 			t.Errorf("%q = %v", reply, got)
