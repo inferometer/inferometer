@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -224,6 +225,29 @@ func TestSecondTrySeesTheFirstReply(t *testing.T) {
 		}
 		if n == 0 {
 			t.Error("the second question does not follow from the first reply")
+		}
+	})
+}
+
+// With one slot, one task ends before the next one starts: an engine keeps only the last conversation of a slot.
+func TestLongTasksKeepTheirSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, eng, _ := runTasks(t, fakeengine.Config{Slots: 1}, 0, nil)
+		task := map[string]string{}
+		for _, id := range longtasks.IDs {
+			for round := range longtasks.Rounds(id) {
+				ms := longtasks.Messages(id, round, longtasks.Reference(id, round))
+				task[ms[len(ms)-1].Content] = id
+			}
+		}
+		var order []string
+		for _, s := range eng.Served() {
+			if id := task[s.Prompt]; id != "" && (len(order) == 0 || order[len(order)-1] != id) {
+				order = append(order, id)
+			}
+		}
+		if !slices.Equal(order, longtasks.IDs) {
+			t.Errorf("the tasks ran as %v", order)
 		}
 	})
 }

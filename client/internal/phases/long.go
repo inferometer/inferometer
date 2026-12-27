@@ -56,34 +56,32 @@ func askLong(ctx context.Context, a *asker) *schema.LongTasks {
 	var mu sync.Mutex
 	done := 0
 	results := make([]schema.LongTask, len(longtasks.IDs))
-	var wg sync.WaitGroup
-	for k, id := range longtasks.IDs {
+	// One slot finishes a task before it starts the next, so the engine still has the conversation of the round before.
+	a.each(ctx, len(longtasks.IDs), func(k int) {
+		id := longtasks.IDs[k]
 		results[k].ID = id
-		wg.Go(func() {
-			for round, missing := 0, 0; round < longtasks.Rounds(id) && missing <= longtasks.MaxMissing; round++ {
-				previous := ""
-				if round > 0 {
-					previous = results[k].Rounds[round-1].Reply
-				}
-				rd, ok := a.round(ctx, gate, id, round, previous)
-				if !ok {
-					return
-				}
-				results[k].Rounds = append(results[k].Rounds, rd)
-				if rd.Error != "" {
-					if missing++; id == longtasks.Cheaper && round%2 == 0 {
-						missing++ // the second try at this program doesn't count without the first
-					}
-				}
-				mu.Lock()
-				done++
-				meter.Step(done)
-				env.Emit("item", "long task "+id, "", done, total)
-				mu.Unlock()
+		for round, missing := 0, 0; round < longtasks.Rounds(id) && missing <= longtasks.MaxMissing; round++ {
+			previous := ""
+			if round > 0 {
+				previous = results[k].Rounds[round-1].Reply
 			}
-		})
-	}
-	wg.Wait()
+			rd, ok := a.round(ctx, gate, id, round, previous)
+			if !ok {
+				return
+			}
+			results[k].Rounds = append(results[k].Rounds, rd)
+			if rd.Error != "" {
+				if missing++; id == longtasks.Cheaper && round%2 == 0 {
+					missing++ // the second try at this program doesn't count without the first
+				}
+			}
+			mu.Lock()
+			done++
+			meter.Step(done)
+			env.Emit("item", "long task "+id, "", done, total)
+			mu.Unlock()
+		}
+	})
 	for _, t := range results {
 		if len(t.Rounds) > 0 {
 			out.Tasks = append(out.Tasks, t)
