@@ -30,7 +30,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P3c, P7b Speed by kind of text (only when the engine drafts or seems to) | own time, about 770 generated tokens | §6.7 |
 | P5 Engine checks | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
-| P7 Quick questions and long tasks | own time: predicted 8 min at 40 tok/s with 4 slots, 11 min with one; longer when part of the model is in RAM | §8 |
+| P7 Quick questions and long tasks | own time: predicted 8 min at 40 tok/s with 4 slots, 11 min with one. Measured with a 17.6 GB model on 8 GB cards: 16–45 min | §8 |
 | P3b Deep-context sweep (`pp@dN`, `tg128@dN`) | own time, on top of the cap | §6.3 |
 | P4 Concurrency sweep | 1:30 | §6.4 |
 | Upload | 0:15 | |
