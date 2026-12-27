@@ -172,16 +172,34 @@ func QuickAnswer(index int, output string) (answer string, ok bool) {
 			return "", false
 		}
 	}
-	line, _, _ := strings.Cut(strings.Trim(strip(t), "`*.\"'"), "\n")
+	line, _, _ := strings.Cut(strings.Trim(strip(t), quickMarks), "\n")
 	answer = strings.ToLower(strings.ReplaceAll(quickAnswerRE.FindString(line), ",", "."))
 	return answer, answer != ""
 }
 
-// GradeQuick grades the reply to a quick question. A reply that its token limit cut off, or that does not have the asked form,
-// is wrong and off form, whatever it says.
+// quickMarks are signs around an answer that do not matter.
+const quickMarks = "`*.\"'"
+
+// moreAnswersRE finds signs of a second answer, or of working, in what follows the first one.
+var moreAnswersRE = regexp.MustCompile(`\p{Nd}|[,;/|]|\b(?i:or|and)\b`)
+
+// answered reports whether a reply gave its answer before the token limit cut it off: the line that QuickAnswer reads has ended, and it gives
+// one answer and nothing before it. "The answer is 7." and a cut explanation on the next lines is such a reply; "10:16 plus 290 minutes." is not.
+func answered(index int, output string) bool {
+	t := strings.TrimLeftFunc(output, unicode.IsSpace)
+	if QuickForm(index) == FormWrite {
+		t = strings.TrimLeftFunc(strings.TrimPrefix(t, quickLead), unicode.IsSpace)
+	}
+	line, _, ended := strings.Cut(strings.TrimLeft(t, quickMarks), "\n")
+	at := quickAnswerRE.FindStringIndex(line)
+	return ended && at != nil && strings.Trim(line[:at[0]], " $€£(") == "" && !moreAnswersRE.MatchString(line[at[1]:])
+}
+
+// GradeQuick grades the reply to a quick question. A reply that does not have the asked form, or that its token limit cut off before the answer
+// was complete, is wrong and off form, whatever it says. What a cut reply says after its answer does not matter.
 func GradeQuick(it Item, output string, cut bool) (right, offForm bool) {
 	got, ok := QuickAnswer(it.Index, output)
-	if cut || !ok {
+	if !ok || cut && !answered(it.Index, output) {
 		return false, true
 	}
 	return got == strings.ToLower(it.Answer), false
