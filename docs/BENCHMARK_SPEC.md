@@ -163,8 +163,8 @@ Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves 
   | B | `gguf1:ee6e8dff17bcbcc51915b6d7b45e4b55fe0a3f85ae89ee4e7445257b9754edde` |
   | A, B as two parts | `gguf1:b2086ba68c7df5ba8350a617ba8107ca44fc89d2c8fe2f2bc64473cf91eda765` |
 - **Who quantized the file** (`user_confirmed.quantizer`, and `quantizer_source` says who says so), from the first source that knows it: `user` (typed); `file` (`general.quantized_by` in the GGUF
-  metadata, spelled like the Hugging Face account in `general.repo_url` when both are the same name); `engine` (benchinfo `quantizer`, the metadata or publisher the engine's API shows, or the
-  account of the Hugging Face repo it loaded). `general.repo_url` alone does not count, because it may name the original model. Folder names are never used.
+  metadata, spelled like the Hugging Face account in `general.repo_url` when both are the same name); `engine` (benchinfo `quantizer`, the metadata the engine's API shows, or the
+  account of the Hugging Face repo it loaded; not LM Studio's publisher, which is the folder the model is in). A name from the file or the engine that equals the login name is not recorded. `general.repo_url` alone does not count, because it may name the original model. Folder names are never used.
 - **The recipe** of a file (UD, GSQ-RCO, ...) has no field of its own: it is part of `evidence.file_name` and `gguf.name`.
 - Ollama digest, LM Studio quantization field, HF repo id from vLLM `root` or from the Hugging Face cache path the engine loaded
 - Optional: sha256 of the file (off by default; `--hash-model`)
@@ -758,33 +758,51 @@ answers hardly vary in wording. `suite/tasks/quick.tsv` holds them; `suite/tasks
 
 In `read` the answer comes straight from the prompt; in `write` the model is already writing its own words.
 
-**Grading** (`tasks.GradeQuick`). The answer is the first time, number or word in the first line of the reply, after the words "The answer is" in the
-form `write`. Letter case, decoration and a comma instead of a decimal point do not matter. A reply that does not have the asked form is wrong whatever it
-says, and is also counted as `off_form`. So is a reply that its token limit cut off before the answer was complete. It was complete when its line had ended and gives one answer, with nothing before
-it and no number, list, "or" or "and" after it. Then a cut explanation on the next lines does not matter. Only the first line counts: an answer that is corrected later stays as it was.
+**What a reply says** (`tasks.QuickAnswer`). This normal form is used for grading and for comparing runs:
+1. The text that counts is the first line with a letter or digit, in small letters and without signs around it. The words "The answer is" are taken off its start; `write` must have
+   them and `read` must not.
+2. When this text is one word, one number or one time, or a number or time with one word or currency sign before or after it, the answer is that value. A comma before exactly three
+   digits groups thousands, any other comma and every dot is the decimal mark, and zeros that change nothing are dropped: `3,402` is 3402, `104.50 euros` is 104.5, `06:40` is 6:40.
+3. Any other text does not have the asked form, and the answer is then the whole text, its words and values in this normal form. So two different sentences are two answers.
+
+Details: the words not, no, or, and, plus, minus, am and pm are no unit. A code fence is no line. A reply that starts with a tag such as `<think>` does not have the asked form.
+
+**Grading** (`tasks.GradeQuick`). A reply is right when its answer equals the reference in the same normal form. A reply that does not have the asked form is wrong whatever it says, and is
+counted as `off_form`. So is a reply that used all its tokens before the line with the answer had ended. What follows that line never matters: a cut explanation does no harm, and a later correction
+does not help. A reply that used all its tokens counts as cut also when the engine reports another reason (`truncated`).
 
 **Score.** Right answers of all answers, 0 to 100. The counts per kind and per level are shown next to it. It has no interval: the two forms of a question are
-not independent. Two runs are compared answer by answer: `tasks.QuickAnswer` gives what a reply says, and equal values are the same answer.
+not independent.
+
+**Comparing runs.** The server compares a run answer by answer with runs of llama.cpp that read the same file. Equal answers are the same answer; a question that failed in either run is left out.
+- **References** are runs of llama.cpp itself; a build from another repository is none. A run is never compared with itself. At most 20 are used: the newest of every contributor, then the
+  second newest of every contributor, and so on. All unsigned uploads together are one contributor.
+- **The result** is a middle share (median) of equal answers: first over the references of each contributor, then over the contributors. So nobody moves it by uploading often. It is shown without a
+  verdict.
+- **Ways of asking** (§8.1a). `chat` is compared with every way of asking at once. Two runs with `opened_reply` are compared only when their `opened_with` is equal. Results with thinking are never
+  compared with results without.
+
+**Left out.** When the trial predicts more than 60 minutes, the quick questions are not run (`tasks.skipped: "too_slow"`, with the prediction in `predicted_s`).
 
 **Requests.** One user message, `temperature` 0, `top_k` 1, seed 1234, thinking off, no prompt cache (as in §5, without the nonce), as many at once
 as the engine has slots. The limit is 2 minutes per request.
 
 ### 8.1a Models that always think
-Some models think first although the request says no. Right after the speed tests of P3 the client asks 8 of the questions as a trial; it also times them (§10). When more than half of the replies are cut off, empty or not
-in the asked form, it tries the other ways in this order, and it records the way in `tasks.way` and `long_tasks.way`:
+Some models think first although the request says no. Right after the speed tests of P3 the client asks 8 of the questions as a trial; it also times them (§10). When more than half of the replies do not have the asked
+form, it asks one easy question with 1024 more tokens, to see whether the model thinks: the engine returns reasoning, the text has a thinking tag (also only the closing one, when the prompt
+has the opening one), or replies that were empty become an answer after more tokens than it has characters. Empty replies alone are no sign of thinking. Then it tries the other ways in this order, and it records the way in `tasks.way` and `long_tasks.way`:
 
 | `way` | How the model is asked |
 |---|---|
 | `chat` | a normal chat request with thinking off |
-| `opened_reply` | The engine writes the prompt with the model's own chat template, effort "none", and the client cuts it where the text of the reply begins. The model then goes on inside its answer. Needs an engine that shows its template (`endpoints.apply_template` in `data/engines`: llama.cpp, two of its forks, Basalt and Tegel). vLLM and SGLang get the opened reply as a last assistant message with `continue_final_message` |
+| `opened_reply` | The engine writes the prompt with the model's own chat template, effort "none", and the client cuts it where the text of the reply begins. The model then goes on inside its answer. Needs an engine that shows its template (`endpoints.apply_template` in `data/engines`: llama.cpp, two of its forks, Basalt and Tegel). vLLM gets the opened reply as a last assistant message with `continue_final_message` |
 | `opened_reply` with `opened_with` | The same, and the reply starts with an empty, closed thinking block, for example `<think>\n\n</think>\n\n`. Its form comes from what the chat template puts at the start of a new reply, else from the tag that the trial replies start with. When neither shows one, this is not tried. `opened_with` is the exact block |
 | `thinking` | a normal chat request with the model's usual thinking; long tasks only |
 
-When none of the first three works and most of the bad replies were thinking, the quick questions are not run (`tasks.skipped: "thinking"`, no score) and the long tasks run
+When none of the first three works and the model was seen thinking, in the easy question or in most replies of one of the trials, the quick questions are not run (`tasks.skipped: "thinking"`, no score) and the long tasks run
 with thinking. The long tasks also run with thinking (`long_tasks.way: "thinking"`) when the model needed the empty block: without its thinking such a model writes on to the token limit, which says nothing
-about it (measured with DeepSeek R1 8B: 4.6 of 100). The quick questions keep the block, because they compare engines. When the replies are bad for another reason, the questions run as a normal chat and the bad replies count. Runs made in different
-ways are not compared, and a different `opened_with` is a different way. A last assistant message is used only with engines whose documentation or source says that they continue it; some ignore it without
-saying so. The others cannot open a reply: PolyStrata, Strata, RustingStrata, NInfer (no raw prompts), Ollama, LM Studio, KoboldCpp, TabbyAPI, TGI, MLX-LM and Merlin (nothing confirmed).
+about it (measured with DeepSeek R1 8B: 4.6 of 100). The quick questions keep the block, because they compare engines. When the replies are bad for another reason, the questions run as a normal chat and the bad replies count. A last assistant message is used only with engines whose documentation or source says that they continue it; some ignore it without
+saying so. The others cannot open a reply: SGLang (it writes the prompt of a new reply and adds the message to it, so an empty message opens nothing), PolyStrata, Strata, RustingStrata, NInfer (no raw prompts), Ollama, LM Studio, KoboldCpp, TabbyAPI, TGI, MLX-LM and Merlin (nothing confirmed).
 
 ### 8.1b Challenge-seeded extras and canaries
 When a server challenge is held, the client adds `QuickSeeded` (12) quick questions, chosen from the challenge seed (`suite/tasks.SeededRefs`: a kind and
@@ -836,10 +854,10 @@ Three tasks of many rounds with longer replies (`suite/longtasks`). They show wh
 - **Score.** A task's score is the mean of its rounds, 0 to 100. The long-task score is the mean of the three.
 - **Order.** The rounds of a task follow each other; the three tasks run side by side when the engine has the slots. Requests in flight together never need more than one
   `n_ctx`, because an engine may share it between its slots. The prompt cache is allowed.
-- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`, and `predicted_s` says how long they would have taken). When the longest conversation does not fit the served
-  context (about 8,000 to 10,000 tokens with its reply), they are not run either (`skipped: "ctx"`).
+- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`, with the prediction in `predicted_s`). The 30 minutes are a limit for the prediction, not for the tasks: once started, they run to their end. When the speed tests were too slow for their time budget, the speeds come from the trial questions; the `reasoning` profile asks those questions only then. When the longest conversation does not fit the served
+  context (about 8,000 tokens with its reply, 12,000 with thinking), they are not run either (`skipped: "ctx"`, with the needed tokens in `needs_ctx`).
 - **Stored.** Each round keeps the reply (up to 16 KiB; a longer one keeps its end and is marked `clipped`), whether the limit cut it, the token counts and its timing (§6.7).
-  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored. The time prediction then adds 1500 tokens per reply, or what the model wrote before one short
+  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored. A reply that ends before the thinking does is stored as empty. When the engine leaves the thinking in the text and only the prompt has the opening tag, the client knows this from the trial, or asks one short question when the first such reply is cut. The time prediction then adds 1500 tokens per reply, or what the model wrote before one short
   answer in the trial when that is more. The 1500 are an assumption.
 
 ### 8.2a Off-the-shelf anchors
@@ -848,7 +866,7 @@ Public question sets may be contaminated, so they are reported separately and ne
 ### 8.3 Protocol
 - **Not timed.** P7 is accuracy work: it is not cut off by the phase budget or the wall-clock cap, and its time is paused out of the planner clock, so the later phases don't
   lose any. Only stopping the run ends it. `standard` and `full` run all of it; `quick` has no P7.
-- **`reasoning` profile.** P7 has only the long tasks there, asked with the model's normal thinking (`way: "thinking"`): no template checks, no trial and no quick questions, so the run has
+- **`reasoning` profile.** P7 has only the long tasks there, asked with the model's normal thinking (`way: "thinking"`): no template checks, no quick questions, and a trial only for the speed when P3 has none (§8.2), so the run has
   no `tasks` section. They are left out for the same reasons as elsewhere (`too_slow`, `ctx`). Results made with thinking are never mixed with or compared to results made without it.
 - **Failed requests are not wrong answers.** An HTTP error, a timeout or a stream that breaks off makes an answer missing. The client sends a request up to three times when the engine
   fails or breaks off, but not after a timeout or a refusal (HTTP 4xx). `retries` counts the requests that were sent again.
@@ -1011,8 +1029,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    Optional items run in priority order while there is budget left. Leftover budget rolls into the next phase.
    If a Required headline test still ends as an `error` skip, the run remains uploadable but is marked
    `complete:false` with a warning: the comparison's backbone did not run.
-4. P7 is untimed accuracy work: every profile that has it asks all its questions, whatever the phase budget or hard cap, and the planner clock
-   is paused meanwhile. Only the long tasks can be left out as a whole, when they are predicted to take more than 30 minutes (§8.2). P8 (`full` only, §8.5) has the same
+4. P7 is untimed accuracy work: it asks its questions whatever the phase budget or hard cap, and the planner clock
+   is paused meanwhile. Each part can only be left out as a whole, when it is predicted to take too long: 60 minutes for the quick questions (§8.1), 30 for the long tasks (§8.2). P8 (`full` only, §8.5) has the same
    untimed treatment: it pauses the planner clock and runs all 1550 qbench items without cap truncation.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
    P7 and P8 are exempt (see step 4).
@@ -1027,10 +1045,11 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    with `engine_limit` skips, and the run keeps the earlier data. A run that reaches its cap earlier still runs P3b, and nothing else.
 8. **Time left (suite 2.0).** Once P3 has measured both prefill and decode, the client predicts the rest of the run: remaining perf items, engine checks,
    fidelity, quick questions, long tasks (from their prompt lengths and the reply lengths measured with several models), every depth the context allows, and concurrency. Before that it says that the
-   time is not known; an assumed rate is never shown. The quick questions are predicted from the trial (§8.1a): the median time of its 8
-   requests, sent as many at once as the engine has slots, times 600 (612 with a challenge), over the number sent at once. The speed of long prompts says little about them: an engine with part of the model in
-   RAM needed 1 to 2.4 s for each. Without a measured question there is no estimate. When the trial shows
-   that the model thinks although the request says no, one more question with 1024 extra tokens measures how much. The engine checks, fidelity and template checks are then predicted with that thinking, and with the second
+   time is not known; an assumed rate is never shown. The quick questions are predicted from the trial (§8.1a): the mean time of its 8
+   requests without outliers, sent as many at once as the engine has slots, times 600 (612 with a challenge), over the number sent at once. The speed of long prompts says little about them: an engine with part of the model in
+   RAM needed 1 to 2.4 s for each. Without a measured question there is no estimate. The 8 questions have
+   the mean length of all 600, and each way of asking is tried with 8 others, because an engine is quicker with a question it has just seen. When
+   the model thinks although the request says no, the easy question of §8.1a shows how much. The engine checks, fidelity and template checks are then predicted with that thinking, and with the second
    request they send when it takes the whole limit. The prediction follows the pace of the finished steps within a phase and is refined after each
    phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
    continuously; other output gets a line every 2 minutes.
@@ -1131,7 +1150,7 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
 - Per engine: install (cached in `~/.inferometer/engines`), launch on a free port with the same context size, wait until ready,
   run the full selected profile, stop, then cool down 20 s. Engine stdout/stderr is captured (last 200 lines go into the failure record).
 - **Context size (suite 2.0).** Every engine is launched once; the depth sweep never gets a launch of its own. The base context is
-  8192 (`quick`, `reasoning`), 36864 (`standard`) or 135168 (`full`). It is raised to the deepest nominal level, up to 256k, for which weights,
+  8192 (`quick`), 16384 (`reasoning`, so that the long tasks with thinking fit), 36864 (`standard`) or 135168 (`full`). It is raised to the deepest nominal level, up to 256k, for which weights,
   KV cache, compute buffers and a 1 GiB margin per card are estimated to fit **entirely in VRAM**; otherwise the base stays, because
   a context that pushes layers off the GPU would change the normal results. Unknown KV geometry (any format but GGUF) keeps the base,
   as do `--flag-sweep` variants. `--engine-ctx-size` sets it by hand. The choice and its reason are in
