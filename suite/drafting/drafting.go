@@ -24,6 +24,8 @@ type Evidence struct {
 	Recorded bool
 	Reported *bool               // what the engine's API or /benchinfo says
 	Counts   *schema.DraftCounts // draft counts over all replies that had them
+	// NoneDrafted: the run is over, and the engine counted no draft in any of its many long replies (OfRun).
+	NoneDrafted bool
 }
 
 // Answer is the state, what settled it, and the detail: the setting for "command".
@@ -63,6 +65,8 @@ func Decide(e Evidence) Answer {
 		return Answer{schema.DraftingOn, schema.DraftingByCounts, ""}
 	case e.Reported != nil && *e.Reported:
 		return Answer{schema.DraftingOn, schema.DraftingByEngine, ""}
+	case e.NoneDrafted: // also when the command allows drafts or an earlier client believed it
+		return Answer{schema.DraftingOff, schema.DraftingByCounts, ""}
 	case on && (e.Reported == nil || e.Recorded):
 		return Answer{schema.DraftingOn, schema.DraftingByCommand, why}
 	case e.Recorded:
@@ -86,13 +90,51 @@ func OfEngine(e *schema.EngineInfo) Evidence {
 	return ev
 }
 
+// minCounted is how many long replies must have a draft count of zero before a finished run counts as not drafting. The long
+// tasks of suite 2 have 38 replies; a run that lost some of them still has enough.
+const minCounted = 20
+
+// OfRun is OfEngine for a finished run. It also sees whether the engine counted its drafts in the long replies and never
+// drafted: some engines need a drafting setting in their command to load a model, and then draft nothing.
+func OfRun(r *schema.Run) Evidence {
+	ev := OfEngine(&r.Engine)
+	if !r.Complete || r.LongTasks == nil || ev.Counts == nil || ev.Counts.Offered > 0 {
+		return ev
+	}
+	n := 0
+	for _, t := range r.LongTasks.Tasks {
+		for _, x := range t.Rounds {
+			if x.Timing == nil || x.Timing.Draft == nil {
+				continue
+			}
+			if x.Timing.Draft.Offered > 0 {
+				return ev
+			}
+			n++
+		}
+	}
+	ev.NoneDrafted = n >= minCounted
+	return ev
+}
+
 // Settle writes the answer into an engine record, from the evidence in it. Call it again when the evidence or the engine's
 // name changes.
 func Settle(e *schema.EngineInfo) {
 	if e.Drafting == nil {
 		e.Drafting = &schema.Drafting{}
 	}
-	ev := OfEngine(e)
+	settle(e, OfEngine(e))
+}
+
+// SettleRun is Settle for a finished run.
+func SettleRun(r *schema.Run) {
+	if r.Engine.Drafting == nil {
+		r.Engine.Drafting = &schema.Drafting{}
+	}
+	settle(&r.Engine, OfRun(r))
+}
+
+func settle(e *schema.EngineInfo, ev Evidence) {
 	ev.Recorded = false // that is what this writes; the evidence is all in e.Drafting
 	a := Decide(ev)
 	e.Drafting.State, e.Drafting.By, e.SpecDecoding = a.State, a.By, a.On()

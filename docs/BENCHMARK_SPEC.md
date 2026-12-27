@@ -540,6 +540,8 @@ draft counts if it sends them (llama.cpp's `draft_n` and `draft_n_accepted`), an
 **Is the engine drafting?** One rule (`suite/drafting`), used by the client and the server, so a run has one answer everywhere. The
 strongest evidence decides:
 1. *Counts.* A reply with drafted tokens (`draft_n` above 0) proves drafting.
+   The other way round, a finished run did not draft when the engine sent a count with at least 20 replies of the long tasks and every count is 0,
+   unless the engine says that it drafts. Some engines need a drafting setting in the command to load a model file, and then draft nothing.
 2. *The engine.* Its API or `/benchinfo` says so. The client asks again after P3 and at the end, because some servers only count drafted
    tokens and have nothing to report when they start. A "no" counts only where the engine really knows (`definite` in its file), and it
    overrules the launch command: a draft model that was asked for but not loaded drafts nothing.

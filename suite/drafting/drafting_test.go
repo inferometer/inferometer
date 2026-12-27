@@ -113,6 +113,8 @@ func TestOrderOfEvidence(t *testing.T) {
 		{"the engine says yes", Evidence{Reported: &yes, Counts: zero}, on, engine},
 		{"asked for, but the drafter was not loaded", Evidence{Command: drafts, Reported: &no}, off, engine},
 		{"asked for, nothing drafted yet", Evidence{Command: drafts, Counts: zero}, on, command},
+		{"asked for, and nothing drafted in the whole run", Evidence{Command: drafts, Counts: zero, Recorded: true, NoneDrafted: true}, off, counts},
+		{"the engine says yes, and counts nothing", Evidence{Reported: &yes, Counts: zero, NoneDrafted: true}, on, engine},
 		{"counts of zero prove nothing was drafted", Evidence{Counts: zero}, off, counts},
 		{"an old run that says it drafted", Evidence{Command: plain, Recorded: true}, on, engine},
 		{"a command without drafting", Evidence{Command: plain}, off, command},
@@ -125,6 +127,40 @@ func TestOrderOfEvidence(t *testing.T) {
 		}
 		if a := Decide(tc.e); a.State != tc.state || a.By != tc.by {
 			t.Errorf("%s: %+v, want %s by %q", tc.name, a, tc.state, tc.by)
+		}
+	}
+}
+
+// Strata needs --spec for some model files, and then drafts nothing.
+func TestFinishedRun(t *testing.T) {
+	run := func(replies, drafted int, complete bool) *schema.Run {
+		r := &schema.Run{Complete: complete, LongTasks: &schema.LongTasks{Tasks: []schema.LongTask{{}}}}
+		r.Engine = schema.EngineInfo{Name: "strata", LaunchCmdRaw: "strata --serve --model m.strata --spec 2", SpecDecoding: true,
+			Drafting: &schema.Drafting{State: on, By: command, Counts: &schema.DraftCounts{}}}
+		for i := range replies {
+			d := &schema.DraftCounts{}
+			if i < drafted {
+				d.Offered = 3
+			}
+			r.LongTasks.Tasks[0].Rounds = append(r.LongTasks.Tasks[0].Rounds, schema.LongRound{Timing: &schema.ReplyTiming{Draft: d}})
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		r    *schema.Run
+		want string
+	}{
+		{"no draft in 38 replies", run(38, 0, true), off},
+		{"too few replies", run(5, 0, true), on},
+		{"not finished", run(38, 0, false), on},
+		{"one reply drafted", run(38, 1, true), on},
+	} {
+		if a := Decide(OfRun(tc.r)); a.State != tc.want {
+			t.Errorf("%s: %+v", tc.name, a)
+		}
+		if SettleRun(tc.r); tc.r.Engine.SpecDecoding != (tc.want == on) || tc.r.Engine.Drafting.State != tc.want {
+			t.Errorf("%s: settled as %+v", tc.name, tc.r.Engine.Drafting)
 		}
 	}
 }

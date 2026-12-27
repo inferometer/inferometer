@@ -702,7 +702,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		inner := schema.WrapperLink{Name: run.Engine.Name, Version: run.Engine.Version}
 		run.Engine.WrapperChain = append([]schema.WrapperLink{{Name: engineName}, inner}, run.Engine.WrapperChain...)
 		run.Engine.Name = engineName
-		drafting.Settle(&run.Engine) // a launch command is read by the engine's own flags
+		drafting.SettleRun(run) // a launch command is read by the engine's own flags
 	}
 	if backend != "" {
 		if b := reconcileBackendForGPU(backend, hw); b != backend {

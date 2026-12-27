@@ -8,6 +8,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/prompt"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/drafting"
 )
 
 // StubPhase is a no-op placeholder (P1, P6, P7 until the command layer wires the suite phases).
@@ -209,6 +210,7 @@ loop:
 		}
 	}
 	env.settleDrafting(ctx, true)
+	drafting.SettleRun(run)
 	// A soft phase failure leaves Complete=false but keeps the run uploadable. Return ErrPartial so callers
 	// (compare's failure classifier) see that something failed, while the upload path treats it as non-fatal.
 	if !run.Complete && runErr == nil {
