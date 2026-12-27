@@ -76,12 +76,15 @@ func askQuick(ctx context.Context, a *asker, out *schema.Tasks, after time.Durat
 	}
 }
 
-// quickTime predicts the time of the quick questions. The sizes are measured with several models: 64 and 75 prompt tokens, and
-// about 4 and 8 new ones. The overhead is an assumption.
+// quickTime predicts the time of the quick questions from the time that the trial questions took; 0 when there is nothing to go by.
 func quickTime(env *runner.Env) time.Duration {
-	n := tasks.QuickTotal + 2*len(probeItems())
+	t := env.Trial
+	if t == nil || t.Way == schema.WayThinking {
+		return 0
+	}
+	n := tasks.QuickTotal
 	if env.Run.Challenge != nil {
 		n += tasks.QuickSeeded
 	}
-	return loadTime(env, runner.Load{Prompt: 70, Gen: 6, N: n, Parallel: max(1, env.Slots), Overhead: 50 * time.Millisecond})
+	return time.Duration(n) * t.Latency / time.Duration(max(1, t.Together))
 }

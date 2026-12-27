@@ -26,8 +26,6 @@ type Load struct {
 	Prompt, Gen int // tokens of one request; Gen is the expected reply, not the limit
 	N           int
 	Parallel    int // requests in flight at once; 0 = 1
-	// Overhead is the time of a request beyond its tokens; 0 = the planner's usual allowance.
-	Overhead time.Duration
 }
 
 // PhaseEstimate is the predicted length of a phase.
@@ -50,9 +48,6 @@ type Estimator interface {
 func (p *Planner) LoadTime(l Load) time.Duration {
 	c := float64(max(1, min(l.Parallel, l.N)))
 	one := p.ReqCost(l.Prompt, 0).Seconds()
-	if l.Overhead > 0 {
-		one += (l.Overhead - p.overhead).Seconds()
-	}
 	dec := float64(l.Gen) / p.TGRate(l.Prompt) * pow07(c) / c
 	return time.Duration(float64(l.N) * (one + dec) * float64(time.Second))
 }
@@ -181,6 +176,26 @@ func (e *Env) TimeLeft() (left time.Duration, ok bool) {
 		left += p.est.Time
 	}
 	return left, true
+}
+
+// prepareLater lets the later phases try out what their estimates need. It counts for those phases, not for the one that just ended, and
+// runs on its own time.
+func (e *Env) prepareLater(ctx context.Context) {
+	ended := e.phase
+	for _, ph := range e.later {
+		p, ok := ph.(Preparer)
+		if !ok || ctx.Err() != nil {
+			continue
+		}
+		e.phase = ph.ID()
+		if e.Tele != nil {
+			e.Tele.SetPhase(e.phase)
+		}
+		e.Planner.BeginExtra()
+		p.Prepare(ctx, e)
+		e.Planner.EndExtra()
+	}
+	e.phase = ended
 }
 
 // announceTime prints how long the rest of the run is predicted to take, once the speed tests are done, and warns

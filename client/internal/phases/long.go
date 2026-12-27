@@ -103,7 +103,7 @@ func (a *asker) round(ctx context.Context, gate *contextGate, id string, round i
 		return rd, false
 	}
 	defer release()
-	r, together, err := a.ask(ctx, a.way, msgs, limit, false, attemptTimeout(limit+thinkingAllowance))
+	r, how, err := a.ask(ctx, a.way, msgs, limit, false, attemptTimeout(limit+thinkingAllowance))
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return rd, false
@@ -113,7 +113,7 @@ func (a *asker) round(ctx context.Context, gate *contextGate, id string, round i
 		return schema.LongRound{Error: classifyErr(err)}, true
 	}
 	rd = schema.LongRound{Cut: r.FinishReason == "length", PromptTokens: r.PromptTokens, GenTokens: r.CompletionTokens, ReasoningTokens: r.ReasoningTokens,
-		Timing: runner.TimeReply(r, together)}
+		Timing: runner.TimeReply(r, how.together)}
 	rd.Reply, rd.Clipped = schema.CapLongReply(r.Text)
 	return rd, true
 }

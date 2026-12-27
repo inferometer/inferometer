@@ -202,6 +202,7 @@ loop:
 			run.Hardware.DetectionWarnings = append(run.Hardware.DetectionWarnings, id+": "+err.Error())
 		}
 		if id == P3 {
+			env.prepareLater(ctx)
 			env.announceTime()
 		}
 	}

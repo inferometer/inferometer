@@ -747,7 +747,7 @@ not independent. Two runs are compared answer by answer: `tasks.QuickAnswer` giv
 as the engine has slots. The limit is 2 minutes per request.
 
 ### 8.1a Models that always think
-Some models think first although the request says no. The client asks 8 of the questions as a trial. When more than half of the replies are cut off, empty or not
+Some models think first although the request says no. Right after the speed tests of P3 the client asks 8 of the questions as a trial; it also times them (§10). When more than half of the replies are cut off, empty or not
 in the asked form, it tries another way, and it records the way in `tasks.way` and `long_tasks.way`:
 
 | `way` | How the model is asked |
@@ -813,14 +813,16 @@ Three tasks of many rounds with longer replies (`suite/longtasks`). They show wh
 - **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`). When the longest conversation does not fit the served
   context (about 8,000 to 10,000 tokens with its reply), they are not run either (`skipped: "ctx"`).
 - **Stored.** Each round keeps the reply (up to 16 KiB; a longer one keeps its end and is marked `clipped`), whether the limit cut it, the token counts and its timing (§6.7).
-  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored.
+  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored. The time prediction then adds 1500 tokens per reply. That number is an assumption.
 
 ### 8.2a Off-the-shelf anchors
 Public question sets may be contaminated, so they are reported separately and never mixed into the scores of this section. See P8 (§8.5).
 
 ### 8.3 Protocol
 - **Not timed.** P7 is accuracy work: it is not cut off by the phase budget or the wall-clock cap, and its time is paused out of the planner clock, so the later phases don't
-  lose any. Only stopping the run ends it. `standard` and `full` run all of it; `quick` and `reasoning` have no P7.
+  lose any. Only stopping the run ends it. `standard` and `full` run all of it; `quick` has no P7.
+- **`reasoning` profile.** P7 has only the long tasks there, asked with the model's normal thinking (`way: "thinking"`): no template checks, no trial and no quick questions, so the run has
+  no `tasks` section. They are left out for the same reasons as elsewhere (`too_slow`, `ctx`). Results made with thinking are never mixed with or compared to results made without it.
 - **Failed requests are not wrong answers.** An HTTP error, a timeout or a stream that breaks off makes an answer missing. The client sends a request up to three times when the engine
   fails or breaks off, but not after a timeout or a refusal (HTTP 4xx). `retries` counts the requests that were sent again.
 - **Missing answers.** The quick questions have a score when at most 12 of the 600 answers (2%) are missing. After the 13th the client stops asking. A long task has a score when at most
@@ -982,7 +984,7 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    Optional items run in priority order while there is budget left. Leftover budget rolls into the next phase.
    If a Required headline test still ends as an `error` skip, the run remains uploadable but is marked
    `complete:false` with a warning: the comparison's backbone did not run.
-4. P7 is untimed accuracy work: `standard` and `full` ask all its questions, whatever the phase budget or hard cap, and the planner clock
+4. P7 is untimed accuracy work: every profile that has it asks all its questions, whatever the phase budget or hard cap, and the planner clock
    is paused meanwhile. Only the long tasks can be left out as a whole, when they are predicted to take more than 30 minutes (§8.2). P8 (`full` only, §8.5) has the same
    untimed treatment: it pauses the planner clock and runs all 1550 qbench items without cap truncation.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
@@ -997,9 +999,10 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    of §6.3/§6.4 replace the 3-consecutive-failure abort: the first failed level/depth ends that sweep
    with `engine_limit` skips, and the run keeps the earlier data. A run that reaches its cap earlier still runs P3b, and nothing else.
 8. **Time left (suite 2.0).** Once P3 has measured both prefill and decode, the client predicts the rest of the run: remaining perf items, engine checks,
-   fidelity, questions and long tasks (from their number, prompt lengths and the reply lengths measured with several models; short prompts take longer than predicted when part of the
-   model is in RAM, which the pace of the first questions corrects), every depth the context allows, and concurrency. Before that it says that the
-   time is not known; an assumed rate is never shown. The prediction follows the pace of the finished steps within a phase and is refined after each
+   fidelity, quick questions, long tasks (from their prompt lengths and the reply lengths measured with several models), every depth the context allows, and concurrency. Before that it says that the
+   time is not known; an assumed rate is never shown. The quick questions are predicted from the trial (§8.1a): the median time of its 8
+   requests, sent as many at once as the engine has slots, times 600 (612 with a challenge), over the number sent at once. The speed of long prompts says little about them: an engine with part of the model in
+   RAM needed 1 to 2.4 s for each. Without a measured question there is no estimate. The prediction follows the pace of the finished steps within a phase and is refined after each
    phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
    continuously; other output gets a line every 2 minutes.
 
@@ -1212,7 +1215,7 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
   a separate accuracy section not mixed into the P7 task score. Third-party benchmark data keeps its own upstream
   licenses (see `THIRD_PARTY_NOTICES.md`).
 - **Suite 2.0, questions and tasks (§8)**: 300 quick questions in two forms and three long tasks replace the eight task families of suite 1. Each has its own score; what counts as
-  complete is new; two runs are compared answer by answer. Models that always think are recognized. `reasoning` runs have no P7, because all of it is asked with thinking off. The replies
+  complete is new; two runs are compared answer by answer. Models that always think are recognized. `reasoning` runs have only the long tasks, with thinking. The replies
   of the long tasks are in the new optional section `long_tasks`. MAJOR, because the items change: the scores of 1.x and 2.x are never compared, and 1.x runs keep their grades. The perf prompts,
   oracle prompts and canaries do not change with the questions, so speed and fidelity results of 1.x and 2.x stay comparable unless another 2.0 entry says otherwise. P8 uses qbench 1.1.
 

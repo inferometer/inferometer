@@ -73,11 +73,11 @@ func Profiles(p schema.Profile) ProfileDef {
 			Reps: map[string]int{"base": 3, "depth": 1},
 		}
 	case schema.ProfileReasoning:
-		// Thinking stays on for perf, not for the engine checks (P5). The oracle and the questions (P6, P7) are deliberately omitted: they
-		// are asked with thinking off, so this profile has nothing to add to them.
+		// Thinking stays on for perf and in P7, which has only the long tasks here, not for the engine checks (P5). The oracle (P6) is
+		// deliberately omitted: greedy reference probes must keep thinking off to stay comparable with the other profiles.
 		return ProfileDef{
 			Name: p, Target: 12 * time.Minute, Cap: 16 * time.Minute,
-			Phases:  []string{P0, P1, P2, P3, P5},
+			Phases:  []string{P0, P1, P2, P3, P5, P7},
 			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90}),
 			Depths:  []int{4096}, RequiredDepths: []int{4096}, LaunchCtx: 8192,
 			Reps:         map[string]int{"base": 2, "depth": 1},

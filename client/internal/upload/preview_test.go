@@ -85,7 +85,7 @@ func TestTaskLines(t *testing.T) {
 			[]string{"quick questions: not run, this model always thinks", "long tasks: not run, they would take more than half an hour"}},
 		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Summary: map[string]schema.TaskSummary{"pick": {N: 30, Correct: 20, Errors: 20}}},
 			LongTasks: &schema.LongTasks{Way: schema.WayThinking, Tasks: []schema.LongTask{{ID: "boxes", Rounds: []schema.LongRound{{Error: "http"}, {Error: "timeout"}}}}}},
-			[]string{"no score, because more than 2%", "long tasks: no score (boxes no score)", "the request failed: 2 (not counted as wrong)", "normal thinking"}},
+			[]string{"no score, because more than 2%", "long tasks: no score, with the model's normal thinking (boxes no score)", "the request failed: 2 (not counted as wrong)"}},
 		{&schema.Run{SuiteVersion: "1.9", Tasks: &schema.Tasks{Summary: map[string]schema.TaskSummary{"trace": {N: 12, Correct: 5, Errors: 2}}}},
 			[]string{"12 items scored, 2 harness errors"}},
 	} {

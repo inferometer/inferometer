@@ -43,6 +43,20 @@ type Phase interface {
 	Run(ctx context.Context, env *Env) error
 }
 
+// Preparer is implemented by phases that have to try something before their length can be predicted. Prepare runs once, right after P3
+// and before the time left is announced.
+type Preparer interface {
+	Prepare(ctx context.Context, env *Env)
+}
+
+// Trial is what a few short questions showed about this model and engine.
+type Trial struct {
+	Way string // how to ask the model: schema.Way*
+	// Latency is the usual time of one short question while Together of them run at once; 0 = no question was answered.
+	Latency  time.Duration
+	Together int
+}
+
 // Env is the shared state handed to phases.
 type Env struct {
 	Adapter  adapters.Adapter
@@ -76,6 +90,9 @@ type Env struct {
 	UploadBy time.Time
 	// DepthSwitch ends only the depth sweep when the user asks for it (nil = not possible).
 	DepthSwitch *DepthSwitch
+
+	// Trial is what the trial questions showed (phase P7); nil = not asked yet.
+	Trial *Trial
 
 	later    []Phase              // phases after the current one
 	left     func() time.Duration // predicted rest of the current phase (nil = none)

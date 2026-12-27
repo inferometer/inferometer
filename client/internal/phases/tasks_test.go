@@ -40,6 +40,9 @@ func outcomeOf(run *schema.Run) (o outcome) {
 		return *s
 	}
 	t := run.Tasks
+	if t == nil {
+		t = &schema.Tasks{}
+	}
 	o.way, o.skipped, o.items, o.retried, o.long = t.Way, str(t.Skipped), len(t.Items), t.Retries > 0, -1
 	var rs []tasks.Result
 	for kind, s := range t.Summary {
@@ -157,6 +160,15 @@ func TestTasksRun(t *testing.T) {
 			with(func(o *outcome) { o.longWay, o.longSkipped, o.rounds, o.long = "", schema.SkipTooSlow, 0, -1 })},
 		{"small context", fakeengine.Config{Slots: 4}, func(e *runner.Env) { e.NCtx = 4096 },
 			with(func(o *outcome) { o.longWay, o.longSkipped, o.rounds, o.long = "", schema.SkipCtx, 0, -1 })},
+		{"reasoning profile", fakeengine.Config{Slots: 4, Think: 300}, func(e *runner.Env) { e.Profile = runner.Profiles(schema.ProfileReasoning) },
+			outcome{longWay: thinking, rounds: all, long: 100}},
+		{"reasoning profile, slow", fakeengine.Config{Slots: 1}, func(e *runner.Env) {
+			e.Profile = runner.Profiles(schema.ProfileReasoning)
+			e.Planner.ObservePP(0, 500)
+			e.Planner.ObserveTG(0, 20)
+		}, outcome{longSkipped: schema.SkipTooSlow, long: -1}},
+		{"reasoning profile, small context", fakeengine.Config{Slots: 4}, func(e *runner.Env) { e.Profile, e.NCtx = runner.Profiles(schema.ProfileReasoning), 8192 },
+			outcome{longSkipped: schema.SkipCtx, long: -1}},
 		{"with questions from the server's seed", fakeengine.Config{Slots: 4}, func(e *runner.Env) { e.Run.Challenge = &schema.Challenge{Seed: 7} },
 			with(func(o *outcome) { o.items = 612 })}, // the fake engine cannot answer them, and that changes no count
 	} {
@@ -170,7 +182,12 @@ func TestTasksRun(t *testing.T) {
 				if got := outcomeOf(env.Run); got != c.want {
 					t.Errorf("got  %+v\nwant %+v", got, c.want)
 				}
-				if n := len(env.Run.Tasks.TemplateChecks); n != len(tasks.TemplateStructures()) {
+				if env.Profile.Name == schema.ProfileReasoning {
+					if env.Run.Tasks != nil {
+						t.Errorf("the reasoning profile has %+v", env.Run.Tasks)
+					}
+					env.Run.Tasks = &schema.Tasks{}
+				} else if n := len(env.Run.Tasks.TemplateChecks); n != len(tasks.TemplateStructures()) {
 					t.Errorf("%d template checks", n)
 				}
 				together := 0
@@ -314,25 +331,121 @@ func TestLongRepliesAreTimed(t *testing.T) {
 	}
 }
 
-// The announced time against the time the phase takes, for an engine whose speed is known.
+// The stored runs of the prototype with one slot needed 0.9, 1.0 and 2.4 s per question and about 9, 10 and 24 minutes.
+func TestQuickTime(t *testing.T) {
+	for _, c := range []struct {
+		latency  float64
+		together int
+		minutes  float64
+	}{{0.9, 1, 9}, {1.0, 1, 10}, {2.4, 1, 24}, {1.8, 4, 4.5}} {
+		env := &runner.Env{Run: &schema.Run{}, Trial: &runner.Trial{Way: schema.WayChat, Latency: time.Duration(c.latency * float64(time.Second)), Together: c.together}}
+		if got := quickTime(env).Minutes(); math.Abs(got-c.minutes) > 0.01 {
+			t.Errorf("%.1f s, %d at a time: %.1f min, want %.1f", c.latency, c.together, got, c.minutes)
+		}
+	}
+	p := probed{times: []time.Duration{9, 1, 1, 2, 1, 2, 2, 2}} // the first one was slow
+	if p.latency() != 2 {
+		t.Errorf("median %d", p.latency())
+	}
+}
+
+// What a standard run says before the questions, against the time they then take. The engine is fast with long prompts and slow with every request,
+// like one that keeps part of the model in RAM.
+func TestQuestionsAreAnnounced(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		profile schema.Profile
+		cfg     fakeengine.Config
+		quick   time.Duration // how long 600 questions take
+	}{
+		{"0.9 s, one slot", schema.ProfileStandard, fakeengine.Config{Slots: 1, Prefill: 880 * time.Millisecond}, 9 * time.Minute},
+		{"2.4 s, one slot", schema.ProfileStandard, fakeengine.Config{Slots: 1, Prefill: 2380 * time.Millisecond}, 24 * time.Minute},
+		{"0.9 s, four slots", schema.ProfileStandard, fakeengine.Config{Slots: 4, Prefill: 880 * time.Millisecond}, 135 * time.Second},
+		{"with thinking", schema.ProfileReasoning, fakeengine.Config{Slots: 4, Prefill: 200 * time.Millisecond, Think: 200}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c.cfg.Step = 10 * time.Millisecond
+				eng := fakeengine.New(c.cfg)
+				f, _ := adapters.Get("llama.cpp")
+				var lines []string
+				var first, last time.Time
+				var left time.Duration
+				_, err := runner.New(runner.Config{Adapter: f("http://fake", "", eng.Client()), Profile: c.profile, Clock: runner.RealClock,
+					Phases: map[string]runner.Phase{runner.P1: none(runner.P1), runner.P3b: none(runner.P3b), runner.P4: none(runner.P4), runner.P5: none(runner.P5),
+						runner.P6: none(runner.P6), runner.P7: Tasks{}},
+					Progress: func(e runner.Event) {
+						switch {
+						case e.Kind == "note":
+							lines = append(lines, e.Msg)
+						case e.Kind == "start" && e.Phase == runner.P7:
+							left = e.Left
+						case strings.HasPrefix(e.Name, "template:"):
+							first = time.Now() // the questions follow the last of these checks
+						case e.Name == "quick questions" && e.Done == e.Total:
+							last = time.Now()
+						}
+						if e.Phase == runner.P0 && e.LeftKnown {
+							t.Errorf("a time before anything was measured: %+v", e)
+						}
+					}}).Run(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("start of the phase: %s left\n%s", left.Round(time.Second), strings.Join(lines, "\n"))
+				all := strings.Join(lines, "\n")
+				if !strings.Contains(all, "time left: about ") || !strings.Contains(all, "\nquestions: ") {
+					t.Fatal("no announcement")
+				}
+				if c.quick == 0 {
+					if strings.Contains(all, "quick questions") || strings.Contains(all, "short questions") {
+						t.Error("the reasoning profile has no quick questions")
+					}
+					return
+				}
+				took := last.Sub(first)
+				if d := (took - c.quick).Abs(); d > c.quick/10 {
+					t.Errorf("the questions took %s, want about %s", took, c.quick)
+				}
+				if want := "600 quick questions about " + runner.Approx(c.quick); !strings.Contains(all, want) {
+					t.Errorf("missing %q", want)
+				}
+				if left < c.quick {
+					t.Errorf("%s left at the start of the phase", left)
+				}
+			})
+		})
+	}
+}
+
+// The predicted length of the long tasks and of the whole phase.
 func TestTasksEstimate(t *testing.T) {
 	for _, slots := range []int{1, 4} {
-		synctest.Test(t, func(t *testing.T) {
-			env := &runner.Env{Slots: slots, Run: &schema.Run{Profile: schema.ProfileStandard}, Planner: runner.NewPlanner(runner.RealClock, runner.Profiles(schema.ProfileStandard))}
-			for _, speed := range [][2]float64{{500, 15}, {1500, 40}, {4000, 100}} {
-				env.Planner.ObservePP(0, speed[0])
-				env.Planner.ObserveTG(0, speed[1])
-				est, ok := Tasks{}.Estimate(env)
-				t.Logf("%d slots, prompts %4.0f tok/s, replies %3.0f tok/s: checks %s, questions %s, long tasks %s, all %s", slots, speed[0], speed[1],
-					templateCost(env, slots).Round(time.Second), quickTime(env).Round(time.Second), longTime(env, false).Round(time.Second), est.Time.Round(time.Second))
-				if !ok || !est.OwnTime || est.Time < time.Minute || est.Time > time.Hour {
-					t.Errorf("%+v", est)
-				}
+		env := &runner.Env{Slots: slots, Run: &schema.Run{Profile: schema.ProfileStandard}, Profile: runner.Profiles(schema.ProfileStandard),
+			Planner: runner.NewPlanner(runner.RealClock, runner.Profiles(schema.ProfileStandard))}
+		for _, speed := range [][2]float64{{500, 15}, {1500, 40}, {4000, 100}} {
+			env.Planner.ObservePP(0, speed[0])
+			env.Planner.ObserveTG(0, speed[1])
+			t.Logf("%d slots, prompts %4.0f tok/s, replies %3.0f tok/s: long tasks %s, with thinking %s", slots, speed[0], speed[1],
+				longTime(env, false).Round(time.Second), longTime(env, true).Round(time.Second))
+		}
+		for _, trial := range []*runner.Trial{nil, {Way: schema.WayChat, Together: 1}} { // not asked, or no answer
+			env.Trial = trial
+			if _, ok := (Tasks{}).Estimate(env); ok {
+				t.Errorf("an estimate without a measured question: %+v", trial)
 			}
-			env.Planner.ObserveTG(0, 5)
-			if est, _ := (Tasks{}).Estimate(env); slots == 1 && est.Time > longLimit {
-				t.Errorf("long tasks that will not run are announced: %s", est.Time)
-			}
-		})
+		}
+		env.Trial = &runner.Trial{Way: schema.WayChat, Latency: time.Second, Together: 1}
+		if est, ok := (Tasks{}).Estimate(env); !ok || !est.OwnTime || est.Time < 10*time.Minute+longTime(env, false) {
+			t.Errorf("%+v %v", est, ok)
+		}
+		env.Planner.ObserveTG(0, 5)
+		if est, _ := (Tasks{}).Estimate(env); est.Time > 11*time.Minute {
+			t.Errorf("long tasks that will be left out are announced: %s", est.Time)
+		}
+		env.Trial = &runner.Trial{Way: schema.WayThinking, Latency: time.Second, Together: 1}
+		if est, ok := (Tasks{}).Estimate(env); !ok || est.Time > time.Minute {
+			t.Errorf("questions that will not be asked are announced: %s", est.Time)
+		}
 	}
 }

@@ -1,5 +1,5 @@
 // Command taskcal runs the quick questions and the long tasks (BENCHMARK_SPEC §8) against a local engine, exactly as a standard run asks
-// them, and nothing else. It has no upload code and accepts only a loopback address; every reply goes to one JSON file.
+// them, and nothing else. With -profile reasoning it runs only the long tasks, with the model's thinking. It has no upload code and accepts only a loopback address; every reply goes to one JSON file.
 //
 //	go run ./tools/taskcal -url http://127.0.0.1:8191 -label qwen-9b-q4 -out qwen-9b-q4.json
 package main
@@ -38,6 +38,7 @@ type result struct {
 func main() {
 	base := flag.String("url", "", "engine address (loopback only)")
 	engine := flag.String("engine", "llama.cpp", "engine adapter")
+	profile := flag.String("profile", string(schema.ProfileStandard), "standard | reasoning")
 	label := flag.String("label", "", "name of this configuration")
 	note := flag.String("note", "", "engine commit, model file and flags, stored as given")
 	out := flag.String("out", "", "result file")
@@ -45,6 +46,9 @@ func main() {
 	u, err := url.Parse(*base)
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || *out == "" || *label == "" {
 		log.Fatal("need -url http://127.0.0.1:<port>, -label and -out")
+	}
+	if p := schema.Profile(*profile); p != schema.ProfileStandard && p != schema.ProfileReasoning {
+		log.Fatal("-profile must be standard or reasoning")
 	}
 	factory, ok := adapters.ForEngine(*engine)
 	if !ok {
@@ -59,14 +63,17 @@ func main() {
 		log.Fatal(err)
 	}
 	parts := map[string]runner.Phase{runner.P7: phases.Tasks{}}
-	for _, id := range []string{runner.P2, runner.P3, runner.P3b, runner.P4, runner.P5} {
+	for _, id := range []string{runner.P2, runner.P3, runner.P3b, runner.P3c, runner.P4, runner.P5, runner.P7b} {
 		parts[id] = runner.StubPhase{Phase: id}
 	}
 	started := time.Now()
-	run, rerr := runner.New(runner.Config{Adapter: ad, Profile: schema.ProfileStandard, Model: model, Phases: parts,
+	run, rerr := runner.New(runner.Config{Adapter: ad, Profile: schema.Profile(*profile), Model: model, Phases: parts,
 		Progress: func(ev runner.Event) {
-			if ev.Phase == runner.P7 && ev.Kind == "item" {
-				fmt.Printf("%s %s %d/%d\n", time.Now().Format("15:04:05"), ev.Name, ev.Done, ev.Total)
+			switch at := time.Now().Format("15:04:05"); {
+			case ev.Phase == runner.P7 && ev.Kind == "item":
+				fmt.Printf("%s %s %d/%d\n", at, ev.Name, ev.Done, ev.Total)
+			case ev.Phase == runner.P7 && ev.Kind == "note":
+				fmt.Println(at, ev.Msg)
 			}
 		},
 	}).Run(ctx)

@@ -174,12 +174,12 @@ func LongLines(l *schema.LongTasks) []string {
 	if l.ClientScore != nil {
 		line = fmt.Sprintf("long tasks: %.1f of 100", *l.ClientScore)
 	}
+	if l.Way == schema.WayThinking {
+		line += ", with the model's normal thinking"
+	}
 	out := []string{line + " (" + strings.Join(parts, ", ") + ")"}
 	if failed > 0 {
 		out = append(out, fmt.Sprintf("rounds of the long tasks without a reply, because the request failed: %d (not counted as wrong)", failed))
-	}
-	if l.Way == schema.WayThinking {
-		out = append(out, "the long tasks ran with the model's normal thinking")
 	}
 	return out
 }

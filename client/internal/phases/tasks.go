@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,47 +18,104 @@ import (
 	"github.com/inferometer/inferometer/suite/tasks"
 )
 
-// Tasks (P7) runs the chat-template checks, the quick questions and the long tasks (BENCHMARK_SPEC §8).
+// Tasks (P7) runs the chat-template checks, the quick questions and the long tasks (BENCHMARK_SPEC §8). The reasoning profile has only
+// the long tasks, with the model's normal thinking.
 type Tasks struct{}
 
 func (Tasks) ID() string { return runner.P7 }
 
-func (Tasks) Run(ctx context.Context, env *runner.Env) error {
+func onlyThinking(env *runner.Env) bool { return env.Profile.Name == schema.ProfileReasoning }
+
+// Prepare implements runner.Preparer: it asks the trial questions, which show how to ask this model and how long a short question takes.
+func (Tasks) Prepare(ctx context.Context, env *runner.Env) {
+	if onlyThinking(env) {
+		return
+	}
+	env.Emit("note", "trial", fmt.Sprintf("asking %d short questions to see how long this engine needs for one", len(probeItems())), 0, 0)
+	a := &asker{env: env, slots: max(1, env.Slots)}
+	if t := a.try(ctx); ctx.Err() == nil {
+		env.Trial = &t
+	}
+}
+
+func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 	// This phase measures answers, not speed. Its time does not count for the planner, and only stopping the run ends it early.
 	if env.Planner != nil {
 		env.Planner.Pause()
 		defer env.Planner.Resume()
 	}
-	slots := max(1, env.Slots)
-	out := &schema.Tasks{Items: []schema.TaskItem{}, Summary: map[string]schema.TaskSummary{}}
-	env.Run.Tasks = out
-	quick, long := quickTime(env), longTime(env, false)
-	if long > longLimit {
-		long = 0
+	a := &asker{env: env, slots: max(1, env.Slots), way: schema.WayThinking}
+	if !onlyThinking(env) {
+		if env.Trial == nil {
+			if t.Prepare(ctx, env); env.Trial == nil {
+				return ctx.Err()
+			}
+		}
+		a.way = env.Trial.Way
 	}
-	out.TemplateChecks = runTemplateChecks(ctx, env, slots, controlTokens(ctx, env.Adapter), quick+long)
-	if ctx.Err() != nil {
-		return ctx.Err()
+	note(env, plan(env))
+	if !onlyThinking(env) {
+		if askShort(ctx, a); ctx.Err() != nil {
+			return ctx.Err()
+		}
+		note(env, taskgrade.QuickLines(env.Run.Tasks))
 	}
-
-	a := &asker{env: env, slots: slots}
-	if a.way = a.findWay(ctx); a.way == schema.WayThinking {
-		skip := schema.SkipThinking
-		out.Skipped = &skip
-		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "quick_questions", Reason: skip})
-	} else if ctx.Err() == nil {
-		out.Way = a.way
-		askQuick(ctx, a, out, long)
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	note(env, taskgrade.QuickLines(out))
 	if env.Run.LongTasks = askLong(ctx, a); ctx.Err() != nil {
 		return ctx.Err()
 	}
 	note(env, taskgrade.LongLines(env.Run.LongTasks))
 	return nil
+}
+
+// askShort runs the chat-template checks and the quick questions.
+func askShort(ctx context.Context, a *asker) {
+	env := a.env
+	out := &schema.Tasks{Items: []schema.TaskItem{}, Summary: map[string]schema.TaskSummary{}}
+	env.Run.Tasks = out
+	quick, long := quickTime(env), longShown(env)
+	out.TemplateChecks = runTemplateChecks(ctx, env, a.slots, controlTokens(ctx, env.Adapter), quick+long)
+	switch {
+	case ctx.Err() != nil:
+	case a.way == schema.WayThinking:
+		skip := schema.SkipThinking
+		out.Skipped = &skip
+		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "quick_questions", Reason: skip})
+	default:
+		out.Way = a.way
+		askQuick(ctx, a, out, long)
+	}
+}
+
+// plan says before the first question how long the parts will take.
+func plan(env *runner.Env) []string {
+	var parts []string
+	if t := env.Trial; t != nil && t.Way != schema.WayThinking && t.Latency > 0 {
+		parts = append(parts, fmt.Sprintf("%d quick questions about %s (%.1f s each, %d at a time)", tasks.QuickTotal, runner.Approx(quickTime(env)), t.Latency.Seconds(), t.Together))
+	}
+	if env.Planner != nil && env.Planner.Measured() {
+		if d := longTime(env, thinks(env)); d > longLimit {
+			parts = append(parts, "long tasks left out, they would take about "+runner.Approx(d))
+		} else {
+			parts = append(parts, "long tasks about "+runner.Approx(d))
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return []string{"questions: " + strings.Join(parts, "; ")}
+}
+
+// thinks reports whether the long tasks will run with the model's thinking.
+func thinks(env *runner.Env) bool {
+	return onlyThinking(env) || env.Trial != nil && env.Trial.Way == schema.WayThinking
+}
+
+// longShown is the predicted time of the long tasks, 0 when they will be left out.
+func longShown(env *runner.Env) time.Duration {
+	if d := longTime(env, thinks(env)); d <= longLimit {
+		return d
+	}
+	return 0
 }
 
 func note(env *runner.Env, lines []string) {
@@ -66,13 +124,19 @@ func note(env *runner.Env, lines []string) {
 	}
 }
 
-// Estimate implements runner.Estimator.
+// Estimate implements runner.Estimator. Without the trial questions, or when none of them was answered, there is no estimate: how long a very
+// short question takes does not follow from the speed of long prompts, above all when part of the model is in RAM.
 func (Tasks) Estimate(env *runner.Env) (runner.PhaseEstimate, bool) {
-	d := templateCost(env, max(1, env.Slots)) + quickTime(env)
-	if long := longTime(env, false); long <= longLimit {
-		d += long
+	est := runner.PhaseEstimate{Time: longShown(env), OwnTime: true}
+	if onlyThinking(env) {
+		return est, true
 	}
-	return runner.PhaseEstimate{Time: d, OwnTime: true}, true
+	t := env.Trial
+	if t == nil || t.Way != schema.WayThinking && t.Latency <= 0 {
+		return est, false
+	}
+	est.Time += templateCost(env, max(1, env.Slots)) + quickTime(env)
+	return est, true
 }
 
 // loadTime is the predicted time of a load, 0 without a planner.
@@ -112,15 +176,20 @@ type asker struct {
 // errBrokenOff: the stream ended without a finish reason or an end marker, so the reply may be incomplete (§8.3).
 var errBrokenOff = errors.New("the stream ended without a finish reason")
 
+// asked is how the last try of a request went.
+type asked struct {
+	together int // the most requests that were open at once while it ran
+	took     time.Duration
+}
+
 // ask sends one conversation until a complete reply comes back, at most maxTries times. fresh keeps it out of the prompt cache.
-// together is the most requests that were open at once while the reply was written.
-func (a *asker) ask(ctx context.Context, way string, msgs []adapters.Message, limit int, fresh bool, timeout time.Duration) (r adapters.GenResult, together int, err error) {
+func (a *asker) ask(ctx context.Context, way string, msgs []adapters.Message, limit int, fresh bool, timeout time.Duration) (r adapters.GenResult, how asked, err error) {
 	for try := 1; ; try++ {
-		closed := a.open.begin(int(a.ids.Add(1)))
+		closed, start := a.open.begin(int(a.ids.Add(1))), time.Now()
 		r, err = a.once(ctx, way, msgs, limit, fresh, timeout)
-		together = closed()
+		how = asked{together: closed(), took: time.Since(start)}
 		if err == nil || ctx.Err() != nil || try == maxTries || !worthRetry(err) {
-			return r, together, err
+			return r, how, err
 		}
 		a.retries.Add(1)
 		select {
@@ -210,25 +279,42 @@ func (a *asker) each(ctx context.Context, n int, f func(i int)) {
 // ---------- how to ask this model ----------
 
 // probed is what came back for the trial questions.
-type probed struct{ answered, bad, thought int }
+type probed struct {
+	answered, bad, thought int
+	times                  []time.Duration // of the answered ones
+}
 
 func (p probed) works() bool { return p.answered > 0 && 2*p.bad <= p.answered }
 
-// findWay asks a few easy questions to see whether the model answers at once. When most replies are empty, thinking or not in the asked
-// form, it tries with the reply already opened. The result is schema.WayThinking when the model still thinks first. Replies that are
-// bad for another reason are no excuse: the questions are then asked in a normal chat, and those replies count.
-func (a *asker) findWay(ctx context.Context) string {
-	chat := a.probe(ctx, schema.WayChat)
-	if chat.answered == 0 || chat.works() {
-		return schema.WayChat // without any answer there is nothing to learn; the questions will record the errors
+// latency is the median time of one question. The first one after a long prompt can be slow and does not count much.
+func (p probed) latency() time.Duration {
+	n := len(p.times)
+	if n == 0 {
+		return 0
 	}
-	if a.env.CanOpenReply() && a.probe(ctx, schema.WayOpened).works() {
-		return schema.WayOpened
+	slices.Sort(p.times)
+	return (p.times[(n-1)/2] + p.times[n/2]) / 2
+}
+
+// try asks a few easy questions, to see whether the model answers at once and how long that takes. When most replies are empty, thinking or
+// not in the asked form, it tries with the reply already opened. The way is schema.WayThinking when the model still thinks first. Replies that
+// are bad for another reason are no excuse: the questions are then asked in a normal chat, and those replies count.
+func (a *asker) try(ctx context.Context) runner.Trial {
+	chat := a.probe(ctx, schema.WayChat)
+	t := runner.Trial{Way: schema.WayChat, Latency: chat.latency(), Together: min(a.slots, len(probeItems()))}
+	if chat.answered == 0 || chat.works() {
+		return t // without any answer there is nothing to learn; the questions will record the errors
+	}
+	if a.env.CanOpenReply() {
+		if opened := a.probe(ctx, schema.WayOpened); opened.works() {
+			t.Way, t.Latency = schema.WayOpened, opened.latency()
+			return t
+		}
 	}
 	if 2*chat.thought > chat.answered {
-		return schema.WayThinking
+		t.Way = schema.WayThinking
 	}
-	return schema.WayChat
+	return t
 }
 
 // probeItems are the first questions of the first four kinds, in both forms.
@@ -246,7 +332,7 @@ func (a *asker) probe(ctx context.Context, way string) (p probed) {
 	items := probeItems()
 	var mu sync.Mutex
 	a.each(ctx, len(items), func(i int) {
-		r, _, err := a.ask(ctx, way, user(items[i].Prompt), items[i].MaxTokens, true, quickTimeout)
+		r, how, err := a.ask(ctx, way, user(items[i].Prompt), items[i].MaxTokens, true, quickTimeout)
 		if err != nil {
 			return
 		}
@@ -255,6 +341,7 @@ func (a *asker) probe(ctx context.Context, way string) (p probed) {
 		mu.Lock()
 		defer mu.Unlock()
 		p.answered++
+		p.times = append(p.times, how.took)
 		if !bad {
 			return
 		}
