@@ -175,6 +175,7 @@ func classOf(path []string) class {
 const maxScan = 1 << 20
 
 func (c *compiled) field(s string, k class) string {
+	s = strings.ReplaceAll(s, "\x00", "\uFFFD") // no database holds a NUL; a damaged engine may write one
 	if k == classOutput {
 		return c.output(s)
 	}

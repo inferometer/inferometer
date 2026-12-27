@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -264,7 +265,7 @@ func (v *validator) textSpeed(list []TextSpeed) {
 // MaxCheckCalls caps the tool calls kept from one reply; more than one is already wrong.
 const MaxCheckCalls = 8
 
-// engineChecks checks the form of the replies (BENCHMARK_SPEC §6.5). Whether they are right is up to suite/checks.
+// timing checks how fast a reply was written (BENCHMARK_SPEC §6.7).
 func (v *validator) timing(f string, tm *ReplyTiming) {
 	if tm == nil {
 		return
@@ -288,12 +289,39 @@ func (v *validator) longScore(f string, s *float64) {
 
 var fingerprintRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}:[0-9a-f]{64}$`)
 
+// maxMaker is the longest name of who quantized a model, in characters.
+const maxMaker = 64
+
+// plainText refuses text that a database or a page can't hold: invalid UTF-8 and control characters, except those in allowed.
+func (v *validator) plainText(field, s, allowed string) {
+	switch {
+	case !utf8.ValidString(s):
+		v.add(field, "must be valid UTF-8")
+	case strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && !strings.ContainsRune(allowed, r) }):
+		v.add(field, "must not contain control characters")
+	}
+}
+
+// modelText refuses only what can't be stored. A damaged engine may write any other character.
+func (v *validator) modelText(field, s string) {
+	if !utf8.ValidString(s) || strings.Contains(s, "\x00") {
+		v.add(field, "must be valid UTF-8 without the character NUL")
+	}
+}
+
 func (v *validator) openedWith(field, way, block string) {
+	v.plainText(field, block, "\n\r\t")
 	if block != "" && way != WayOpened {
 		v.add(field, "only with way opened_reply")
 	}
 	if len(block) > maxOpenedWith {
 		v.add(field, "must be <= %d bytes", maxOpenedWith)
+	}
+}
+
+func (v *validator) predicted(field string, s float64, skipped *string) {
+	if !(s >= 0 && s <= 1e8) || s > 0 && (skipped == nil || *skipped != SkipTooSlow) {
+		v.add(field, "the predicted seconds, only when skipped as too slow")
 	}
 }
 
@@ -308,8 +336,9 @@ func (v *validator) longTasks(l *LongTasks) {
 	if l.Skipped == nil && l.Way != WayChat && l.Way != WayOpened && l.Way != WayThinking {
 		v.add("long_tasks.way", "must be chat, opened_reply or thinking")
 	}
-	if l.PredictedS < 0 || l.PredictedS > 1e7 || l.PredictedS > 0 && (l.Skipped == nil || *l.Skipped != SkipTooSlow) {
-		v.add("long_tasks.predicted_s", "the predicted seconds, only when skipped as too slow")
+	v.predicted("long_tasks.predicted_s", l.PredictedS, l.Skipped)
+	if l.NeedsCtx < 0 || l.NeedsCtx > maxDepth || l.NeedsCtx > 0 && (l.Skipped == nil || *l.Skipped != SkipCtx) {
+		v.add("long_tasks.needs_ctx", "the needed context in tokens, only when skipped for the context")
 	}
 	v.nonNeg("long_tasks.retries", l.Retries, 0)
 	v.longScore("long_tasks.client_score", l.ClientScore)
@@ -333,6 +362,7 @@ func (v *validator) longTasks(l *LongTasks) {
 		for j, r := range t.Rounds {
 			g := fmt.Sprintf("%s.rounds[%d]", f, j)
 			v.capTextAt(g+".reply", r.Reply, MaxLongReplyBytes)
+			v.modelText(g+".reply", r.Reply)
 			switch r.Error {
 			case "", CheckErrHTTP, CheckErrTimeout, CheckErrTruncated, LongErrContext:
 			default:
@@ -349,6 +379,7 @@ func (v *validator) longTasks(l *LongTasks) {
 	}
 }
 
+// engineChecks checks the form of the replies (BENCHMARK_SPEC §6.5). Whether they are right is up to suite/checks.
 func (v *validator) engineChecks(list []EngineCheck) {
 	seen := map[string]bool{}
 	for i, c := range list {
@@ -385,12 +416,14 @@ func (v *validator) engineChecks(list []EngineCheck) {
 
 func (v *validator) checkReply(f string, r CheckReply) {
 	v.capTextAt(f+".text", r.Text, MaxCheckTextBytes)
+	v.modelText(f+".text", r.Text)
 	if len(r.Calls) > MaxCheckCalls {
 		v.add(f+".calls", "at most %d", MaxCheckCalls)
 	}
 	for i, c := range r.Calls {
 		v.capTextAt(fmt.Sprintf("%s.calls[%d].name", f, i), c.Name, maxCheckName)
 		v.capTextAt(fmt.Sprintf("%s.calls[%d].arguments", f, i), c.Arguments, MaxCheckTextBytes)
+		v.modelText(fmt.Sprintf("%s.calls[%d]", f, i), c.Name+c.Arguments)
 	}
 	if !inStrings([]string{"", CheckErrHTTP, CheckErrTimeout, CheckErrTruncated}, r.Error) {
 		v.add(f+".error", "must be http, timeout or truncated")
@@ -596,6 +629,15 @@ func (r *Run) Validate() error {
 		case "", MakerUser, MakerFile, MakerEngine:
 		default:
 			v.add("model.user_confirmed.quantizer_source", "must be user, file or engine")
+		}
+		// Uploads of clients before 0.3 name no source and stay valid as they are.
+		if id.QuantizerSource != "" {
+			v.plainText("model.user_confirmed.quantizer", id.Quantizer, "")
+			if utf8.RuneCountInString(id.Quantizer) > maxMaker {
+				v.add("model.user_confirmed.quantizer", "must be at most %d characters", maxMaker)
+			}
+		} else if strings.Contains(id.Quantizer, "\x00") {
+			v.add("model.user_confirmed.quantizer", "must not contain control characters")
 		}
 		if id.QuantizerSource != "" && id.Quantizer == "" {
 			v.add("model.user_confirmed.quantizer_source", "needs a quantizer")
@@ -822,12 +864,16 @@ func (r *Run) Validate() error {
 		v.openedWith("tasks.opened_with", t.Way, t.OpenedWith)
 		v.nonNeg("tasks.retries", t.Retries, 0)
 		v.skip("tasks.skipped", t.Skipped)
+		v.predicted("tasks.predicted_s", t.PredictedS, t.Skipped)
 		if t.Skipped != nil && len(t.Items) > 0 {
 			v.add("tasks.items", "must be empty when skipped")
 		}
 		for i, it := range t.Items {
 			f := fmt.Sprintf("tasks.items[%d]", i)
 			v.capText(f+".output", it.Output)
+			if !strings.HasPrefix(r.SuiteVersion, "1.") {
+				v.modelText(f+".output", it.Output)
+			}
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
 			if it.OffForm && it.ClientCorrect {

@@ -431,3 +431,15 @@ func TestAccuracyErrorIsRedacted(t *testing.T) {
 		t.Errorf("%+v", it)
 	}
 }
+
+// A damaged engine may write a NUL, which no database holds. Its run can still be uploaded.
+func TestNULIsReplaced(t *testing.T) {
+	run := &schema.Run{SuiteVersion: "2.0", LongTasks: &schema.LongTasks{Way: schema.WayChat, Tasks: []schema.LongTask{{ID: schema.LongFaults, Rounds: []schema.LongRound{{Reply: "a\x00b"}}}}}}
+	out, _, err := Options{}.Run(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.LongTasks.Tasks[0].Rounds[0].Reply; got != "a\uFFFDb" {
+		t.Errorf("%q", got)
+	}
+}

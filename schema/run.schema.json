@@ -963,6 +963,9 @@
         },
         "predicted_s": {
           "type": "number"
+        },
+        "needs_ctx": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -2269,6 +2272,9 @@
         },
         "skipped": {
           "type": "string"
+        },
+        "predicted_s": {
+          "type": "number"
         },
         "retries": {
           "type": "integer"

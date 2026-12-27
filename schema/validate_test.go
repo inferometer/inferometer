@@ -420,7 +420,7 @@ func TestQuickQuestionFields(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(in, out) {
 		t.Fatalf("%s -> %+v, %v", b, out, err)
 	}
-	thinking, unknown := SkipThinking, "whatever"
+	thinking, slow, unknown := SkipThinking, SkipTooSlow, "whatever"
 	item := func(it TaskItem) *Tasks { it.Family = "pick"; return &Tasks{Way: WayChat, Items: []TaskItem{it}} }
 	for _, c := range []struct {
 		name  string
@@ -436,6 +436,8 @@ func TestQuickQuestionFields(t *testing.T) {
 		{"2,049 bytes", item(TaskItem{Output: strings.Repeat("x", 2049)}), false},
 		{"unknown way", &Tasks{Way: WayThinking}, false},
 		{"unknown reason", &Tasks{Skipped: &unknown}, false},
+		{"too slow", &Tasks{Skipped: &slow, PredictedS: 4000}, true},
+		{"a predicted time without a skip", &Tasks{PredictedS: 4000}, false},
 		{"skipped with answers", &Tasks{Skipped: &thinking, Items: []TaskItem{{Family: "pick"}}}, false},
 		{"right and off form", item(TaskItem{OffForm: true, ClientCorrect: true}), false},
 		{"more off form than wrong", &Tasks{Summary: map[string]TaskSummary{"pick": {N: 4, Correct: 3, OffForm: 2}}}, false},
@@ -449,7 +451,7 @@ func TestQuickQuestionFields(t *testing.T) {
 }
 
 func TestLongTasksValidate(t *testing.T) {
-	score, high, slow := 48.5, 100.5, SkipTooSlow
+	score, high, slow, ctx := 48.5, 100.5, SkipTooSlow, SkipCtx
 	good := func() *LongTasks {
 		return &LongTasks{Way: WayChat, ClientScore: &score, Tasks: []LongTask{
 			{ID: LongFaults, ClientScore: &score, Rounds: []LongRound{{Reply: strings.Repeat("x", MaxLongReplyBytes), Cut: true, PromptTokens: 900, GenTokens: 500,
@@ -466,6 +468,8 @@ func TestLongTasksValidate(t *testing.T) {
 		{"too slow", func(l *LongTasks) { *l = LongTasks{Skipped: &slow} }, ""},
 		{"too slow, and how slow", func(l *LongTasks) { *l = LongTasks{Skipped: &slow, PredictedS: 2700} }, ""},
 		{"a predicted time without a skip", func(l *LongTasks) { l.PredictedS = 2700 }, "long_tasks.predicted_s"},
+		{"too little context", func(l *LongTasks) { *l = LongTasks{Skipped: &ctx, NeedsCtx: 12000} }, ""},
+		{"a needed context without a skip", func(l *LongTasks) { l.NeedsCtx = 12000 }, "long_tasks.needs_ctx"},
 		{"nothing", func(l *LongTasks) { l.Tasks = nil }, "long_tasks.tasks"},
 		{"skipped with tasks", func(l *LongTasks) { l.Skipped = &slow }, "long_tasks.tasks"},
 		{"no way", func(l *LongTasks) { l.Way = "" }, "long_tasks.way"},
@@ -520,5 +524,54 @@ func TestModelFileValidate(t *testing.T) {
 		if err := r.Validate(); (err == nil) != c.ok {
 			t.Errorf("%+v: %v", c, err)
 		}
+	}
+}
+
+// A NUL in a text field stopped a job of the server for good.
+func TestNoControlCharacters(t *testing.T) {
+	long, reply := strings.Repeat("é", 64), "a reply"
+	run := func(edit func(*Run)) *Run {
+		r := goldenRun()
+		r.SuiteVersion = "2.0"
+		r.Model.UserConfirmed = &ModelIdentity{BaseModel: "m", Quant: "Q4_K_M", Format: "gguf", Quantizer: long, QuantizerSource: MakerUser}
+		r.Model.Evidence.FileFingerprint = "gguf1:" + strings.Repeat("0a", 32)
+		r.Tasks = &Tasks{Way: WayOpened, OpenedWith: "<think>\n\n</think>\n\n", Items: []TaskItem{{Family: "pick", Output: reply}}, Summary: map[string]TaskSummary{}}
+		r.LongTasks = &LongTasks{Way: WayChat, Tasks: []LongTask{{ID: LongFaults, Rounds: []LongRound{{Reply: reply}}}}}
+		r.EngineChecks = []EngineCheck{{ID: CheckDialog, Items: []CheckItem{{Reply: CheckReply{Text: reply, Calls: []CheckCall{{Name: "f", Arguments: "{}"}}}}}}}
+		edit(r)
+		return r
+	}
+	for name, c := range map[string]struct {
+		set   func(r *Run, s string)
+		field string
+		value string
+		model bool // text of the model: a damaged engine may write anything but NUL
+	}{
+		"maker":        {func(r *Run, s string) { r.Model.UserConfirmed.Quantizer = s }, "model.user_confirmed.quantizer", "unsloth", false},
+		"maker source": {func(r *Run, s string) { r.Model.UserConfirmed.QuantizerSource = s }, "model.user_confirmed.quantizer_source", MakerFile, false},
+		"fingerprint":  {func(r *Run, s string) { r.Model.Evidence.FileFingerprint = s }, "model.evidence.file_fingerprint", "gguf1:" + strings.Repeat("0a", 32), false},
+		"block":        {func(r *Run, s string) { r.Tasks.OpenedWith = s }, "tasks.opened_with", "<think></think>", false},
+		"answer":       {func(r *Run, s string) { r.Tasks.Items[0].Output = s }, "tasks.items[0].output", "7", true},
+		"long reply":   {func(r *Run, s string) { r.LongTasks.Tasks[0].Rounds[0].Reply = s }, "long_tasks.tasks[0].rounds[0].reply", "7", true},
+		"check reply":  {func(r *Run, s string) { r.EngineChecks[0].Items[0].Reply.Text = s }, "engine_checks[0].items[0].reply.text", "7", true},
+		"tool":         {func(r *Run, s string) { r.EngineChecks[0].Items[0].Reply.Calls[0].Name = s }, "engine_checks[0].items[0].reply.calls[0]", "f", true},
+		"arguments":    {func(r *Run, s string) { r.EngineChecks[0].Items[0].Reply.Calls[0].Arguments = s }, "engine_checks[0].items[0].reply.calls[0]", "{}", true},
+	} {
+		for bad, refused := range map[string]bool{"": false, "\x00": true, "\xff": true, "\x1b[0m": !c.model, "\x7f": !c.model, "\u0085": !c.model} {
+			err := run(func(r *Run) { c.set(r, c.value+bad) }).Validate()
+			var ve ValidationErrors
+			if errors.As(err, &ve); ve.Has(c.field) != refused {
+				t.Errorf("%s with %q: %v", name, bad, err)
+			}
+		}
+	}
+	if err := run(func(r *Run) { r.Model.UserConfirmed.Quantizer = long + "x" }).Validate(); err == nil {
+		t.Error("a maker of 65 characters")
+	}
+	// Client 0.2.5 names no source and did not limit the name.
+	old := goldenRun()
+	old.Model.UserConfirmed = &ModelIdentity{BaseModel: "m", Quant: "Q4_K_M", Format: "gguf", Quantizer: "me\tand " + long + long}
+	if err := old.Validate(); err != nil {
+		t.Errorf("an upload of client 0.2.5: %v", err)
 	}
 }

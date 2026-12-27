@@ -959,13 +959,16 @@ type ReferenceKLD struct {
 
 // Tasks are the replies to the task items: the quick questions from suite 2.0 (§8.1), eight task families in suite 1.
 type Tasks struct {
-	// Way is how the quick questions were asked (suite 2.0): "chat" or "opened_reply". Runs made in different ways are not compared.
+	// Way is how the quick questions were asked (suite 2.0): "chat" or "opened_reply". A "chat" run is compared with both.
 	Way string `json:"way,omitempty"`
-	// OpenedWith is the empty thinking block that every opened reply started with (way "opened_reply"); absent = none. It is part of the way:
-	// runs with different values are not compared.
+	// OpenedWith is the empty thinking block that every opened reply started with (way "opened_reply"); absent = none. Two runs
+	// with opened replies are compared only when it is equal.
 	OpenedWith string `json:"opened_with,omitempty"`
-	// Skipped is why the quick questions were not asked: "thinking" for a model that always thinks first.
+	// Skipped is why the quick questions were not asked: "thinking" for a model that always thinks first, "too_slow" when they were predicted to
+	// take more than an hour.
 	Skipped *string `json:"skipped,omitempty"`
+	// PredictedS is how many seconds they would have taken, when Skipped is "too_slow".
+	PredictedS float64 `json:"predicted_s,omitempty"`
 	// Retries is how many requests had to be sent again after an error (suite 2.0).
 	Retries int                    `json:"retries,omitempty"`
 	Items   []TaskItem             `json:"items"`
@@ -1000,9 +1003,9 @@ type TaskItem struct {
 	// TruncatedRetry is true when the answer hit the token budget before a Final answer line and the
 	// client retried the item once with +1024 tokens (suite 1.7). The retry is task-only.
 	TruncatedRetry bool `json:"truncated_retry,omitempty"`
-	// Truncated (suite 2.0): the reply stopped on its token limit. The answer is wrong, whatever it says.
+	// Truncated (suite 2.0): the reply used all its tokens. Its answer counts only when the line with the answer had ended.
 	Truncated bool `json:"truncated,omitempty"`
-	// OffForm (suite 2.0): the reply was cut off or does not have the asked form. It is wrong.
+	// OffForm (suite 2.0): the reply does not have the asked form, or it was cut off before its answer was complete. It is wrong.
 	OffForm bool `json:"off_form,omitempty"`
 	// Forbidden are the item's own forbidden strings (two-sided grading); ForbiddenHit lists those that appeared
 	// in the output, including template control tokens from Tasks.ForbiddenTokens.
@@ -1033,7 +1036,7 @@ type TaskSummary struct {
 	// reasoning_content (a subset of AnswerInReasoning) and TruncatedRetry counts items retried once after
 	// hitting the token budget without a Final answer; all are included in N and Accuracy. Accuracy is
 	// Correct/N, or JSON null ("withheld") when no item was scorable (N == 0); see MarshalJSON.
-	// Suite 2.0: OffForm counts the wrong answers that were cut off or did not have the asked form.
+	// Suite 2.0: OffForm counts the replies with TaskItem.OffForm.
 	Errors            int      `json:"errors,omitempty"`
 	AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 	ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
@@ -1114,6 +1117,8 @@ type LongTasks struct {
 	Skipped     *string  `json:"skipped"`           // too_slow | ctx
 	// PredictedS is how many seconds they would have taken, when Skipped is "too_slow".
 	PredictedS float64 `json:"predicted_s,omitempty"`
+	// NeedsCtx is the context in tokens that the longest conversation needs, when Skipped is "ctx".
+	NeedsCtx int `json:"needs_ctx,omitempty"`
 }
 
 // LongTask is one task: a fixed number of rounds in one chat.
@@ -1133,7 +1138,7 @@ const (
 // LongRound is what came back for one round.
 type LongRound struct {
 	Reply   string `json:"reply"`             // without the thinking
-	Cut     bool   `json:"cut,omitempty"`     // stopped on the token limit
+	Cut     bool   `json:"cut,omitempty"`     // used all its tokens
 	Clipped bool   `json:"clipped,omitempty"` // Reply is only the last MaxLongReplyBytes
 	// Error is set when there was no complete reply: http, timeout, truncated, or context (it did not fit the served context).
 	// Such a round is missing, not wrong.
