@@ -144,6 +144,28 @@ Evidence is collected into `schema.ModelInfo.evidence`, and the server resolves 
   size from its API is the fallback (`source: "ollama"`). Only headers are read. The size is never estimated: with a missing part,
   an unfinished download, an unknown container or a remote engine the field is absent. `file_name` is then the exact base name;
   no path is recorded.
+- **Fast fingerprint of a GGUF model** (`evidence.file_fingerprint`), whenever the size above was read from GGUF files. Two runs with the same value almost certainly
+  read the same file; different values mean different files. It reads the header and 4 MiB, so it takes about a second on a slow disk. The value is `gguf1:` and the SHA-256, in hex, of these
+  bytes one after another:
+  1. the text `inferometer-gguf1` and a line feed;
+  2. for every file of the model, in the order of its parts: the file size and the header length, both as 8 bytes little-endian, then the header itself. The header is everything before the
+     tensor data: magic, counts, metadata, tensor table, and the padding up to the next multiple of `general.alignment` (32 when absent);
+  3. samples of the tensor data. The data of all files, each from the end of its header to the end of the file, counts as one row of D bytes. When D is at most 4,194,304, all of it is hashed.
+     Otherwise 64 blocks of 65,536 bytes; block k (0 to 63) starts at byte floor(k × (D − 65,536) / 63).
+
+  An engram table that the engine was given as its own file takes the place of the part that holds the model's own table, or comes last. A changed byte between the samples is not seen; the full
+  `file_sha256` sees it, and when it is known both are recorded. Other formats have no fingerprint. Test vectors: file A is `47475546 03000000`, 24 zero bytes, then 5,000,000 bytes
+  that count 0 to 250 again and again; file B is the same with 100 bytes of data.
+
+  | Files | Fingerprint |
+  |---|---|
+  | A | `gguf1:5e5a15518489259f0ce891b077780e4784fa9aa6eef650a39baf93ea849dc53b` |
+  | B | `gguf1:ee6e8dff17bcbcc51915b6d7b45e4b55fe0a3f85ae89ee4e7445257b9754edde` |
+  | A, B as two parts | `gguf1:b2086ba68c7df5ba8350a617ba8107ca44fc89d2c8fe2f2bc64473cf91eda765` |
+- **Who quantized the file** (`user_confirmed.quantizer`, and `quantizer_source` says who says so), from the first source that knows it: `user` (typed); `file` (`general.quantized_by` in the GGUF
+  metadata, spelled like the Hugging Face account in `general.repo_url` when both are the same name); `engine` (benchinfo `quantizer`, the metadata or publisher the engine's API shows, or the
+  account of the Hugging Face repo it loaded). `general.repo_url` alone does not count, because it may name the original model. Folder names are never used.
+- **The recipe** of a file (UD, GSQ-RCO, ...) has no field of its own: it is part of `evidence.file_name` and `gguf.name`.
 - Ollama digest, LM Studio quantization field, HF repo id from vLLM `root` or from the Hugging Face cache path the engine loaded
 - Optional: sha256 of the file (off by default; `--hash-model`)
 - The user confirms or edits base model and quant in the CLI prompt or UI. A typeahead comes from `/v1/canonical/search`.
@@ -737,8 +759,9 @@ answers hardly vary in wording. `suite/tasks/quick.tsv` holds them; `suite/tasks
 In `read` the answer comes straight from the prompt; in `write` the model is already writing its own words.
 
 **Grading** (`tasks.GradeQuick`). The answer is the first time, number or word in the first line of the reply, after the words "The answer is" in the
-form `write`. Letter case, decoration and a comma instead of a decimal point do not matter. A reply that its token limit cut off, or that does not have the asked form, is wrong whatever it
-says, and is also counted as `off_form`.
+form `write`. Letter case, decoration and a comma instead of a decimal point do not matter. A reply that does not have the asked form is wrong whatever it
+says, and is also counted as `off_form`. So is a reply that its token limit cut off before the answer was complete. It was complete when its line had ended and gives one answer, with nothing before
+it and no number, list, "or" or "and" after it. Then a cut explanation on the next lines does not matter. Only the first line counts: an answer that is corrected later stays as it was.
 
 **Score.** Right answers of all answers, 0 to 100. The counts per kind and per level are shown next to it. It has no interval: the two forms of a question are
 not independent. Two runs are compared answer by answer: `tasks.QuickAnswer` gives what a reply says, and equal values are the same answer.
@@ -758,7 +781,8 @@ in the asked form, it tries the other ways in this order, and it records the way
 | `thinking` | a normal chat request with the model's usual thinking; long tasks only |
 
 When none of the first three works and most of the bad replies were thinking, the quick questions are not run (`tasks.skipped: "thinking"`, no score) and the long tasks run
-with thinking. When the replies are bad for another reason, the questions run as a normal chat and the bad replies count. Runs made in different
+with thinking. The long tasks also run with thinking (`long_tasks.way: "thinking"`) when the model needed the empty block: without its thinking such a model writes on to the token limit, which says nothing
+about it (measured with DeepSeek R1 8B: 4.6 of 100). The quick questions keep the block, because they compare engines. When the replies are bad for another reason, the questions run as a normal chat and the bad replies count. Runs made in different
 ways are not compared, and a different `opened_with` is a different way. A last assistant message is used only with engines whose documentation or source says that they continue it; some ignore it without
 saying so. The others cannot open a reply: PolyStrata, Strata, RustingStrata, NInfer (no raw prompts), Ollama, LM Studio, KoboldCpp, TabbyAPI, TGI, MLX-LM and Merlin (nothing confirmed).
 
@@ -812,10 +836,11 @@ Three tasks of many rounds with longer replies (`suite/longtasks`). They show wh
 - **Score.** A task's score is the mean of its rounds, 0 to 100. The long-task score is the mean of the three.
 - **Order.** The rounds of a task follow each other; the three tasks run side by side when the engine has the slots. Requests in flight together never need more than one
   `n_ctx`, because an engine may share it between its slots. The prompt cache is allowed.
-- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`). When the longest conversation does not fit the served
+- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`, and `predicted_s` says how long they would have taken). When the longest conversation does not fit the served
   context (about 8,000 to 10,000 tokens with its reply), they are not run either (`skipped: "ctx"`).
 - **Stored.** Each round keeps the reply (up to 16 KiB; a longer one keeps its end and is marked `clipped`), whether the limit cut it, the token counts and its timing (§6.7).
-  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored. The time prediction then adds 1500 tokens per reply. That number is an assumption.
+  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored. The time prediction then adds 1500 tokens per reply, or what the model wrote before one short
+  answer in the trial when that is more. The 1500 are an assumption.
 
 ### 8.2a Off-the-shelf anchors
 Public question sets may be contaminated, so they are reported separately and never mixed into the scores of this section. See P8 (§8.5).
@@ -1004,7 +1029,9 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    fidelity, quick questions, long tasks (from their prompt lengths and the reply lengths measured with several models), every depth the context allows, and concurrency. Before that it says that the
    time is not known; an assumed rate is never shown. The quick questions are predicted from the trial (§8.1a): the median time of its 8
    requests, sent as many at once as the engine has slots, times 600 (612 with a challenge), over the number sent at once. The speed of long prompts says little about them: an engine with part of the model in
-   RAM needed 1 to 2.4 s for each. Without a measured question there is no estimate. The prediction follows the pace of the finished steps within a phase and is refined after each
+   RAM needed 1 to 2.4 s for each. Without a measured question there is no estimate. When the trial shows
+   that the model thinks although the request says no, one more question with 1024 extra tokens measures how much. The engine checks, fidelity and template checks are then predicted with that thinking, and with the second
+   request they send when it takes the whole limit. The prediction follows the pace of the finished steps within a phase and is refined after each
    phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
    continuously; other output gets a line every 2 minutes.
 

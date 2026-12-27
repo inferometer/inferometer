@@ -46,9 +46,12 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 	p("Upload preview")
 	p("  Engine:    %s %s (backend %s%s)", run.Engine.Name, run.Engine.Version, orDash(run.Engine.Backend), backendVia(run.Engine.BackendSource))
 	if mi := run.Model.UserConfirmed; mi != nil {
-		p("  Model:     %s  %s  %s  (quantizer %s)", orDash(mi.BaseModel), orDash(mi.Quant), orDash(mi.Format), orDash(mi.Quantizer))
+		p("  Model:     %s  %s  %s  (quantizer %s%s)", orDash(mi.BaseModel), orDash(mi.Quant), orDash(mi.Format), orDash(mi.Quantizer), makerVia(mi.QuantizerSource))
 	} else {
 		p("  Model:     (not confirmed)")
+	}
+	if line := ModelFileLine(run.Model.Evidence); line != "" {
+		p("  Model file: %s", line)
 	}
 	hw := run.Hardware
 	gpus := make([]string, 0, len(hw.GPUs))
@@ -124,6 +127,39 @@ func Preview(run *schema.Run, telemetryBytes int64) string {
 	p("Never sent: API keys, endpoint URL, hostname, username, IP addresses, full file paths. Use --show-json to see the full document.")
 	p("By uploading you agree to the Inferometer data terms (https://inferometer.fyi/privacy): the service may store and publish these results.")
 	return b.String()
+}
+
+// MakerSource says in words where the name of the quantizer comes from.
+func MakerSource(source string) string {
+	return map[string]string{schema.MakerUser: "typed by you", schema.MakerFile: "from the model file's own metadata", schema.MakerEngine: "reported by the engine"}[source]
+}
+
+func makerVia(source string) string {
+	if s := MakerSource(source); s != "" {
+		return ", " + s
+	}
+	return ""
+}
+
+// ModelFileLine says what the run records about the model file; "" = nothing.
+func ModelFileLine(e schema.ModelEvidence) string {
+	var parts []string
+	if e.FileName != "" {
+		parts = append(parts, e.FileName)
+	}
+	if e.Size != nil {
+		parts = append(parts, fmt.Sprintf("%.1f GB", float64(e.Size.WeightBytes)/1e9))
+	}
+	if e.HFRepo != "" {
+		parts = append(parts, "Hugging Face repo "+e.HFRepo)
+	}
+	if e.FileFingerprint != "" {
+		parts = append(parts, "fingerprint "+e.FileFingerprint)
+	}
+	if e.FileSHA256 != "" {
+		parts = append(parts, "sha256 "+e.FileSHA256)
+	}
+	return strings.Join(parts, " | ")
 }
 
 // ProvenanceLines renders the audit-trail section (run.provenance) as a short "Provenance:" block: profile id

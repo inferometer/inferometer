@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"os"
 	"path/filepath"
@@ -167,5 +169,102 @@ func TestCacheOnlyRepoNeedsAYes(t *testing.T) {
 	}
 	if err := upload.SaveCacheRepo(path, ""); err != nil || upload.LoadCacheRepo(path) != "" {
 		t.Errorf("the note of an earlier run stays: %v", err)
+	}
+}
+
+func ggufModel(t *testing.T, by string) string {
+	t.Helper()
+	var b bytes.Buffer
+	le := func(v any) { _ = binary.Write(&b, binary.LittleEndian, v) }
+	str := func(s string) { le(uint64(len(s))); b.WriteString(s) }
+	b.WriteString("GGUF")
+	le(uint32(3))
+	le(uint64(0))
+	le(uint64(3))
+	for _, kv := range [][2]string{{"general.architecture", "qwen3"}, {"general.quantized_by", by}, {"general.repo_url", "https://huggingface.co/unsloth"}} {
+		str(kv[0])
+		le(uint32(8))
+		str(kv[1])
+	}
+	b.Write(make([]byte, 5000))
+	dir := filepath.Join(t.TempDir(), "home", "alice", "bartowski")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "Qwen3-8B-UD-Q4_K_XL.gguf")
+	if err := os.WriteFile(p, b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Which file it was, who made it, and who says so. The folder, which names another maker, is never used.
+func TestRunRecordsFingerprintAndMaker(t *testing.T) {
+	named, unnamed := ggufModel(t, "Unsloth"), ggufModel(t, "")
+	quick := quickAdapter{pp: 1e6, tg: 1e6}
+	at := func(p string) adapters.Adapter { return &pathAdapter{quickAdapter: quick, path: p} }
+	const doc = `{"schema":"inferometer.benchinfo","version":"1.1.0","engine":{"name":"x"},"model":{"quantizer":"mradermacher"}}`
+	enters := strings.Repeat("\n", 40)
+	for _, c := range []struct {
+		name          string
+		doc           string
+		o             runOpts
+		a             adapters.Adapter
+		in            string // answers at the prompts: local, inspect, engine, model, quant, format, quantizer, command, ...
+		maker, source string
+		fingerprint   bool
+	}{
+		{"file", `{}`, runOpts{yes: true}, at(named), "", "unsloth", schema.MakerFile, true},
+		{"file before engine", doc, runOpts{yes: true}, at(named), "", "unsloth", schema.MakerFile, true},
+		{"typed before file", doc, runOpts{yes: true, quantizer: "me"}, at(named), "", "me", schema.MakerUser, true},
+		{"engine", doc, runOpts{yes: true}, at(unnamed), "", "mradermacher", schema.MakerEngine, true},
+		{"nobody", `{}`, runOpts{yes: true}, at(unnamed), "", "", "", true},
+		{"confirmed with Enter", `{}`, runOpts{engineBackend: "cpu"}, at(named), "y\nn\n" + enters, "unsloth", schema.MakerFile, true},
+		{"corrected at the prompt", `{}`, runOpts{engineBackend: "cpu"}, at(named), "y\nn\n\nm\nQ4_K_XL\ngguf\nsomeone\n" + enters, "someone", schema.MakerUser, true},
+		{"file named at the prompt", `{}`, runOpts{engineBackend: "cpu"}, &quick, "y\nn\n\nm\nQ4_K_XL\ngguf\n\nllama-server -m " + named + "\n" + enters, "unsloth", schema.MakerFile, true},
+		{"another machine", `{}`, runOpts{yes: true, engineLocal: "no"}, at(named), "", "", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.o.endpoint = withBenchinfoEnv(t, c.doc)
+			detectAdapter = func(context.Context, string, string, string) (adapters.Adapter, error) { return c.a, nil }
+			c.o.profile, c.o.out = "quick", filepath.Join(t.TempDir(), "run.json")
+			var w strings.Builder
+			if err := runBenchmark(context.Background(), strings.NewReader(c.in), &w, c.o); err != nil {
+				t.Fatalf("%v\n%s", err, w.String())
+			}
+			r := readRun(t, c.o.out)
+			if id := r.Model.UserConfirmed; id.Quantizer != c.maker || id.QuantizerSource != c.source {
+				t.Errorf("maker %q (%q), want %q (%q)\n%s", id.Quantizer, id.QuantizerSource, c.maker, c.source, w.String())
+			}
+			e := r.Model.Evidence
+			if (e.FileFingerprint != "") != c.fingerprint || c.fingerprint && e.FileName != "Qwen3-8B-UD-Q4_K_XL.gguf" {
+				t.Errorf("fingerprint %q, file %q\n%s", e.FileFingerprint, e.FileName, w.String())
+			}
+			raw, _ := os.ReadFile(c.o.out)
+			for _, s := range []string{"alice", "bartowski"} {
+				if strings.Contains(string(raw), s) {
+					t.Errorf("the document holds %q", s)
+				}
+			}
+		})
+	}
+}
+
+func TestEngineReportedMaker(t *testing.T) {
+	for _, c := range []struct {
+		e    schema.ModelEvidence
+		want string
+	}{
+		{schema.ModelEvidence{HFRepo: "unsloth/Qwen3-8B-GGUF"}, "unsloth"},
+		{schema.ModelEvidence{HFRepo: "models/Qwen3-8B"}, ""},
+		{schema.ModelEvidence{Raw: map[string]any{"publisher": "lmstudio-community"}}, "lmstudio-community"},
+		{schema.ModelEvidence{Raw: map[string]any{"quantized_by": "unsloth"}, HFRepo: "someone/copy"}, "unsloth"},
+		{schema.ModelEvidence{ServedIDs: []string{"hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M"}}, "bartowski"},
+		{schema.ModelEvidence{ServedIDs: []string{"hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M", "qwen3:8b"}}, ""},
+		{schema.ModelEvidence{ServedIDs: []string{"/home/alice/unsloth/Qwen3-8B.gguf"}, FileName: "Qwen3-8B.gguf"}, ""},
+	} {
+		if got := engineReportedMaker(nil, schema.ModelInfo{Evidence: c.e}); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
+		}
 	}
 }

@@ -389,9 +389,14 @@ func TestRepliesSurviveRedaction(t *testing.T) {
 		{Reply: strings.Repeat("x", schema.MaxLongReplyBytes-4) + "\nend"},
 		{Error: schema.CheckErrTimeout},
 	}}}
+	run.Tasks.OpenedWith = "<think>\n\n</think>\n\n"
+	run.Model.Evidence.FileFingerprint = "gguf1:" + strings.Repeat("0a", 32)
 	out, _, err := o.Run(run)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out.Tasks.OpenedWith != run.Tasks.OpenedWith || out.Model.Evidence.FileFingerprint != run.Model.Evidence.FileFingerprint {
+		t.Errorf("changed: %q, %q", out.Tasks.OpenedWith, out.Model.Evidence.FileFingerprint)
 	}
 	if !reflect.DeepEqual(out.Tasks.Items, run.Tasks.Items) {
 		t.Errorf("quick answers changed: %+v", out.Tasks.Items)

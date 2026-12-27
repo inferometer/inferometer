@@ -83,6 +83,7 @@ func TestTaskLines(t *testing.T) {
 				"reply already opened", "long tasks: 62.4 of 100 (faults 62)", "system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"}},
 		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Skipped: &thinks}, LongTasks: &schema.LongTasks{Skipped: &slow}},
 			[]string{"quick questions: not run, this model always thinks", "long tasks: not run, they would take more than half an hour"}},
+		{&schema.Run{SuiteVersion: "2.0", LongTasks: &schema.LongTasks{Skipped: &slow, PredictedS: 2700}}, []string{"long tasks: not run, they would take about 45 minutes at this speed, and the limit is 30"}},
 		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Summary: map[string]schema.TaskSummary{"pick": {N: 30, Correct: 20, Errors: 20}}},
 			LongTasks: &schema.LongTasks{Way: schema.WayThinking, Tasks: []schema.LongTask{{ID: "boxes", Rounds: []schema.LongRound{{Error: "http"}, {Error: "timeout"}}}}}},
 			[]string{"no score, because more than 2%", "long tasks: no score, with the model's normal thinking (boxes no score)", "the request failed: 2 (not counted as wrong)"}},
@@ -224,5 +225,23 @@ func TestCheckLines(t *testing.T) {
 	want := "Engine checks: chat over several turns 2 of 3 right, 1 wrong because of the engine\n  Engine checks: tool calls not run (unsupported)\n"
 	if pv := Preview(run, -1); !strings.Contains(pv, want) {
 		t.Errorf("missing %q in:\n%s", want, pv)
+	}
+}
+
+func TestModelFileInPreview(t *testing.T) {
+	fp, sha := "gguf1:"+strings.Repeat("0a", 32), strings.Repeat("1b", 32)
+	run := &schema.Run{Model: schema.ModelInfo{
+		Evidence:      schema.ModelEvidence{FileName: "Qwen3-8B-UD-Q4_K_XL.gguf", FileFingerprint: fp, FileSHA256: sha, HFRepo: "unsloth/Qwen3-8B-GGUF"},
+		UserConfirmed: &schema.ModelIdentity{BaseModel: "qwen3-8b", Quant: "Q4_K_XL", Format: "gguf", Quantizer: "unsloth", QuantizerSource: schema.MakerFile}}}
+	run.Model.Evidence.SetSize(5e9, 0, "", "", schema.SizeSourceFile)
+	got := Preview(run, -1)
+	for _, want := range []string{"(quantizer unsloth, from the model file's own metadata)",
+		"Model file: Qwen3-8B-UD-Q4_K_XL.gguf | 5.0 GB | Hugging Face repo unsloth/Qwen3-8B-GGUF | fingerprint " + fp + " | sha256 " + sha} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(Preview(&schema.Run{}, -1), "Model file:") {
+		t.Error("a line about an unknown file")
 	}
 }

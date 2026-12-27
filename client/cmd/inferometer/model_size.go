@@ -9,6 +9,7 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/benchinfo"
+	"github.com/inferometer/inferometer/client/internal/maker"
 	"github.com/inferometer/inferometer/client/internal/modelsize"
 	"github.com/inferometer/inferometer/schema"
 )
@@ -44,6 +45,37 @@ func engineReportedRepo(doc *benchinfo.Doc, m schema.ModelInfo) string {
 		return ""
 	}
 	return m.Evidence.HFRepo
+}
+
+// engineReportedMaker is who quantized the model as far as the engine says it: by name, as the publisher, or through the Hugging Face repo it
+// loaded. A repo in a benchinfo document is not used, as in engineReportedRepo.
+func engineReportedMaker(doc *benchinfo.Doc, m schema.ModelInfo) string {
+	if doc != nil {
+		return maker.Clean(doc.Model.Quantizer)
+	}
+	for _, key := range []string{"quantized_by", "publisher"} {
+		if s, _ := m.Evidence.Raw[key].(string); maker.Publisher(s) != "" {
+			return maker.Publisher(s)
+		}
+	}
+	if s := maker.FromRepo(m.Evidence.HFRepo); s != "" {
+		return s
+	}
+	if len(m.Evidence.ServedIDs) == 1 { // of several models it is not known which one this is
+		return maker.FromTag(m.Evidence.ServedIDs[0])
+	}
+	return ""
+}
+
+// setMaker records the maker from the best source that knows it: what the user typed, the file's own metadata, the engine.
+func setMaker(id *schema.ModelIdentity, typed, file, engine string) {
+	id.Quantizer, id.QuantizerSource = "", ""
+	for _, x := range [][2]string{{typed, schema.MakerUser}, {file, schema.MakerFile}, {engine, schema.MakerEngine}} {
+		if x[0] != "" {
+			id.Quantizer, id.QuantizerSource = x[0], x[1]
+			return
+		}
+	}
 }
 
 // takeCacheRepo returns the repository name that is known only from the folder the files are in, and forgets it. A name

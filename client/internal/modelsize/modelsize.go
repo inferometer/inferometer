@@ -3,7 +3,7 @@
 // nothing rather than a number that might cover something else: a missing part, an unfinished download or a container
 // it does not know is an error.
 //
-// Paths go in and never come out. The result carries sizes, a base name and a public repo id.
+// Paths go in and never come out. The result carries sizes, a base name, a public repo id and the name of the maker.
 package modelsize
 
 import (
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inferometer/inferometer/client/internal/gguf"
 	"github.com/inferometer/inferometer/data/flags"
 )
 
@@ -40,6 +41,35 @@ type Size struct {
 	EngramBytes int64
 	FileName    string // base name of the (first) model file; "" for a folder
 	HFRepo      string // set when the engine loaded the file from the Hugging Face cache
+	Maker       string // who quantized it, as the file's own metadata says (maker.FromGGUF)
+
+	files *[]string // the GGUF files of the model in order; nil for other formats
+}
+
+// fingerprintTimeout is generous: 64 short reads and a header take about a second on a slow disk.
+const fingerprintTimeout = 15 * time.Second
+
+// Fingerprint returns the fast fingerprint of the measured files (gguf.Fingerprint), "" when they are no GGUF or cannot be read in time.
+func (s Size) Fingerprint(ctx context.Context) string {
+	if s.files == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, fingerprintTimeout)
+	defer cancel()
+	done := make(chan string, 1)
+	go func() { // as in Find: a blocked read is left behind
+		fp, err := gguf.Fingerprint(ctx, *s.files)
+		if err != nil {
+			fp = ""
+		}
+		done <- fp
+	}()
+	select {
+	case fp := <-done:
+		return fp
+	case <-ctx.Done():
+		return ""
+	}
 }
 
 // Find measures the model described by q. ok is false when its files cannot be found or not be measured exactly.

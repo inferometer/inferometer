@@ -100,50 +100,63 @@ func ReadFile(path string) (*schema.GGUFInfo, *Metadata, error) {
 // ReadInfo parses a GGUF v2/v3 (little-endian) header from r. Only the header
 // region is read; tensor data never is.
 func ReadInfo(r io.ReaderAt, size int64) (*schema.GGUFInfo, *Metadata, error) {
-	rd := &reader{ra: r, size: size}
-	b, err := rd.peek(4)
+	m, err := readHeader(r, size)
 	if err != nil {
 		return nil, nil, err
 	}
+	info, err := m.build()
+	if err != nil {
+		return nil, nil, err
+	}
+	FillKV(info, m)
+	return info, m, nil
+}
+
+func readHeader(r io.ReaderAt, size int64) (*Metadata, error) {
+	rd := &reader{ra: r, size: size}
+	b, err := rd.peek(4)
+	if err != nil {
+		return nil, err
+	}
 	if string(b) != "GGUF" {
-		return nil, nil, bad("bad magic %q", b)
+		return nil, bad("bad magic %q", b)
 	}
 	rd.pos = 4
 	ver, err := rd.u32()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if ver != 2 && ver != 3 {
 		// v1 used 32-bit counts; a byte-swapped version means big-endian.
-		return nil, nil, bad("unsupported GGUF version %d (only v2/v3 little-endian)", ver)
+		return nil, bad("unsupported GGUF version %d (only v2/v3 little-endian)", ver)
 	}
 	nT, err := rd.u64()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	nKV, err := rd.u64()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if nT > maxTensorCount || nKV > maxKVCount {
-		return nil, nil, bad("implausible counts: %d tensors, %d kv", nT, nKV)
+		return nil, bad("implausible counts: %d tensors, %d kv", nT, nKV)
 	}
 	if uint64(size) < 24+nKV*12+nT*24 {
-		return nil, nil, bad("file too small for declared counts")
+		return nil, bad("file too small for declared counts")
 	}
 	m := &Metadata{Version: int(ver), KV: make(map[string]any, nKV)}
 	for i := uint64(0); i < nKV; i++ {
 		key, err := rd.str(true, maxNameLen)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		t, err := rd.u32()
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		v, err := rd.value(t, 0)
 		if err != nil {
-			return nil, nil, fmt.Errorf("key %q: %w", key, err)
+			return nil, fmt.Errorf("key %q: %w", key, err)
 		}
 		m.KV[key] = v
 	}
@@ -153,7 +166,7 @@ func ReadInfo(r io.ReaderAt, size int64) (*schema.GGUFInfo, *Metadata, error) {
 	for i := uint64(0); i < nT; i++ {
 		ti, err := readTensor(rd)
 		if err != nil {
-			return nil, nil, fmt.Errorf("tensor %d: %w", i, err)
+			return nil, fmt.Errorf("tensor %d: %w", i, err)
 		}
 		m.Tensors = append(m.Tensors, ti)
 	}
@@ -169,12 +182,7 @@ func ReadInfo(r io.ReaderAt, size int64) (*schema.GGUFInfo, *Metadata, error) {
 		rd.pos = size
 	}
 	m.DataOffset = rd.pos
-	info, err := m.build()
-	if err != nil {
-		return nil, nil, err
-	}
-	FillKV(info, m)
-	return info, m, nil
+	return m, nil
 }
 
 func readTensor(rd *reader) (TensorInfo, error) {

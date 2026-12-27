@@ -175,7 +175,8 @@ func runPelican(parent context.Context, in *bufio.Reader, w io.Writer, o pelican
 		if format == "" {
 			format = "gguf"
 		}
-		model.UserConfirmed = &schema.ModelIdentity{BaseModel: o.baseModel, Quant: o.quant, Format: format, Quantizer: o.quantizer}
+		model.UserConfirmed = &schema.ModelIdentity{BaseModel: o.baseModel, Quant: o.quant, Format: format}
+		setMaker(model.UserConfirmed, o.quantizer, "", "")
 	}
 	if o.ramOffload {
 		if eng.Flags == nil {

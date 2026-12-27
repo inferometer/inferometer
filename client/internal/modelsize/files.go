@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/inferometer/inferometer/client/internal/gguf"
+	"github.com/inferometer/inferometer/client/internal/maker"
 )
 
 var (
@@ -134,10 +135,13 @@ func measureGGUF(path string, table *tableFile) (Size, error) {
 	tensors, declared := 0, int64(0)
 	hasEngram, missing := false, false
 	var metas []*gguf.Metadata
+	var files []string // as the engine loaded them: with the separate table in the place of the model's own
+	placed := false
 	for i, p := range parts {
 		_, m, err := gguf.ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) && i > 0 && table != nil {
 			missing = true // fine only if the separate table is all that this part held; checked below
+			files, placed = append(files, table.path), true
 			continue
 		}
 		if errors.Is(err, os.ErrNotExist) && i > 0 {
@@ -160,8 +164,15 @@ func measureGGUF(path string, table *tableFile) (Size, error) {
 				return Size{}, errPartial // a part that was renamed: the others cannot be found
 			}
 		}
+		if table != nil && m.TableOnly() {
+			p, placed = table.path, true
+		}
+		files = append(files, p)
 		tensors += len(m.Tensors)
 		metas = append(metas, m)
+	}
+	if table != nil && !placed {
+		files = append(files, table.path)
 	}
 	hasTable := false
 	for _, m := range metas {
@@ -192,7 +203,7 @@ func measureGGUF(path string, table *tableFile) (Size, error) {
 	case missing && declared == 0:
 		return Size{}, errPartial
 	}
-	return Size{WeightBytes: weights, EngramBytes: engram, FileName: fileName(parts[0])}, nil
+	return Size{WeightBytes: weights, EngramBytes: engram, FileName: fileName(parts[0]), Maker: maker.FromGGUF(metas[0].KV), files: &files}, nil
 }
 
 // blobRE matches the content-addressed names of the Ollama and Hugging Face stores, which name no model.

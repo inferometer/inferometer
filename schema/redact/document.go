@@ -71,6 +71,7 @@ var fieldClasses = map[string]class{
 	"microbench.gpu_micro_source": classToken,
 	"engine.commit":               classToken, "engine.release_date": classToken, "engine.backend": classToken,
 	"engine.backend_source": classToken, "engine.logprob_semantics": classToken,
+	"model.evidence.file_fingerprint": classToken, "model.user_confirmed.quantizer_source": classToken,
 	"model.evidence.file_sha256": classToken, "model.evidence.ollama_digest": classToken,
 	"model.evidence.size.source": classToken,
 	"perf.test":                  classToken, "perf.timing_source": classToken, "perf.skipped": classToken, "perf.repeatability": classToken,

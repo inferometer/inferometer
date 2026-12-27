@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/inferometer/inferometer/client/internal/gguf"
 )
 
 type tensor struct {
@@ -284,6 +286,7 @@ func TestMeasure(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			path, tab, want := c.build(t, t.TempDir())
 			got, err := Measure(path, tab)
+			got.files = nil // see TestFingerprint
 			if (err != nil) != c.fails || got != want {
 				t.Fatalf("got %+v, %v; want %+v, fails=%v", got, err, want, c.fails)
 			}
@@ -343,6 +346,7 @@ func TestFindSources(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := Find(context.Background(), c.q)
+			got.files = nil
 			if got != c.want || ok != (c.want.WeightBytes > 0) {
 				t.Fatalf("got %+v, %v; want %+v", got, ok, c.want)
 			}
@@ -358,4 +362,52 @@ func TestFindStopsWithTheContext(t *testing.T) {
 	cancel()
 	// Either outcome is right here; it must return.
 	Find(ctx, Request{EnginePath: t.TempDir()})
+}
+
+// The fingerprint covers every part, and the table that the engine was given in place of the model's own.
+func TestFingerprint(t *testing.T) {
+	d := t.TempDir()
+	w, tab := tensor{"blk.0.ffn_up.weight", 500}, tensor{"per_layer_token_embd.weight", 700}
+	first := write(t, d, "m-00001-of-00002.gguf", ggufFile(with(engram, "general.quantized_by", "Unsloth", "split.count", 2, "split.tensors.count", 2), w))
+	second := write(t, d, "m-00002-of-00002.gguf", ggufFile(nil, tab))
+	table := write(t, d, "table.gguf", ggufFile(nil, tensor{tab.name, 900}))
+	ctx := context.Background()
+	find := func(q Request) string {
+		t.Helper()
+		s, ok := Find(ctx, q)
+		if !ok || s.Maker != "Unsloth" {
+			t.Fatalf("%+v, %v", s, ok)
+		}
+		return s.Fingerprint(ctx)
+	}
+	files := func(paths ...string) string {
+		t.Helper()
+		fp, err := gguf.Fingerprint(ctx, paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fp
+	}
+	whole := files(first, second)
+	if got := find(Request{EnginePath: first}); got != whole {
+		t.Errorf("both parts: %s", got)
+	}
+	if got := find(Request{Cmdline: "x --native " + first + " --ple-gguf " + second}); got != whole {
+		t.Errorf("the second part named on its own: %s", got)
+	}
+	if got := find(Request{Cmdline: "x --native " + first + " --ple-gguf " + table}); got != files(first, table) {
+		t.Errorf("another table: %s", got)
+	}
+	if err := os.Remove(second); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(Request{Cmdline: "x --native " + first + " --ple-gguf " + table}); got != files(first, table) {
+		t.Errorf("another table, and the model's own is not there: %s", got)
+	}
+	if s, ok := Find(ctx, Request{EnginePath: first}); ok || s.Fingerprint(ctx) != "" {
+		t.Errorf("a missing part: %+v", s)
+	}
+	if s, ok := Find(ctx, Request{EnginePath: write(t, d, "m.strata", strataFile(0, 0, 500))}); !ok || s.Fingerprint(ctx) != "" || s.Maker != "" {
+		t.Errorf("no GGUF: %+v, %v", s, ok)
+	}
 }

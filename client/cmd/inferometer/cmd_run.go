@@ -528,6 +528,16 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 			engineName = eng.Name
 		}
 	}
+	// Before the questions, so that the file's own metadata can answer one of them, and before the engine is measured: reading headers takes
+	// milliseconds, but not during a test.
+	var size measuredSize
+	lookForModel := func() {
+		size = findModelSize(ctx, local, a, modelsize.Request{Launched: o.launchedModel, Cmdline: engineCmd, Engine: engineName,
+			Cwd: cmdCwd, HFRepo: engineReportedRepo(doc, mod)})
+	}
+	lookForModel()
+	setMaker(&id, o.quantizer, size.Maker, engineReportedMaker(doc, mod))
+	askedCmd, askedEngine, askedMaker := engineCmd, engineName, id.Quantizer
 	// The confirmation step is never skipped because benchinfo exists: the user still sees and
 	// can correct the detected values. nameDefault distinguishes the heuristic default from a
 	// value the user actually typed, so a user edit keeps priority over benchinfo later.
@@ -543,11 +553,22 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		id.Quantizer = ask(in, w, "  quantizer", id.Quantizer)
 		engineCmd = ask(in, w, "  engine launch command (optional)", engineCmd)
 	}
-	// Before the command loses its paths, and before the engine is measured: reading headers takes milliseconds, but not
-	// during a test.
-	size := findModelSize(ctx, local, a, modelsize.Request{Launched: o.launchedModel, Cmdline: engineCmd, Engine: engineName,
-		Cwd: cmdCwd, HFRepo: engineReportedRepo(doc, mod)})
+	if id.Quantizer != askedMaker {
+		id.QuantizerSource = schema.MakerUser
+	}
+	if engineCmd != askedCmd || engineName != askedEngine { // while the command still has its paths
+		if lookForModel(); id.Quantizer == "" {
+			setMaker(&id, "", size.Maker, "")
+		}
+	}
 	size.print(w)
+	fingerprint := size.Fingerprint(ctx)
+	if fingerprint != "" {
+		fmt.Fprintf(w, "Model file fingerprint: %s\n", fingerprint)
+	}
+	if id.QuantizerSource == schema.MakerFile || id.QuantizerSource == schema.MakerEngine {
+		fmt.Fprintf(w, "Quantizer: %s (%s)\n", id.Quantizer, upload.MakerSource(id.QuantizerSource))
+	}
 	cacheRepo := size.takeCacheRepo(engineCmd, mod)
 	engineCmd = sanitizeCmd(engineCmd)
 	backend, backendSource := pickBackend(o.engineBackend, eng.Backend, libsBackend, procinfo.BackendFromCmd(engineCmd))
@@ -660,6 +681,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		attachTelemetry(run, teleStop())
 	}
 	size.apply(&run.Model.Evidence)
+	run.Model.Evidence.FileFingerprint = fingerprint
 	benchinfo.RecordSize(doc, &run.Model.Evidence)
 	// A sampler that never got a GPU reading records why (e.g. WSL2 with no sysfs card and no AMD
 	// tool), so the site can explain the empty GPU columns instead of saying "no signal".

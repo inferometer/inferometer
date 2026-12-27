@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/inferometer/inferometer/client/internal/gguf"
+	"github.com/inferometer/inferometer/client/internal/maker"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -157,6 +158,9 @@ func (a *ollama) Probe(ctx context.Context) (engineInfo, modelInfo, error) {
 	}
 	if d := str(show.Details, "digest"); d != "" {
 		mi.Evidence.OllamaDigest = d
+	}
+	if s := maker.FromGGUF(show.ModelInfo); s != "" {
+		raw["quantized_by"] = s
 	}
 	arch := str(show.ModelInfo, "general.architecture")
 	g := &schema.GGUFInfo{Architecture: arch, Name: str(show.ModelInfo, "general.name"), FileType: str(show.Details, "quantization_level"), SizeLabel: str(show.Details, "parameter_size")}
