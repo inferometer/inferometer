@@ -64,6 +64,7 @@ Fields: `engine_name, version, commit, backend, n_ctx, slots, spec_decoding, mod
     chat_prefix: /v1          # {prefix}/chat/completions, {prefix}/completions
     raw_completions: true     # false: raw prompts are sent as one user chat turn
     tokenize: {path: /tokenize, body: {content: "$text", add_special: false}, count_paths: [tokens]}
+    apply_template: /apply-template   # optional: POST {messages, chat_template_kwargs} -> {prompt}; needs raw_completions
 ```
 Tokenize body is a template (`$text`, `$model`; a key with an empty variable is dropped). `count_paths`: first path that is a
 number > 0 or an array (its length).

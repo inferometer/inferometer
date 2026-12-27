@@ -11,7 +11,6 @@ import (
 	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/checks"
-	"github.com/inferometer/inferometer/suite/tasks"
 	"github.com/inferometer/inferometer/suite/textspeed"
 )
 
@@ -266,7 +265,7 @@ func CheckLines(run *schema.Run) []string {
 	return out
 }
 
-// TextSpeedLines summarizes the decode speed by kind of text: the fixed test, then the task replies.
+// TextSpeedLines summarizes the decode speed by kind of text: the fixed test, then the long tasks.
 func TextSpeedLines(run *schema.Run) []string {
 	parts := map[string][]string{}
 	for _, r := range textspeed.Summary(run) {
@@ -289,44 +288,32 @@ func TextSpeedLines(run *schema.Run) []string {
 	return out
 }
 
-// TaskLines summarizes the suite 1.3 task-suite fields that are uploaded: harness errors, replies whose answer
-// stayed in the reasoning field, the control-token list and the chat-template check matrix.
+// TaskLines summarizes the questions of a run: the quick questions, the long tasks and the chat-template checks.
 func TaskLines(run *schema.Run) []string {
-	if run.Tasks == nil {
+	if run.Tasks == nil && run.LongTasks == nil {
 		return nil
 	}
+	t := run.Tasks
+	if t == nil {
+		t = &schema.Tasks{}
+	}
 	var out []string
-	var n, errs, air, unavailable, truncated int
-	for _, s := range run.Tasks.Summary {
-		n += s.N
-		errs += s.Errors
-		air += s.AnswerInReasoning
-		unavailable += s.Unavailable
-		truncated += s.Truncated
-	}
-	if n+errs > 0 {
-		out = append(out, fmt.Sprintf("%d items scored, %d harness errors excluded from accuracy, %d answers graded from the reasoning field", n, errs-unavailable, air))
-	}
-	if unavailable > 0 {
-		out = append(out, fmt.Sprintf("%d items did not fit the served context", unavailable))
-	}
-	if truncated > 0 {
-		out = append(out, fmt.Sprintf("%d replies hit the token limit before an answer (scored as they are)", truncated))
-	}
 	if major, _ := taskgrade.Version(run.SuiteVersion); major >= 2 {
-		var rs []tasks.Result
-		for fam, s := range run.Tasks.Summary {
-			rs = append(rs, tasks.Result{Family: fam, Correct: s.Correct, Total: s.N})
+		out = taskgrade.QuickLines(t)
+	} else {
+		n, errs := 0, 0
+		for _, s := range t.Summary {
+			n, errs = n+s.N, errs+s.Errors
 		}
-		if gap := tasks.CoverageGap(major, rs); gap != "" {
-			out = append(out, "incomplete task suite, no score will be published: "+gap)
+		if n+errs > 0 {
+			out = append(out, fmt.Sprintf("%d items scored, %d harness errors excluded from accuracy", n, errs))
 		}
 	}
-	if k := len(run.Tasks.ForbiddenTokens); k > 0 {
-		out = append(out, fmt.Sprintf("%d chat-template control tokens checked for leaks in every reply (list uploaded)", k))
+	if run.LongTasks != nil {
+		out = append(out, taskgrade.LongLines(run.LongTasks)...)
 	}
 	var parts []string
-	for _, c := range run.Tasks.TemplateChecks {
+	for _, c := range t.TemplateChecks {
 		if c.N == 0 {
 			parts = append(parts, c.Structure+" skipped")
 			continue

@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/longtasks"
 	"github.com/inferometer/inferometer/suite/tasks"
 )
 
@@ -35,8 +37,16 @@ type Config struct {
 	ZeroDrafts  bool // send draft counts of 0 when nothing was drafted (Strata) instead of none (llama.cpp)
 	Buffer      bool // hold the whole reply back and send it at the end
 
-	Reply func(kind, prompt string, limit int) string // nil = DefaultReply
+	// Reply writes every reply.
+	Reply func(kind, prompt string, limit int) string // nil = the right reply to a question of the suite, else filler
 	Think int                                         // tokens of reasoning before every reply
+	// Opens serves /apply-template. A raw prompt that ends with an opened reply is then answered without the reasoning.
+	Opens bool
+	// Stubborn: it thinks even then.
+	Stubborn bool
+	// Fail is asked for every generation, numbered from 1. An HTTP status other than 0 is sent instead of a reply; 200 breaks the reply
+	// off in the middle.
+	Fail func(n int) int
 }
 
 // Truth is what the engine really did for one request.
@@ -54,24 +64,49 @@ type Engine struct {
 	cfg   Config
 	slots chan struct{}
 
-	mu      sync.Mutex
-	active  int
-	done    []Truth
-	answers map[string]string
+	mu     sync.Mutex
+	active int
+	asked  int
+	done   []Truth
+	right  map[string]known // by the text of a question
 }
+
+// known is a question of the suite with a right reply.
+type known struct{ kind, reply string }
 
 func New(cfg Config) *Engine {
 	cfg.Slots = max(1, cfg.Slots)
 	if cfg.NCtx == 0 {
 		cfg.NCtx = 32768
 	}
-	e := &Engine{cfg: cfg, slots: make(chan struct{}, cfg.Slots), answers: map[string]string{}}
-	for _, f := range tasks.Names(2) {
-		for _, it := range tasks.Items(2, f, tasks.FixedPerFamily) {
-			e.answers[it.Prompt] = it.Answer
+	e := &Engine{cfg: cfg, slots: make(chan struct{}, cfg.Slots), right: map[string]known{}}
+	for _, it := range tasks.QuickItems() {
+		e.right[it.Prompt] = known{schema.TextProse, tasks.QuickReply(it)}
+	}
+	for _, id := range longtasks.IDs {
+		kind := schema.TextCode
+		if id == longtasks.Boxes {
+			kind = schema.TextJSON // lists of numbers: as easy to guess as JSON
+		}
+		for round := range longtasks.Rounds(id) {
+			if id == longtasks.Cheaper && round%2 == 1 {
+				continue // the second try has the question of the first one in front of it
+			}
+			ms := longtasks.Messages(id, round, "")
+			e.right[ms[len(ms)-1].Content] = known{kind, longtasks.Reference(id, round)}
 		}
 	}
 	return e
+}
+
+// lookup finds the question that a conversation ends with. A second try at a question follows the first reply.
+func (e *Engine) lookup(users []string) (known, bool) {
+	for i := len(users) - 1; i >= 0 && i >= len(users)-2; i-- {
+		if k, ok := e.right[users[i]]; ok {
+			return k, true
+		}
+	}
+	return known{}, false
 }
 
 // Served returns what the engine did for every generation so far, in the order they ended.
@@ -92,25 +127,10 @@ func KindOf(prompt string) string {
 	return schema.TextProse
 }
 
-// DefaultReply writes filler of a length that depends on the prompt and ends with the right answer when the prompt is a
-// task of the suite.
-func (e *Engine) DefaultReply(kind, prompt string, limit int) string {
-	h := fnv.New64a()
-	h.Write([]byte(prompt))
-	tokens := 40 + int(h.Sum64()%360)
-	filler := "The next step follows from the one before it. "
-	answer, isTask := e.answers[prompt]
-	switch {
-	case !isTask:
-		tokens = limit + 50
-	case kind == schema.TextJSON:
-		return answer
-	}
-	s := strings.Repeat(filler, 1+tokens*4/len(filler))[:tokens*4]
-	if isTask {
-		s += "\n\nFinal answer: " + answer + "\n"
-	}
-	return s
+// filler is text of any length.
+func filler(tokens int) string {
+	const s = "The next step follows from the one before it. "
+	return strings.Repeat(s, 1+tokens*4/len(s))[:tokens*4]
 }
 
 func split(s string, n int) []string {
@@ -146,6 +166,18 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Content string }
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		writeJSON(w, map[string]any{"tokens": make([]int, len(split(body.Content, 4)))})
+	case "/apply-template":
+		if !e.cfg.Opens {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct{ Messages []adapters.Message }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var sb strings.Builder
+		for _, m := range body.Messages {
+			sb.WriteString("<|" + m.Role + "|>" + m.Content + "<|end|>")
+		}
+		writeJSON(w, map[string]string{"prompt": sb.String()})
 	case "/v1/completions", "/v1/chat/completions":
 		e.generate(w, r, strings.Contains(r.URL.Path, "chat"))
 	default:
@@ -155,8 +187,11 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	var req struct {
-		Prompt    string
-		Messages  []struct{ Content any }
+		Prompt   string
+		Messages []struct {
+			Role    string
+			Content any
+		}
 		MaxTokens int  `json:"max_tokens"`
 		IgnoreEOS bool `json:"ignore_eos"`
 	}
@@ -164,22 +199,57 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	prompt := req.Prompt
-	if chat && len(req.Messages) > 0 {
-		prompt, _ = req.Messages[len(req.Messages)-1].Content.(string)
+	e.mu.Lock()
+	e.asked++
+	number := e.asked
+	e.mu.Unlock()
+	status := 0
+	if e.cfg.Fail != nil {
+		status = e.cfg.Fail(number)
 	}
-	kind := KindOf(prompt)
-	if !chat {
-		kind = schema.TextProse // the speed tests continue book text
+	if status != 0 && status != http.StatusOK {
+		http.Error(w, `{"error":{"message":"the fake engine fails on purpose"}}`, status)
+		return
+	}
+	prompt, think := req.Prompt, e.cfg.Think
+	var users []string
+	if chat {
+		for _, m := range req.Messages {
+			if text, _ := m.Content.(string); m.Role != "assistant" {
+				users = append(users, text)
+			}
+		}
+	} else if strings.HasSuffix(prompt, "<|assistant|>") { // from /apply-template
+		for _, part := range strings.Split(prompt, "<|end|>") {
+			if text, ok := strings.CutPrefix(part, "<|user|>"); ok {
+				users = append(users, text)
+			}
+		}
+		if !e.cfg.Stubborn {
+			think = 0
+		}
+	}
+	if len(users) > 0 {
+		prompt = users[len(users)-1]
 	}
 	limit := max(1, req.MaxTokens)
-	reply := e.DefaultReply
-	if e.cfg.Reply != nil {
-		reply = e.cfg.Reply
+	q, isKnown := e.lookup(users)
+	kind := q.kind
+	switch {
+	case len(users) == 0:
+		kind = schema.TextProse // the speed tests continue book text
+	case !isKnown:
+		kind = KindOf(prompt)
 	}
-	text := reply(kind, prompt, limit)
+	text := q.reply
+	switch {
+	case e.cfg.Reply != nil:
+		text = e.cfg.Reply(kind, prompt, limit)
+	case !isKnown:
+		text = filler(limit + 50)
+	}
 	pieces := split(text, 4)
-	for i := 0; i < e.cfg.Think; i++ {
+	for i := 0; i < think; i++ {
 		pieces = append([]string{"hmm "}, pieces...)
 	}
 	for req.IgnoreEOS && len(pieces) < limit {
@@ -201,7 +271,7 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl := w.(http.Flusher)
 	field := func(i int) string {
-		if i < e.cfg.Think {
+		if i < think {
 			return "reasoning_content"
 		}
 		return "content"
@@ -228,6 +298,10 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		fmt.Fprintf(w, "data: %s\n\n", b)
 	}
 
+	breakAt := len(pieces) + 1
+	if status == http.StatusOK {
+		breakAt = len(pieces) / 2
+	}
 	next := time.Now().Add(e.cfg.Prefill)
 	var firstAt, lastAt time.Time
 	pos, offered, accepted, steps, after, together := 0, 0, 0, 0, 0, 1
@@ -251,7 +325,7 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		if lastAt = time.Now(); first {
 			firstAt = lastAt
 		}
-		if r.Context().Err() != nil {
+		if r.Context().Err() != nil || pos >= breakAt {
 			return
 		}
 		to := min(len(pieces), pos+n)
@@ -298,7 +372,6 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	send(0, 0, last)
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	fl.Flush()
-
 }
 
 func (e *Engine) count(d int) {

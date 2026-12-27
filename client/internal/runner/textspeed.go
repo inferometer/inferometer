@@ -105,7 +105,7 @@ func (TextSpeedPhase) Run(ctx context.Context, e *Env) error {
 	return e.measureTexts(ctx)
 }
 
-// SuspectPhase (P7b) looks at the task answers of an engine that is not known to draft. When some kinds of text were clearly
+// SuspectPhase (P7b) looks at the long tasks' replies of an engine that is not known to draft. When some kinds of text were clearly
 // faster than others, it runs the fixed test, unless P3c did, and records a suspicion if that agrees. The run is never
 // counted as drafting because of its speed.
 type SuspectPhase struct{}
@@ -119,7 +119,7 @@ func (SuspectPhase) Run(ctx context.Context, e *Env) error {
 	if a := e.Drafting(); a.On() || a.By == schema.DraftingByEngine || a.By == schema.DraftingByCounts {
 		return nil // settled by the engine itself; a command can leave out a config file or an environment variable
 	}
-	tasks, ok := textspeed.TaskGap(textspeed.Summary(e.Run))
+	tasks, ok := textspeed.TaskGap(e.Run)
 	if !ok {
 		return nil
 	}

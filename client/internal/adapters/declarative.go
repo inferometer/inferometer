@@ -8,6 +8,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -631,6 +632,33 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 		}
 	}
 	return res, err
+}
+
+// replyMark stands for the reply while the chat template is applied.
+const replyMark = "REPLY-STARTS-HERE"
+
+func (a *declarative) CanOpenReply() bool { return a.api.Endpoints.ApplyTemplate != "" }
+
+// OpenReply has the engine write the conversation with a finished reply and one more turn, and cuts the text where the reply's own words
+// begin. So the template itself says how a reply without thinking starts, for any model.
+func (a *declarative) OpenReply(ctx context.Context, messages []Message, effort string) (string, error) {
+	messages = append(slices.Clone(messages), Message{Role: "assistant", Content: replyMark}, Message{Role: "user", Content: "Thank you."})
+	render := func(kwargs map[string]any) (string, error) {
+		var out struct{ Prompt string }
+		if err := a.postJSON(ctx, a.api.Endpoints.ApplyTemplate, map[string]any{"messages": messages, "chat_template_kwargs": kwargs}, &out); err != nil {
+			return "", err
+		}
+		prompt, _, found := strings.Cut(out.Prompt, replyMark)
+		if !found {
+			return "", errors.New("the chat template does not show the reply")
+		}
+		return prompt, nil
+	}
+	prompt, err := render(map[string]any{"enable_thinking": false, "reasoning_effort": effort})
+	if err != nil && ctx.Err() == nil { // some templates refuse a word they do not know
+		prompt, err = render(map[string]any{"enable_thinking": false})
+	}
+	return prompt, err
 }
 
 // applyKnobs merges the profile's request templates for the features the request asks for.

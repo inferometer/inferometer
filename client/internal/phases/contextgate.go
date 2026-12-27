@@ -3,9 +3,6 @@ package phases
 import (
 	"context"
 	"sync"
-	"time"
-
-	"github.com/inferometer/inferometer/client/internal/adapters"
 )
 
 // contextGate limits the requests in flight by slot count and by context tokens. An engine may share one context
@@ -59,23 +56,5 @@ func (g *contextGate) acquire(ctx context.Context, need int) (release func(), er
 	}
 }
 
-const (
-	// templateTokens is room for the chat template around a prompt.
-	templateTokens = 64
-	// countLongPrompt is the estimated size from which a prompt is counted with the engine's tokenizer.
-	countLongPrompt = 1024
-)
-
-// promptTokens estimates the size of a prompt: the engine's tokenizer for a long one if it has one, else chars/4,
-// which is on the high side for the suite's word-like text.
-func promptTokens(ctx context.Context, ad adapters.Adapter, prompt string) int {
-	est := len(prompt) / 4
-	if est >= countLongPrompt && ad.Capabilities().Tokenize {
-		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if n, ok, err := ad.Tokenize(tctx, prompt); err == nil && ok && n > 0 {
-			est = n
-		}
-	}
-	return est + templateTokens
-}
+// templateTokens is room for the start and the end that a chat template puts around a conversation.
+const templateTokens = 64

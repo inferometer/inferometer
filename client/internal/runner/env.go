@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -107,6 +108,33 @@ func (e *Env) initCachePolicy() {
 			e.Run.CacheBuster = cacheBusterNonce
 		}
 	})
+}
+
+func (e *Env) replyOpener() adapters.ReplyOpener {
+	engine := e.engine
+	if engine == nil {
+		engine = e.Adapter
+	}
+	if o, ok := engine.(adapters.ReplyOpener); ok && o.CanOpenReply() {
+		return o
+	}
+	return nil
+}
+
+// CanOpenReply reports whether OpenReply works with this engine.
+func (e *Env) CanOpenReply() bool { return e.replyOpener() != nil }
+
+// OpenReply returns the raw prompt that asks messages with thinking off and the reply already opened (adapters.ReplyOpener).
+func (e *Env) OpenReply(ctx context.Context, messages []adapters.Message) (string, error) {
+	o := e.replyOpener()
+	if o == nil {
+		return "", errors.New("this engine cannot apply its chat template on request")
+	}
+	effort := adapters.ThinkingEffortForModel(e.Run.Model)
+	if effort == "" {
+		effort = "none"
+	}
+	return o.OpenReply(ctx, messages, effort)
 }
 
 // CurrentPhase is the id of the running phase.

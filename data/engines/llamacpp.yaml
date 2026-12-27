@@ -183,6 +183,7 @@ api:
   endpoints:
     chat_prefix: /v1
     raw_completions: true
+    apply_template: /apply-template
     tokenize:
       path: /tokenize
       body: {content: "$text", add_special: false}

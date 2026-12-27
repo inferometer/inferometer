@@ -6,47 +6,43 @@ import (
 	"testing"
 
 	"github.com/inferometer/inferometer/schema"
+	"github.com/inferometer/inferometer/suite/longtasks"
 	"github.com/inferometer/inferometer/suite/tasks"
 )
 
-// In the public runs 175 of 21,425 items were right for the client and wrong for the server: 169 because the client
-// graded the whole reply and uploaded 2,048 bytes of it, 6 because the old scrubber changed the text after grading. This
-// builds such replies for every family and checks that both sides agree on the uploaded document.
-func TestUploadedTaskGradesMatchTheServer(t *testing.T) {
-	noise := []string{
-		"",
-		strings.Repeat("Step: a = a // 2, so we look at x // 3 again.\n", 120), // over 2,048 bytes, and "//"
-		`We get \(\frac{a}{b}\) and /etc/passwd in /home/alice/models/x.gguf for alice at http://192.168.1.9:8080/v1` + "\n",
-		strings.Repeat("long ", 4000) + "sk-test-123 ", // over the 16,384-byte cap, with a secret
-	}
+// The scrubber can change a reply after it was graded. The client's grades must be those of the uploaded text, which the server grades again.
+func TestUploadedGradesMatchTheServer(t *testing.T) {
 	run := goldenRun(t)
 	run.SuiteVersion = schema.SuiteVersion
-	run.Tasks = &schema.Tasks{ForbiddenTokens: []string{"<|im_end|>", "alice", "answer"}}
-	want := 0
-	for _, fam := range tasks.Names(2) {
-		for _, it := range tasks.Items(2, fam, tasks.FixedPerFamily) {
-			ti := schema.TaskItem{Family: fam, Index: it.Index, Difficulty: it.Difficulty}
-			switch {
-			case fam == "constraints" || fam == "minutes": // no answer line: the whole reply counts
-				ti.Output = tasks.Reference(it)
-				want++
-			case it.Index%5 == 4:
-				ti.Output = noise[it.Index%len(noise)] + "Final answer: nope"
-			case it.Index%2 == 0:
-				ti.Output = noise[it.Index%len(noise)] + "Final answer: " + it.Answer
-				want++
-			default: // TeX around the value
-				ti.Output = noise[it.Index%len(noise)] + "Final answer: " + it.Answer
-				if fam == "arith_word" {
-					ti.Output = noise[it.Index%len(noise)] + `Final answer: \(` + it.Answer + `\)`
-				}
-				want++
-			}
-			ti.Output, _ = schema.CapTaskOutput(run.SuiteVersion, ti.Output)
-			run.Tasks.Items = append(run.Tasks.Items, ti)
+	run.Tasks = &schema.Tasks{Way: schema.WayChat}
+	for i, it := range tasks.QuickItems() {
+		ti := schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty, Output: tasks.QuickReply(it), ClientCorrect: true}
+		switch i % 5 {
+		case 1:
+			ti.Output = "/home/alice/models/x.gguf"
+		case 2:
+			ti.Output = "sk-test-123 " + ti.Output // the secret was the reason why it is wrong
+		case 3:
+			ti.Truncated = true
 		}
+		run.Tasks.Items = append(run.Tasks.Items, ti)
 	}
-	out, _, err := Scrub(run, ScrubOptions{Username: "alice", Hostname: "rowing", HomeDir: "/home/alice", Secrets: []string{"sk-test-123"}}) // both are also puzzle words
+	run.LongTasks = &schema.LongTasks{Way: schema.WayChat}
+	for _, id := range longtasks.IDs {
+		task := schema.LongTask{ID: id}
+		for round := range longtasks.Rounds(id) {
+			reply := longtasks.Reference(id, round)
+			switch round {
+			case 1:
+				reply = strings.Repeat("k3y! ", 3200) + reply // over the limit when the secret is replaced
+			case 2:
+				reply = "alice at http://192.168.1.9:8080/v1"
+			}
+			task.Rounds = append(task.Rounds, schema.LongRound{Reply: reply, GenTokens: 1})
+		}
+		run.LongTasks.Tasks = append(run.LongTasks.Tasks, task)
+	}
+	out, _, err := Scrub(run, ScrubOptions{Username: "alice", Hostname: "rowing", HomeDir: "/home/alice", Secrets: []string{"sk-test-123", "k3y!"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,31 +50,44 @@ func TestUploadedTaskGradesMatchTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(string(doc), "sk-test-123") {
+		t.Error("the secret is still there")
+	}
 	var got schema.Run
 	if err := json.Unmarshal(doc, &got); err != nil {
 		t.Fatal(err)
 	}
-	server, client := 0, 0
+	right := 0
 	for _, ti := range got.Tasks.Items {
 		it, _ := tasks.ItemAt(2, ti.Family, ti.Index)
-		ok, _ := tasks.GradeReply(2, 0, it, ti.Output, got.Tasks.ForbiddenTokens)
-		if ok != ti.ClientCorrect {
-			t.Errorf("%s/%d: client %v, server %v", ti.Family, ti.Index, ti.ClientCorrect, ok)
+		ok, off := tasks.GradeQuick(it, ti.Output, ti.Truncated)
+		if ok != ti.ClientCorrect || off != ti.OffForm {
+			t.Errorf("%s/%d %q: client %v %v, server %v %v", ti.Family, ti.Index, ti.Output, ti.ClientCorrect, ti.OffForm, ok, off)
 		}
 		if ok {
-			server++
-		}
-		for _, leak := range []string{"/home/alice", "sk-test-123"} {
-			if strings.Contains(ti.Output, leak) {
-				t.Errorf("%s/%d still contains %s", ti.Family, ti.Index, leak)
-			}
+			right++
 		}
 	}
+	client := 0
 	for _, s := range got.Tasks.Summary {
 		client += s.Correct
 	}
-	if server != want || client != want {
-		t.Errorf("correct replies: %d built, %d for the server, %d in the summary", want, server, client)
+	if right < 240 || right > 360 || client != right {
+		t.Errorf("%d right for the server, %d in the summary", right, client)
+	}
+	scores := map[string]float64{}
+	for _, task := range got.LongTasks.Tasks {
+		var replies []longtasks.Reply
+		for _, r := range task.Rounds {
+			replies = append(replies, longtasks.Reply{Text: r.Reply, Missing: r.Error != ""})
+		}
+		s, ok := longtasks.Score(longtasks.Points(task.ID, replies))
+		if scores[task.ID] = s; !ok || task.ClientScore == nil || *task.ClientScore != s || s < 50 || s == 100 || !task.Rounds[1].Clipped {
+			t.Errorf("%s: client %v, server %v, clipped %v", task.ID, task.ClientScore, s, task.Rounds[1].Clipped)
+		}
+	}
+	if s, _ := longtasks.Total(scores); got.LongTasks.ClientScore == nil || *got.LongTasks.ClientScore != s {
+		t.Errorf("total: client %v, server %v", got.LongTasks.ClientScore, s)
 	}
 }
 

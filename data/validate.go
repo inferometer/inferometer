@@ -453,5 +453,8 @@ func validateAPI(a *API) []string {
 	if a.Endpoints.ChatPrefix != "" && !strings.HasPrefix(a.Endpoints.ChatPrefix, "/") {
 		bad("endpoints.chat_prefix must start with /")
 	}
+	if p := a.Endpoints.ApplyTemplate; p != "" && (!strings.HasPrefix(p, "/") || !a.Endpoints.RawCompletions) {
+		bad("endpoints.apply_template must start with / and needs raw_completions")
+	}
 	return errs
 }

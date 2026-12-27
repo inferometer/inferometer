@@ -253,6 +253,14 @@ type DraftingReporter interface {
 	ReportsDrafting(ctx context.Context) *bool
 }
 
+// ReplyOpener is optionally implemented by adapters whose engine can show the prompt that its chat template makes. A model that thinks
+// first whatever the request says can then be asked with its reply already opened: the prompt ends where the reply's text begins.
+type ReplyOpener interface {
+	CanOpenReply() bool
+	// OpenReply returns the raw prompt for messages, for GenRequest.Raw. effort is the template's word for no thinking.
+	OpenReply(ctx context.Context, messages []Message, effort string) (prompt string, err error)
+}
+
 // Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.
 type Factory func(baseURL, model string, hc *http.Client) Adapter
 

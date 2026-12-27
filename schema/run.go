@@ -1094,7 +1094,7 @@ type LongTasks struct {
 	Way   string     `json:"way,omitempty"` // chat | opened_reply | thinking
 	Tasks []LongTask `json:"tasks"`
 	// ClientScore is the mean of the three tasks, 0 to 100; null when one of them has no score. The server grades the replies itself.
-	ClientScore *float64 `json:"client_score"`
+	ClientScore *float64 `json:"client_score" jsonschema:"oneof_type=number;null"`
 	Retries     int      `json:"retries,omitempty"` // requests that were sent again after an error
 	Skipped     *string  `json:"skipped"`           // too_slow | ctx
 }
@@ -1103,7 +1103,7 @@ type LongTasks struct {
 type LongTask struct {
 	ID          string      `json:"id"` // faults | boxes | cheaper
 	Rounds      []LongRound `json:"rounds"`
-	ClientScore *float64    `json:"client_score"` // 0 to 100; null when more than one round is missing
+	ClientScore *float64    `json:"client_score" jsonschema:"oneof_type=number;null"` // 0 to 100; null when more than one round is missing
 }
 
 // Long task ids (LongTask.ID).

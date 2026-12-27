@@ -4,7 +4,6 @@ package textspeed
 
 import (
 	"github.com/inferometer/inferometer/schema"
-	"github.com/inferometer/inferometer/suite/tasks"
 )
 
 // GenTokens is the length of each reply. Every prompt asks for far more, so a model that follows it is cut off here
@@ -36,9 +35,9 @@ func Prompts() []Prompt {
 // Row is the decode speed of one kind of text in one run.
 type Row struct {
 	Source string `json:"source"` // SourceTest | SourceTasks
-	// Kind is a schema.Text* kind for the test, a task family for the task replies.
+	// Kind is a schema.Text* kind for the test, a long task (schema.Long*) for its replies.
 	Kind string `json:"kind"`
-	// TG is in tokens per second. For the task replies it is all their tokens over all their decode time.
+	// TG is in tokens per second. For a long task it is all its tokens over all their decode time.
 	TG        float64 `json:"tg"`
 	Replies   int     `json:"replies"`
 	GenTokens int     `json:"gen_tokens"`
@@ -50,38 +49,46 @@ type Row struct {
 const (
 	SourceTest  = "test"
 	SourceTasks = "tasks"
-	// MinReplies is the fewest timed replies of a task family that give it a speed.
+	// MinReplies is the fewest timed replies of a long task that give it a speed.
 	MinReplies = 5
 )
-
-// longPromptFamily has prompts of thousands of tokens, which slow decoding down whatever the text is.
-const longPromptFamily = "doc_qa"
 
 // SuspectRatio is how much faster one kind of text must be before drafting is suspected (BENCHMARK_SPEC §6.7 has the
 // measurements behind it).
 const SuspectRatio = 1.25
 
-// TaskGap returns the fastest and the slowest task family, among those timed with the same number of replies at once,
-// when they are at least SuspectRatio apart.
-func TaskGap(rows []Row) (schema.SpeedGap, bool) {
-	load, most := map[int]int{}, 0
-	for _, r := range rows {
-		if r.Source == SourceTasks {
-			if load[r.InFlight]++; load[r.InFlight] > load[most] || load[r.InFlight] == load[most] && r.InFlight < most {
-				most = r.InFlight
+// TaskGap returns the fastest and the slowest long task, among those with enough replies written under the same load, when they are at
+// least SuspectRatio apart. It takes the load with the most tasks, and the lower one of two.
+func TaskGap(run *schema.Run) (schema.SpeedGap, bool) {
+	rates := map[int]map[string]float64{} // by replies at once, then task
+	most := 0
+	for _, t := range longReplies(run) {
+		for load, replies := range t.byLoad {
+			if len(replies) < MinReplies {
+				continue
 			}
+			if rates[load] == nil {
+				rates[load] = map[string]float64{}
+			}
+			rates[load][t.id] = pool(t.id, replies).TG
+		}
+	}
+	for load, r := range rates {
+		if n := len(rates[most]); len(r) > n || len(r) == n && load < most {
+			most = load
 		}
 	}
 	var g schema.SpeedGap
-	for _, r := range rows {
-		if r.Source != SourceTasks || r.InFlight != most {
+	for _, id := range schema.ValidLongTasks {
+		tg, ok := rates[most][id]
+		if !ok {
 			continue
 		}
-		if r.TG > g.FastTG {
-			g.Fast, g.FastTG = r.Kind, r.TG
+		if tg > g.FastTG {
+			g.Fast, g.FastTG = id, tg
 		}
-		if g.SlowTG == 0 || r.TG < g.SlowTG {
-			g.Slow, g.SlowTG = r.Kind, r.TG
+		if g.SlowTG == 0 || tg < g.SlowTG {
+			g.Slow, g.SlowTG = id, tg
 		}
 	}
 	return g, g.SlowTG > 0 && g.FastTG >= SuspectRatio*g.SlowTG
@@ -100,7 +107,7 @@ func TestGap(rows []Row) (schema.SpeedGap, bool) {
 	return g, g.SlowTG > 0 && g.FastTG >= SuspectRatio*g.SlowTG
 }
 
-// Summary returns the usable speeds of a run: the fixed test first, then the task families in suite order. It leaves out
+// Summary returns the usable speeds of a run: the fixed test first, then the long tasks. It leaves out
 // what was skipped, served from a cache or disturbed by other traffic.
 func Summary(run *schema.Run) []Row {
 	var out []Row
@@ -110,50 +117,60 @@ func Summary(run *schema.Run) []Row {
 		}
 		out = append(out, Row{Source: SourceTest, Kind: t.Kind, TG: t.TG.Median, Replies: len(t.Reps), GenTokens: t.GenTokens, InFlight: 1, Draft: drafted(t.Draft)})
 	}
-	if run.Tasks == nil {
-		return out
-	}
-	by := map[string]map[int][]*schema.ReplyTiming{} // family, replies at once
-	for i := range run.Tasks.Items {
-		it := &run.Tasks.Items[i]
-		tm := it.Timing
-		if tm == nil || it.Errored || tm.GenTokens < schema.MinTimedTokens || tm.DecodeMs <= 0 {
-			continue
-		}
-		if by[it.Family] == nil {
-			by[it.Family] = map[int][]*schema.ReplyTiming{}
-		}
-		by[it.Family][tm.InFlight] = append(by[it.Family][tm.InFlight], tm)
-	}
-	for _, f := range tasks.Names(2) {
+	for _, t := range longReplies(run) {
 		// Speeds under different load are not one number: take the load that most replies had.
 		var best []*schema.ReplyTiming
-		for _, ts := range by[f] {
-			if len(ts) > len(best) || len(ts) == len(best) && len(ts) > 0 && ts[0].InFlight < best[0].InFlight {
+		for _, ts := range t.byLoad {
+			if len(ts) > len(best) || len(ts) == len(best) && ts[0].InFlight < best[0].InFlight {
 				best = ts
 			}
 		}
-		if len(best) < MinReplies || f == longPromptFamily {
-			continue
+		if len(best) >= MinReplies {
+			out = append(out, pool(t.id, best))
 		}
-		r := Row{Source: SourceTasks, Kind: f, Replies: len(best), InFlight: best[0].InFlight}
-		intervals, ms, drafts := 0, 0.0, schema.DraftCounts{}
-		for _, t := range best {
-			r.GenTokens += t.GenTokens
-			intervals += t.GenTokens - 1
-			ms += t.DecodeMs
-			if t.Draft != nil {
-				drafts.Offered += t.Draft.Offered
-				drafts.Accepted += t.Draft.Accepted
-			}
-		}
-		r.TG = float64(intervals) / ms * 1000
-		if drafts.Offered > 0 {
-			r.Draft = &drafts
-		}
-		out = append(out, r)
 	}
 	return out
+}
+
+type taskReplies struct {
+	id     string
+	byLoad map[int][]*schema.ReplyTiming // by the replies written at once
+}
+
+// longReplies are the replies of the long tasks that could be timed.
+func longReplies(run *schema.Run) (out []taskReplies) {
+	if run.LongTasks == nil {
+		return nil
+	}
+	for _, task := range run.LongTasks.Tasks {
+		t := taskReplies{task.ID, map[int][]*schema.ReplyTiming{}}
+		for i := range task.Rounds {
+			rd := &task.Rounds[i]
+			if tm := rd.Timing; tm != nil && rd.Error == "" && tm.GenTokens >= schema.MinTimedTokens && tm.DecodeMs > 0 {
+				t.byLoad[tm.InFlight] = append(t.byLoad[tm.InFlight], tm)
+			}
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// pool is the speed of several replies written under the same load.
+func pool(id string, replies []*schema.ReplyTiming) Row {
+	r := Row{Source: SourceTasks, Kind: id, Replies: len(replies), InFlight: replies[0].InFlight}
+	intervals, ms, drafts := 0, 0.0, schema.DraftCounts{}
+	for _, t := range replies {
+		r.GenTokens += t.GenTokens
+		intervals += t.GenTokens - 1
+		ms += t.DecodeMs
+		if t.Draft != nil {
+			drafts.Offered += t.Draft.Offered
+			drafts.Accepted += t.Draft.Accepted
+		}
+	}
+	r.TG = float64(intervals) / ms * 1000
+	r.Draft = drafted(&drafts)
+	return r
 }
 
 // drafted drops counts of an engine that sends them without having drafted.

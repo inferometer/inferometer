@@ -17,14 +17,14 @@ const (
 	P4  = "P4"  // concurrency
 	P5  = "P5"  // graded engine checks: chat, tool calls, JSON
 	P6  = "P6"  // fidelity
-	P7  = "P7"  // tasks
-	P7b = "P7b" // did the speed of the task answers follow the kind of text (right after P7)
+	P7  = "P7"  // chat-template checks, quick questions and long tasks
+	P7b = "P7b" // did the speed of the long tasks' replies follow the kind of text (right after P7)
 	P8  = "P8"  // the exam: the qbench question set (full profile)
 )
 
 var phaseNames = map[string]string{
 	P0: "detect", P1: "microbench", P2: "warmup", P3: "base perf",
-	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "engine checks", P6: "fidelity", P7: "tasks", P7b: "kinds of text", P8: "exam",
+	P3b: "depth sweep", P3c: "kinds of text", P4: "concurrency", P5: "engine checks", P6: "fidelity", P7: "questions", P7b: "kinds of text", P8: "exam",
 }
 
 // ProfileDef is the static definition of a profile (BENCHMARK_SPEC §1).
@@ -73,12 +73,12 @@ func Profiles(p schema.Profile) ProfileDef {
 			Reps: map[string]int{"base": 3, "depth": 1},
 		}
 	case schema.ProfileReasoning:
-		// Thinking stays on for perf and tasks, not for the engine checks (P5). The oracle/fidelity phase is deliberately omitted:
-		// greedy reference probes must keep thinking off to stay comparable with the other profiles.
+		// Thinking stays on for perf, not for the engine checks (P5). The oracle and the questions (P6, P7) are deliberately omitted: they
+		// are asked with thinking off, so this profile has nothing to add to them.
 		return ProfileDef{
 			Name: p, Target: 12 * time.Minute, Cap: 16 * time.Minute,
-			Phases:  []string{P0, P1, P2, P3, P5, P7},
-			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90, P7: 300}),
+			Phases:  []string{P0, P1, P2, P3, P5},
+			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90}),
 			Depths:  []int{4096}, RequiredDepths: []int{4096}, LaunchCtx: 8192,
 			Reps:         map[string]int{"base": 2, "depth": 1},
 			MaxGenTokens: 256,

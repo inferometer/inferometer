@@ -14,21 +14,18 @@ import (
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
 	"github.com/inferometer/inferometer/client/internal/runner"
-	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/tasks"
 )
 
-// Harness-error kinds recorded in schema.TaskItem.ErrorKind (BENCHMARK_SPEC §8.3).
+// Harness-error kinds recorded in schema.TaskItem.ErrorKind and schema.LongRound.Error (BENCHMARK_SPEC §8.3).
 const (
 	errKindHTTP      = "http"
 	errKindTimeout   = "timeout"
 	errKindTruncated = "truncated"
-	// errKindUnavailable: the served context cannot hold the item.
-	errKindUnavailable = schema.TaskErrUnavailable
 )
 
-// itemTimeout is the base time limit of one task attempt (attemptTimeout) and the limit of one template check.
+// itemTimeout is the base time limit of one long reply (attemptTimeout) and the limit of one template check.
 const itemTimeout = 5 * time.Minute
 
 // classifyErr maps a request failure to a harness-error kind.
@@ -56,42 +53,6 @@ var contextErrorRE = regexp.MustCompile(`(?i)context (?:size|length|window|limit
 func isContextError(err error) bool {
 	var he *adapters.HTTPError
 	return errors.Is(err, errContextFull) || errors.As(err, &he) && he.Status >= 400 && contextErrorRE.MatchString(he.Body)
-}
-
-// gradeTask turns one finished request into a TaskItem. Output is the text that will be uploaded, and the grade is
-// for exactly that text. When content is empty but the engine returned reasoning text, that text is graded and the
-// item is labelled answer_channel "reasoning" (suite 1.7).
-func gradeTask(it tasks.Item, r adapters.GenResult, ctrl []string) schema.TaskItem {
-	ti := schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty,
-		ReasoningTokens: r.ReasoningTokens, Forbidden: it.Forbidden}
-	if !r.Finished() { // no finish reason / [DONE] / done: the stream was cut off (§8.3), whatever text arrived
-		ti.Errored, ti.ErrorKind = true, errKindTruncated
-		return ti
-	}
-	text := r.Text
-	if strings.TrimSpace(text) == "" && strings.TrimSpace(r.Reasoning) != "" {
-		text = r.Reasoning
-		ti.AnswerChannel = schema.AnswerChannelReasoning
-	}
-	ti.AnswerInReasoning = r.Text == "" && r.Reasoning != ""
-	ti.Truncated = unfinished(it.Family, r)
-	ti.Output, ti.Clipped = schema.CapTaskOutput(schema.SuiteVersion, text)
-	taskgrade.Grade(schema.SuiteVersion, it, &ti, ctrl)
-	return ti
-}
-
-// erroredTask records a harness error (excluded from the denominator).
-func erroredTask(it tasks.Item, err error) schema.TaskItem {
-	kind := classifyErr(err)
-	if isContextError(err) {
-		kind = errKindUnavailable
-	}
-	return failedTask(it, kind)
-}
-
-func failedTask(it tasks.Item, kind string) schema.TaskItem {
-	return schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty,
-		Errored: true, ErrorKind: kind, Forbidden: it.Forbidden}
 }
 
 // controlTokens returns the model's chat-template control tokens: from the engine when it exposes them,
@@ -204,7 +165,7 @@ func templateRequest(msgs []adapters.Message, tool bool) adapters.GenRequest {
 }
 
 // runTemplateChecks runs the §8.4 pairs and returns one row per structure. It never fails the run.
-// after is the predicted time of the task items that follow, for the time left.
+// after is the predicted time of the questions that follow, for the time left.
 func runTemplateChecks(ctx context.Context, env *runner.Env, slots int, ctrl []string, after time.Duration) []schema.TemplateCheck {
 	n := templatePairsFor(env.Run.Profile)
 	all := tasks.TemplatePairs(suiteMajor(), templateSeed(env), n)

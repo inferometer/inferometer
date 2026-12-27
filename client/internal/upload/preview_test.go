@@ -4,8 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/checks"
+	"github.com/inferometer/inferometer/suite/tasks"
 )
 
 func TestValidityLinesAndPreview(t *testing.T) {
@@ -61,22 +63,41 @@ func TestTaskLines(t *testing.T) {
 	if len(TaskLines(&schema.Run{})) != 0 {
 		t.Fatal("no tasks, no lines")
 	}
-	run := &schema.Run{Tasks: &schema.Tasks{
-		Summary:         map[string]schema.TaskSummary{"trace": {N: 8, Correct: 5, Errors: 2, AnswerInReasoning: 1}, "strings": {N: 4, Correct: 4}},
-		ForbiddenTokens: []string{"<|im_end|>", "</s>"},
-		TemplateChecks: []schema.TemplateCheck{
-			{Structure: "system", N: 2, StructuredPass: 1, PlainPass: 2, StructuredLeaks: 1},
-			{Structure: "tool_call"},
-		}}}
-	got := strings.Join(TaskLines(run), "\n")
-	for _, want := range []string{"12 items scored, 2 harness errors", "1 answers graded from the reasoning field", "2 chat-template control tokens",
-		"system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in:\n%s", want, got)
+	slow, thinks, score := schema.SkipTooSlow, schema.SkipThinking, 62.4
+	checks := []schema.TemplateCheck{{Structure: "system", N: 2, StructuredPass: 1, PlainPass: 2, StructuredLeaks: 1}, {Structure: "tool_call"}}
+	asked := &schema.Tasks{Way: schema.WayOpened, TemplateChecks: checks, Summary: map[string]schema.TaskSummary{}}
+	for i, it := range tasks.QuickItems() {
+		ti := schema.TaskItem{Family: it.Family, Index: it.Index, Difficulty: it.Difficulty, ClientCorrect: i%4 != 0, OffForm: i%8 == 0}
+		if ti.Errored = i == 1; ti.Errored {
+			ti.ClientCorrect = false
 		}
+		asked.Items = append(asked.Items, ti)
 	}
-	if !strings.Contains(Preview(run, -1), "Tasks:     12 items scored") {
-		t.Error("preview must include the task lines")
+	asked.Summary = taskgrade.Summarize(asked.Items)
+	for _, c := range []struct {
+		run  *schema.Run
+		want []string
+	}{
+		{&schema.Run{SuiteVersion: "2.0", Tasks: asked, LongTasks: &schema.LongTasks{Way: schema.WayOpened, ClientScore: &score, Tasks: []schema.LongTask{{ID: "faults", ClientScore: &score}}}},
+			[]string{"quick questions: 449 of 599 right, 75 not in the asked form\n", "the request failed: 1 (not counted as wrong)", "right per level: 1: 89/119, 2: 90/120", "right per kind: pick ",
+				"reply already opened", "long tasks: 62.4 of 100 (faults 62)", "system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"}},
+		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Skipped: &thinks}, LongTasks: &schema.LongTasks{Skipped: &slow}},
+			[]string{"quick questions: not run, this model always thinks", "long tasks: not run, they would take more than half an hour"}},
+		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Summary: map[string]schema.TaskSummary{"pick": {N: 30, Correct: 20, Errors: 20}}},
+			LongTasks: &schema.LongTasks{Way: schema.WayThinking, Tasks: []schema.LongTask{{ID: "boxes", Rounds: []schema.LongRound{{Error: "http"}, {Error: "timeout"}}}}}},
+			[]string{"no score, because more than 2%", "long tasks: no score (boxes no score)", "the request failed: 2 (not counted as wrong)", "normal thinking"}},
+		{&schema.Run{SuiteVersion: "1.9", Tasks: &schema.Tasks{Summary: map[string]schema.TaskSummary{"trace": {N: 12, Correct: 5, Errors: 2}}}},
+			[]string{"12 items scored, 2 harness errors"}},
+	} {
+		got := strings.Join(TaskLines(c.run), "\n")
+		for _, want := range c.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		}
+		if !strings.Contains(Preview(c.run, -1), TaskLines(c.run)[0]) {
+			t.Error("the preview does not show the task lines")
+		}
 	}
 }
 
