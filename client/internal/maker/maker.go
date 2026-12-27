@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const maxLen = 64
@@ -18,6 +19,18 @@ func Clean(s string) string {
 		return ""
 	}
 	return s
+}
+
+// Typed returns a name that the user typed as it can be recorded: any words, in one line, at most 64 characters.
+func Typed(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	return strings.TrimSpace(string(r[:min(len(r), maxLen)]))
 }
 
 // FromGGUF reads general.quantized_by. When general.repo_url is a Hugging Face account of the same name, the account's spelling is used
@@ -76,7 +89,18 @@ func FromTag(tag string) string {
 	return ""
 }
 
-// Publisher cleans the publisher an engine reports.
+// IsLogin reports whether a name is the login name or the home folder of the person who runs the client. A file or an engine may carry it, but it
+// is not theirs to publish.
+func IsLogin(name string, own ...string) bool {
+	for _, s := range own {
+		if plain(s) != "" && plain(s) == plain(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Publisher cleans the account name an engine reports.
 func Publisher(s string) string {
 	if folders[strings.ToLower(strings.TrimSpace(s))] {
 		return ""

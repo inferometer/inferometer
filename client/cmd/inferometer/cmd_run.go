@@ -26,6 +26,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/execx"
 	"github.com/inferometer/inferometer/client/internal/install"
 	"github.com/inferometer/inferometer/client/internal/locality"
+	"github.com/inferometer/inferometer/client/internal/maker"
 	"github.com/inferometer/inferometer/client/internal/manifest"
 	"github.com/inferometer/inferometer/client/internal/model/precision"
 	"github.com/inferometer/inferometer/client/internal/modelsize"
@@ -550,7 +551,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		id.BaseModel = ask(in, w, "  base model", id.BaseModel)
 		id.Quant = ask(in, w, "  quantization", id.Quant)
 		id.Format = ask(in, w, "  format", id.Format)
-		id.Quantizer = ask(in, w, "  quantizer", id.Quantizer)
+		id.Quantizer = maker.Typed(ask(in, w, "  quantizer", id.Quantizer))
 		engineCmd = ask(in, w, "  engine launch command (optional)", engineCmd)
 	}
 	if id.Quantizer != askedMaker {

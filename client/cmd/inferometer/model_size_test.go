@@ -257,7 +257,7 @@ func TestEngineReportedMaker(t *testing.T) {
 	}{
 		{schema.ModelEvidence{HFRepo: "unsloth/Qwen3-8B-GGUF"}, "unsloth"},
 		{schema.ModelEvidence{HFRepo: "models/Qwen3-8B"}, ""},
-		{schema.ModelEvidence{Raw: map[string]any{"publisher": "lmstudio-community"}}, "lmstudio-community"},
+		{schema.ModelEvidence{Raw: map[string]any{"publisher": "lmstudio-community"}}, ""}, // the folder that the model is in
 		{schema.ModelEvidence{Raw: map[string]any{"quantized_by": "unsloth"}, HFRepo: "someone/copy"}, "unsloth"},
 		{schema.ModelEvidence{ServedIDs: []string{"hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M"}}, "bartowski"},
 		{schema.ModelEvidence{ServedIDs: []string{"hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M", "qwen3:8b"}}, ""},
@@ -265,6 +265,26 @@ func TestEngineReportedMaker(t *testing.T) {
 	} {
 		if got := engineReportedMaker(nil, schema.ModelInfo{Evidence: c.e}); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
+		}
+	}
+}
+
+// The name of the person who runs the client is not published unless they typed it.
+func TestLoginNameIsNoMaker(t *testing.T) {
+	defer func(f func() []string) { ownNames = f }(ownNames)
+	ownNames = func() []string { return []string{"alice", "Alice Smith", ""} }
+	for _, c := range []struct{ typed, file, engine, maker, source string }{
+		{"", "alice", "", "", ""},
+		{"", "Alice", "unsloth", "unsloth", schema.MakerEngine},
+		{"", "", "alice-smith", "", ""},
+		{"", "alicequants", "", "alicequants", schema.MakerFile},
+		{"alice", "unsloth", "", "alice", schema.MakerUser},
+		{" two\x00 \twords ", "", "", "two words", schema.MakerUser},
+		{strings.Repeat("é", 70), "", "", strings.Repeat("é", 64), schema.MakerUser},
+	} {
+		var id schema.ModelIdentity
+		if setMaker(&id, c.typed, c.file, c.engine); id.Quantizer != c.maker || id.QuantizerSource != c.source {
+			t.Errorf("%+v: %q from %q", c, id.Quantizer, id.QuantizerSource)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/benchinfo"
 	"github.com/inferometer/inferometer/client/internal/maker"
 	"github.com/inferometer/inferometer/client/internal/modelsize"
+	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -47,16 +49,14 @@ func engineReportedRepo(doc *benchinfo.Doc, m schema.ModelInfo) string {
 	return m.Evidence.HFRepo
 }
 
-// engineReportedMaker is who quantized the model as far as the engine says it: by name, as the publisher, or through the Hugging Face repo it
-// loaded. A repo in a benchinfo document is not used, as in engineReportedRepo.
+// engineReportedMaker is who quantized the model as far as the engine says it: by name, or through the Hugging Face repo it loaded. A repo in a
+// benchinfo document is not used, as in engineReportedRepo. LM Studio's publisher is not used: it is the folder that the model is in.
 func engineReportedMaker(doc *benchinfo.Doc, m schema.ModelInfo) string {
 	if doc != nil {
 		return maker.Clean(doc.Model.Quantizer)
 	}
-	for _, key := range []string{"quantized_by", "publisher"} {
-		if s, _ := m.Evidence.Raw[key].(string); maker.Publisher(s) != "" {
-			return maker.Publisher(s)
-		}
+	if s, _ := m.Evidence.Raw["quantized_by"].(string); maker.Publisher(s) != "" {
+		return maker.Publisher(s)
 	}
 	if s := maker.FromRepo(m.Evidence.HFRepo); s != "" {
 		return s
@@ -67,11 +67,18 @@ func engineReportedMaker(doc *benchinfo.Doc, m schema.ModelInfo) string {
 	return ""
 }
 
-// setMaker records the maker from the best source that knows it: what the user typed, the file's own metadata, the engine.
+// ownNames are the login name and the name of the home folder on this machine.
+var ownNames = func() []string {
+	o := upload.DefaultScrubOptions()
+	return []string{o.Username, filepath.Base(filepath.ToSlash(o.HomeDir))}
+}
+
+// setMaker records the maker from the best source that knows it: what the user typed, the file's own metadata, the engine. A name that equals the
+// login name is only recorded when the user typed it.
 func setMaker(id *schema.ModelIdentity, typed, file, engine string) {
 	id.Quantizer, id.QuantizerSource = "", ""
-	for _, x := range [][2]string{{typed, schema.MakerUser}, {file, schema.MakerFile}, {engine, schema.MakerEngine}} {
-		if x[0] != "" {
+	for _, x := range [][2]string{{maker.Typed(typed), schema.MakerUser}, {file, schema.MakerFile}, {engine, schema.MakerEngine}} {
+		if x[0] != "" && (x[1] == schema.MakerUser || !maker.IsLogin(x[0], ownNames()...)) {
 			id.Quantizer, id.QuantizerSource = x[0], x[1]
 			return
 		}
