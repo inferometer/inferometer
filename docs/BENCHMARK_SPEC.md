@@ -809,7 +809,8 @@ saying so. The others cannot open a reply: SGLang (it writes the prompt of a new
 When a server challenge is held, the client adds `QuickSeeded` (12) quick questions, chosen from the challenge seed (`suite/tasks.SeededRefs`: a kind and
 an index >= 2^20, beyond the fixed range). They are made in Go, of the kinds `pick`, `arith`, `mod` and `weekday`, in the form `read`. They are in no count and no
 score, because they differ between runs. The server makes exactly these questions again from the seed, so answers cannot be copied between
-submissions. Unchallenged runs have none. Suite 1 has `SeededCount` (8) extras from its own families, and they count in its family summaries.
+submissions. A run uploaded from another PC, or after the challenge expired, does not prove its challenge: the server then uses the seed in
+the run file, grades the run as usual, and its page says "uploaded separately". Runs without a challenge have no extras. Suite 1 has `SeededCount` (8) extras from its own families, and they count in its family summaries.
 
 **Canaries (suite 1.2).** The seed also selects 4 of 300 canary prompts (`suite/oracle/canary.go`), run greedily in P6 and recorded
 in `fidelity.canaries` (never part of any score). Each prompt is generated from (canary generation, pool index; suites 1 and 2 share generation 1) around invented,

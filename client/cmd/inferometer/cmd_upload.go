@@ -90,8 +90,8 @@ func uploadRun(ctx context.Context, in *bufio.Reader, w io.Writer, runPath strin
 	}
 	askCacheRepo(in, w, run, upload.LoadCacheRepo(runPath), o.yes || o.dryRun)
 	c := &upload.Client{Server: server, Scrub: scrubOptions(o.endpoint), Challenge: upload.LoadChallenge(runPath, time.Now())}
-	if run.Challenge != nil && c.Challenge == nil {
-		fmt.Fprintln(w, "note: the run's server challenge is missing or expired; it will be uploaded as unchallenged")
+	if why := c.Separate(run); why != "" {
+		fmt.Fprintf(w, "note: %s, so its page will say \"uploaded separately\". To avoid that, upload within 6 hours from the PC and folder of the run.\n", why)
 	}
 	clean, err := c.Prepare(run)
 	if err != nil {

@@ -171,6 +171,21 @@ func Check(run *schema.Run) ([]byte, error) {
 	return doc, nil
 }
 
+// Separate says why the server will mark an upload of run as "uploaded separately", or "" when it will not. The server
+// grades the run either way.
+func (c *Client) Separate(run *schema.Run) string {
+	if run.Challenge == nil {
+		return ""
+	}
+	if pk, err := install.PublicKey(); c.NoSign || err != nil || (run.Client.Pubkey != "" && run.Client.Pubkey != pk) {
+		return "this run was made on another PC or by another user"
+	}
+	if c.Challenge == nil || c.Challenge.ID() != run.Challenge.ID {
+		return "the start code of this run is missing or older than 6 hours"
+	}
+	return ""
+}
+
 // Upload scrubs and uploads run (gzip JSON), then PUTs telemetry (an already-zstd-compressed
 // blob from telemetry.WriteBlob; nil to skip) to the presigned URL, and records the claim token.
 // A telemetry failure does not fail the upload: Result.TelemetryUploaded stays false and the

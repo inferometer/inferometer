@@ -351,6 +351,28 @@ func TestSignedUpload(t *testing.T) {
 	}
 }
 
+func TestSeparateUpload(t *testing.T) {
+	tmpConfig(t)
+	ch := &Challenge{Challenge: "chal-token", Seed: 7, ExpiresAt: time.Now().Add(time.Hour)}
+	run := goldenRun(t)
+	run.Challenge, run.Client.Pubkey = nil, ""
+	c := &Client{Challenge: ch}
+	if why := c.Separate(run); why != "" {
+		t.Errorf("a run without a challenge: %q", why)
+	}
+	run.Challenge = &schema.Challenge{ID: ch.ID(), Seed: ch.Seed}
+	if why := c.Separate(run); why != "" {
+		t.Errorf("a complete upload: %q", why)
+	}
+	if why := (&Client{}).Separate(run); !strings.Contains(why, "start code") {
+		t.Errorf("without the challenge: %q", why)
+	}
+	run.Client.Pubkey = "another key"
+	if why := c.Separate(run); !strings.Contains(why, "another PC") {
+		t.Errorf("another PC: %q", why)
+	}
+}
+
 func TestRetry429(t *testing.T) {
 	tmpConfig(t)
 	f := &fake{failFirst: 2}
