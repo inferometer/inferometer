@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestGenerateGolden(t *testing.T) {
@@ -409,27 +410,8 @@ func TestProvenanceDecode(t *testing.T) {
 	}
 }
 
-// Suite 2.0 uploads whole task replies; suite 1 documents keep the 2,048-byte cap.
-func TestTaskOutputLimitBySuite(t *testing.T) {
-	for _, tc := range []struct {
-		suite string
-		size  int
-		ok    bool
-	}{{"1.10", 2048, true}, {"1.10", 2049, false}, {"2.0", 16384, true}, {"2.0", 16385, false}} {
-		r := goldenRun()
-		r.SuiteVersion = tc.suite
-		r.Tasks = &Tasks{Items: []TaskItem{{Family: "trace", Output: strings.Repeat("x", tc.size)}}, Summary: map[string]TaskSummary{}}
-		if err := r.Validate(); (err == nil) != tc.ok {
-			t.Errorf("suite %s, %d bytes: %v", tc.suite, tc.size, err)
-		}
-		if err := r.CheckSizes(); (err == nil) != tc.ok {
-			t.Errorf("suite %s, %d bytes, size check: %v", tc.suite, tc.size, err)
-		}
-	}
-}
-
-func TestTaskSummarySuite2Counts(t *testing.T) {
-	in := TaskSummary{N: 37, Correct: 30, Errors: 3, Unavailable: 2, Truncated: 1}
+func TestQuickQuestionFields(t *testing.T) {
+	in := TaskSummary{N: 48, Correct: 30, Errors: 2, OffForm: 5}
 	b, err := json.Marshal(in)
 	if err != nil {
 		t.Fatal(err)
@@ -438,11 +420,75 @@ func TestTaskSummarySuite2Counts(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(in, out) {
 		t.Fatalf("%s -> %+v, %v", b, out, err)
 	}
-	for _, bad := range []TaskSummary{{N: 4, Errors: 1, Unavailable: 2}, {N: 1, Truncated: 2}} {
+	thinking, unknown := SkipThinking, "whatever"
+	item := func(it TaskItem) *Tasks { it.Family = "pick"; return &Tasks{Way: WayChat, Items: []TaskItem{it}} }
+	for _, c := range []struct {
+		name  string
+		tasks *Tasks
+		ok    bool
+	}{
+		{"asked", &Tasks{Way: WayOpened, Retries: 2, Items: []TaskItem{{Family: "pick", Truncated: true, OffForm: true}}, Summary: map[string]TaskSummary{"pick": in}}, true},
+		{"skipped", &Tasks{Skipped: &thinking}, true},
+		{"2,048 bytes", item(TaskItem{Output: strings.Repeat("x", 2048)}), true},
+		{"2,049 bytes", item(TaskItem{Output: strings.Repeat("x", 2049)}), false},
+		{"unknown way", &Tasks{Way: WayThinking}, false},
+		{"unknown reason", &Tasks{Skipped: &unknown}, false},
+		{"skipped with answers", &Tasks{Skipped: &thinking, Items: []TaskItem{{Family: "pick"}}}, false},
+		{"right and off form", item(TaskItem{OffForm: true, ClientCorrect: true}), false},
+		{"more off form than wrong", &Tasks{Summary: map[string]TaskSummary{"pick": {N: 4, Correct: 3, OffForm: 2}}}, false},
+	} {
 		r := goldenRun()
-		r.Tasks = &Tasks{Summary: map[string]TaskSummary{"trace": bad}}
-		if r.Validate() == nil {
-			t.Errorf("accepted %+v", bad)
+		r.Tasks = c.tasks
+		if err := r.Validate(); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+func TestLongTasksValidate(t *testing.T) {
+	score, high, slow := 48.5, 100.5, SkipTooSlow
+	good := func() *LongTasks {
+		return &LongTasks{Way: WayChat, ClientScore: &score, Tasks: []LongTask{
+			{ID: LongFaults, ClientScore: &score, Rounds: []LongRound{{Reply: strings.Repeat("x", MaxLongReplyBytes), Cut: true, PromptTokens: 900, GenTokens: 500,
+				Timing: &ReplyTiming{GenTokens: 500, DecodeMs: 9000, InFlight: 3, Draft: &DraftCounts{Offered: 5, Accepted: 5}}}, {Error: CheckErrTimeout}}},
+			{ID: LongBoxes, Rounds: []LongRound{{Error: LongErrContext}, {Error: CheckErrHTTP}}},
+		}}
+	}
+	for _, c := range []struct {
+		name  string
+		edit  func(*LongTasks)
+		field string // where the error is; "" = none
+	}{
+		{"good", func(*LongTasks) {}, ""},
+		{"too slow", func(l *LongTasks) { *l = LongTasks{Skipped: &slow} }, ""},
+		{"nothing", func(l *LongTasks) { l.Tasks = nil }, "long_tasks.tasks"},
+		{"skipped with tasks", func(l *LongTasks) { l.Skipped = &slow }, "long_tasks.tasks"},
+		{"no way", func(l *LongTasks) { l.Way = "" }, "long_tasks.way"},
+		{"score", func(l *LongTasks) { l.ClientScore = &high }, "long_tasks.client_score"},
+		{"unknown task", func(l *LongTasks) { l.Tasks[0].ID = "poem" }, "long_tasks.tasks[0].id"},
+		{"twice", func(l *LongTasks) { l.Tasks[1].ID = LongFaults }, "long_tasks.tasks[1].id"},
+		{"long reply", func(l *LongTasks) { l.Tasks[0].Rounds[0].Reply += "x" }, "long_tasks.tasks[0].rounds[0].reply"},
+		{"many rounds", func(l *LongTasks) { l.Tasks[0].Rounds = make([]LongRound, 65) }, "long_tasks.tasks[0].rounds"},
+		{"unknown error", func(l *LongTasks) { l.Tasks[1].Rounds[0].Error = "bad luck" }, "long_tasks.tasks[1].rounds[0].error"},
+		{"error with a reply", func(l *LongTasks) { l.Tasks[1].Rounds[0].Reply = "x" }, "long_tasks.tasks[1].rounds[0].reply"},
+		{"no time", func(l *LongTasks) { l.Tasks[0].Rounds[0].Timing.DecodeMs = 0 }, "long_tasks.tasks[0].rounds[0].timing"},
+		{"nobody in flight", func(l *LongTasks) { l.Tasks[0].Rounds[0].Timing.InFlight = 0 }, "long_tasks.tasks[0].rounds[0].timing.in_flight"},
+	} {
+		r := goldenRun()
+		r.LongTasks = good()
+		c.edit(r.LongTasks)
+		var ve ValidationErrors
+		if err := r.Validate(); (err == nil) != (c.field == "") || err != nil && (!errors.As(err, &ve) || !ve.Has(c.field)) {
+			t.Errorf("%s: %v, want an error at %q", c.name, err, c.field)
+		}
+	}
+	r := goldenRun()
+	r.LongTasks = good()
+	r.LongTasks.Tasks[0].Rounds[0].Reply += "x"
+	if r.CheckSizes() == nil {
+		t.Error("the size check before the upload misses a long reply")
+	}
+	if s, cut := CapLongReply(strings.Repeat("é", MaxLongReplyBytes) + "end"); !cut || len(s) > MaxLongReplyBytes || !utf8.ValidString(s) || !strings.HasSuffix(s, "end") {
+		t.Errorf("clipped to %d bytes", len(s))
 	}
 }

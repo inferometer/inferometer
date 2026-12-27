@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,10 +20,11 @@ import (
 var (
 	ValidModes       = []Mode{ModeRun, ModeCompare, ModePelican}
 	ValidProfiles    = []Profile{ProfileQuick, ProfileStandard, ProfileFull, ProfileReasoning, ProfilePelican}
-	ValidSkipReasons = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached, SkipTooShort, SkipThinking}
+	ValidSkipReasons = []string{SkipCtx, SkipSlots, SkipBudget, SkipUnsupported, SkipError, SkipVRAM, SkipEngineLimit, SkipRestricted, SkipSlowPrefill, SkipDepthNotReached, SkipTooShort, SkipThinking, SkipTooSlow}
 	// TextKinds are the kinds of the fixed text-speed test, in the order it runs them.
 	TextKinds           = []string{TextProse, TextCode, TextJSON}
 	ValidEngineChecks   = []string{CheckDialog, CheckToolCalls, CheckJSONSchema}
+	ValidLongTasks      = []string{LongFaults, LongBoxes, LongCheaper}
 	ValidDepthStops     = []string{StopServerContext, StopModelContext, StopRestricted, StopUser, StopUploadDeadline, StopSlowPrefill, StopSafetyCeiling, StopMemory, StopNotReached, StopError}
 	ValidFailureClasses = []string{FailInstall, FailLoad, FailOOM, FailUnsupportedArch, FailUnsupportedModel, FailCrash, FailTimeout, FailHarness}
 )
@@ -39,6 +39,7 @@ const (
 	maxForbiddenLen = 128
 	maxCheckItems   = 64 // per engine check; the suite has at most 12
 	maxCheckName    = 128
+	maxLongRounds   = 64      // per long task; the suite has at most 16
 	maxModelBytes   = 1 << 50 // 1 PiB; catches a wrong unit, not a large model
 )
 
@@ -263,6 +264,76 @@ func (v *validator) textSpeed(list []TextSpeed) {
 const MaxCheckCalls = 8
 
 // engineChecks checks the form of the replies (BENCHMARK_SPEC §6.5). Whether they are right is up to suite/checks.
+func (v *validator) timing(f string, tm *ReplyTiming) {
+	if tm == nil {
+		return
+	}
+	v.nonNeg(f+".gen_tokens", tm.GenTokens, maxDepth)
+	v.num(f+".decode_ms", tm.DecodeMs, 0)
+	if tm.GenTokens < 2 || tm.DecodeMs <= 0 {
+		v.add(f, "needs at least 2 tokens and a positive time")
+	}
+	if tm.InFlight < 1 || tm.InFlight > 100000 {
+		v.add(f+".in_flight", "must be within 1..100000")
+	}
+	v.draft(f+".draft", tm.Draft)
+}
+
+func (v *validator) longScore(f string, s *float64) {
+	if s != nil && !(*s >= 0 && *s <= 100) {
+		v.add(f, "must be null or within 0..100")
+	}
+}
+
+func (v *validator) longTasks(l *LongTasks) {
+	if l == nil {
+		return
+	}
+	v.skip("long_tasks.skipped", l.Skipped)
+	if (l.Skipped == nil) != (len(l.Tasks) > 0) {
+		v.add("long_tasks.tasks", "required unless skipped, and empty when skipped")
+	}
+	if l.Skipped == nil && l.Way != WayChat && l.Way != WayOpened && l.Way != WayThinking {
+		v.add("long_tasks.way", "must be chat, opened_reply or thinking")
+	}
+	v.nonNeg("long_tasks.retries", l.Retries, 0)
+	v.longScore("long_tasks.client_score", l.ClientScore)
+	seen := map[string]bool{}
+	for i, t := range l.Tasks {
+		f := fmt.Sprintf("long_tasks.tasks[%d]", i)
+		if !inStrings(ValidLongTasks, t.ID) {
+			v.add(f+".id", "must be faults, boxes or cheaper")
+			continue
+		}
+		if seen[t.ID] {
+			v.add(f+".id", "%s is listed twice", t.ID)
+			continue
+		}
+		seen[t.ID] = true
+		v.longScore(f+".client_score", t.ClientScore)
+		if len(t.Rounds) > maxLongRounds {
+			v.add(f+".rounds", "at most %d", maxLongRounds)
+			continue
+		}
+		for j, r := range t.Rounds {
+			g := fmt.Sprintf("%s.rounds[%d]", f, j)
+			v.capTextAt(g+".reply", r.Reply, MaxLongReplyBytes)
+			switch r.Error {
+			case "", CheckErrHTTP, CheckErrTimeout, CheckErrTruncated, LongErrContext:
+			default:
+				v.add(g+".error", "must be http, timeout, truncated or context")
+			}
+			if r.Error != "" && r.Reply != "" {
+				v.add(g+".reply", "must be empty when the round has an error")
+			}
+			v.nonNeg(g+".prompt_tokens", r.PromptTokens, maxDepth)
+			v.nonNeg(g+".gen_tokens", r.GenTokens, maxDepth)
+			v.nonNeg(g+".reasoning_tokens", r.ReasoningTokens, maxDepth)
+			v.timing(g+".timing", r.Timing)
+		}
+	}
+}
+
 func (v *validator) engineChecks(list []EngineCheck) {
 	seen := map[string]bool{}
 	for i, c := range list {
@@ -342,15 +413,6 @@ func (v *validator) capTextAt(field, s string, limit int) {
 	if len(s) > limit {
 		v.add(field, "is %d bytes, over the %d-byte limit", len(s), limit)
 	}
-}
-
-// TaskOutputLimit is the byte cap of one task output for a run's suite version.
-func TaskOutputLimit(suiteVersion string) int {
-	major, _, _ := strings.Cut(suiteVersion, ".")
-	if n, err := strconv.Atoi(major); err == nil && n >= 2 {
-		return MaxTaskOutputBytes
-	}
-	return MaxOutputBytes
 }
 
 func inStrings(list []string, s string) bool {
@@ -724,22 +786,23 @@ func (r *Run) Validate() error {
 	v.drafting(&r.Engine)
 
 	// Tasks
+	v.longTasks(r.LongTasks)
 	if t := r.Tasks; t != nil {
+		if t.Way != "" && t.Way != WayChat && t.Way != WayOpened {
+			v.add("tasks.way", "must be chat or opened_reply")
+		}
+		v.nonNeg("tasks.retries", t.Retries, 0)
+		v.skip("tasks.skipped", t.Skipped)
+		if t.Skipped != nil && len(t.Items) > 0 {
+			v.add("tasks.items", "must be empty when skipped")
+		}
 		for i, it := range t.Items {
 			f := fmt.Sprintf("tasks.items[%d]", i)
-			v.capTextAt(f+".output", it.Output, TaskOutputLimit(r.SuiteVersion))
+			v.capText(f+".output", it.Output)
 			v.nonNeg(f+".index", it.Index, 0)
 			v.nonNeg(f+".reasoning_tokens", it.ReasoningTokens, 0)
-			if tm := it.Timing; tm != nil {
-				v.nonNeg(f+".timing.gen_tokens", tm.GenTokens, maxDepth)
-				v.num(f+".timing.decode_ms", tm.DecodeMs, 0)
-				if tm.GenTokens < 2 || tm.DecodeMs <= 0 {
-					v.add(f+".timing", "needs at least 2 tokens and a positive time")
-				}
-				if tm.InFlight < 1 || tm.InFlight > 100000 {
-					v.add(f+".timing.in_flight", "must be within 1..100000")
-				}
-				v.draft(f+".timing.draft", tm.Draft)
+			if it.OffForm && it.ClientCorrect {
+				v.add(f+".off_form", "an answer that does not have the asked form cannot be correct")
 			}
 			switch it.AnswerChannel {
 			case "", AnswerChannelContent, AnswerChannelReasoning:
@@ -777,13 +840,9 @@ func (r *Run) Validate() error {
 			if s.TruncatedRetry > s.N {
 				v.add(f+".truncated_retry", "must be <= n")
 			}
-			v.nonNeg(f+".unavailable", s.Unavailable, 0)
-			if s.Unavailable > s.Errors {
-				v.add(f+".unavailable", "must be <= errors")
-			}
-			v.nonNeg(f+".truncated", s.Truncated, 0)
-			if s.Truncated > s.N {
-				v.add(f+".truncated", "must be <= n")
+			v.nonNeg(f+".off_form", s.OffForm, 0)
+			if s.OffForm > s.N-s.Correct {
+				v.add(f+".off_form", "must be <= n - correct")
 			}
 			v.unit(f+".accuracy", s.Accuracy)
 			if s.Accuracy != nil && s.N == 0 {
@@ -954,17 +1013,12 @@ func CapUTF8(s string, n int) string {
 	return s
 }
 
-// CapTaskOutput shortens one task output to the cap of the run's suite version. Suite 2 keeps the end of the reply,
-// where the answer is; suite 1 kept the start. cut reports whether text was dropped.
-func CapTaskOutput(suiteVersion, s string) (out string, cut bool) {
-	limit := TaskOutputLimit(suiteVersion)
-	if len(s) <= limit {
+// CapLongReply shortens the reply of a long task to its cap. It keeps the end. cut reports whether text was dropped.
+func CapLongReply(s string) (out string, cut bool) {
+	if len(s) <= MaxLongReplyBytes {
 		return s, false
 	}
-	if limit != MaxTaskOutputBytes {
-		return CapUTF8(s, limit), true
-	}
-	s = s[len(s)-limit:]
+	s = s[len(s)-MaxLongReplyBytes:]
 	for len(s) > 0 && !utf8.RuneStart(s[0]) {
 		s = s[1:]
 	}
@@ -986,9 +1040,10 @@ func (r *Run) CheckSizes() error {
 	}
 	if t := r.Tasks; t != nil {
 		for i, it := range t.Items {
-			v.capTextAt(fmt.Sprintf("tasks.items[%d].output", i), it.Output, TaskOutputLimit(r.SuiteVersion))
+			v.capText(fmt.Sprintf("tasks.items[%d].output", i), it.Output)
 		}
 	}
+	v.longTasks(r.LongTasks)
 	v.engineChecks(r.EngineChecks)
 	if a := r.Accuracy; a != nil {
 		for i, b := range a.Benches {

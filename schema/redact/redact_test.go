@@ -253,6 +253,7 @@ func TestOversizedTextIsRemovedNotPassedThrough(t *testing.T) {
 var outputFields = map[string]bool{
 	"fidelity.oracle.text": true, "fidelity.oracle.top_logprobs.t": true, "fidelity.canaries.text": true,
 	"tasks.items.output": true, "tasks.items.forbidden": true, "tasks.items.forbidden_hit": true, "tasks.forbidden_tokens": true,
+	"long_tasks.tasks.rounds.reply": true,
 	"accuracy.benches.items.answer": true, "accuracy.benches.items.got": true, "accuracy.benches.items.gold": true,
 	"engine_checks.items.reply.text": true, "engine_checks.items.reply.calls.name": true, "engine_checks.items.reply.calls.arguments": true,
 	"engine_checks.items.plain.text": true, "engine_checks.items.plain.calls.name": true, "engine_checks.items.plain.calls.arguments": true,
@@ -374,43 +375,40 @@ func fill(v reflect.Value, path []string, s string, paths map[string]bool) {
 	}
 }
 
-// The server grades the text that Run returns. A suite 2 reply must come back whole and unchanged, also over the 2,048
-// bytes of suite 1 and with text that looks like a path, a name or an address.
-func TestSuite2TaskItemsSurviveRedaction(t *testing.T) {
+// The server grades the text that Run returns. A reply must come back whole and unchanged, also with text that looks like a path, a
+// name or an address.
+func TestRepliesSurviveRedaction(t *testing.T) {
 	o := Options{Username: "alice", Hostname: "rowing", HomeDir: "/home/alice"}
-	long := strings.Repeat("a = a // 2, then \\frac{x}{y} for alice at 10.0.0.1\n", 100)
-	outputs := []string{
-		long + "Final answer: \\(42\\)",
-		"Final answer: alice",
-		`Final answer: {"street":"4 Elm Street","path":"/etc/x/y"}`,
-		strings.Repeat("x", schema.MaxTaskOutputBytes-16) + "Final answer: 71",
+	run := &schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Way: schema.WayChat, ForbiddenTokens: []string{"<|im_end|>"}}, LongTasks: &schema.LongTasks{Way: schema.WayChat}}
+	for i, s := range []string{"The answer is alice.", "/etc/x/y", "10.0.0.1"} {
+		run.Tasks.Items = append(run.Tasks.Items, schema.TaskItem{Family: "pick", Index: i, Output: s, ClientCorrect: true})
 	}
-	run := &schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{ForbiddenTokens: []string{"<|im_end|>"}}}
-	for i, s := range outputs {
-		run.Tasks.Items = append(run.Tasks.Items, schema.TaskItem{Family: "strings", Index: i, Output: s, ClientCorrect: true, Forbidden: []string{"/x/y/z"}})
-	}
-	run.Tasks.Items = append(run.Tasks.Items, schema.TaskItem{Family: "strings", Index: 9, Errored: true, ErrorKind: schema.TaskErrUnavailable})
+	run.Tasks.Items = append(run.Tasks.Items, schema.TaskItem{Family: "pick", Index: 9, Errored: true, ErrorKind: "http"})
+	run.LongTasks.Tasks = []schema.LongTask{{ID: schema.LongCheaper, Rounds: []schema.LongRound{
+		{Reply: strings.Repeat("a = a // 2, then \\frac{x}{y} for alice at 10.0.0.1\n", 300), Cut: true},
+		{Reply: strings.Repeat("x", schema.MaxLongReplyBytes-4) + "\nend"},
+		{Error: schema.CheckErrTimeout},
+	}}}
 	out, _, err := o.Run(run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(out.Tasks.Items, run.Tasks.Items) {
-		for i := range out.Tasks.Items {
-			if !reflect.DeepEqual(out.Tasks.Items[i], run.Tasks.Items[i]) {
-				t.Errorf("item %d changed (%d -> %d bytes)", i, len(run.Tasks.Items[i].Output), len(out.Tasks.Items[i].Output))
-			}
-		}
+		t.Errorf("quick answers changed: %+v", out.Tasks.Items)
+	}
+	if !reflect.DeepEqual(out.LongTasks, run.LongTasks) {
+		t.Error("long replies changed")
 	}
 
-	// A removed secret can lengthen the reply past the cap. The end, where the answer is, is kept.
-	run.Tasks.Items = []schema.TaskItem{{Family: "strings", Output: strings.Repeat("k3y! ", schema.MaxTaskOutputBytes/5-4) + "Final answer: 7"}}
+	// A removed secret can lengthen a reply past its cap. The end is kept.
+	run.LongTasks.Tasks[0].Rounds = []schema.LongRound{{Reply: strings.Repeat("k3y! ", schema.MaxLongReplyBytes/5-4) + "the end"}}
 	out, _, err = Options{Secrets: []string{"k3y!"}}.Run(run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	it := out.Tasks.Items[0]
-	if !it.Clipped || len(it.Output) > schema.MaxTaskOutputBytes || !strings.HasSuffix(it.Output, "Final answer: 7") || strings.Contains(it.Output, "k3y!") {
-		t.Errorf("clipped=%v, %d bytes, ends %q", it.Clipped, len(it.Output), it.Output[len(it.Output)-20:])
+	rd := out.LongTasks.Tasks[0].Rounds[0]
+	if !rd.Clipped || len(rd.Reply) > schema.MaxLongReplyBytes || !strings.HasSuffix(rd.Reply, "the end") || strings.Contains(rd.Reply, "k3y!") {
+		t.Errorf("clipped=%v, %d bytes", rd.Clipped, len(rd.Reply))
 	}
 }
 

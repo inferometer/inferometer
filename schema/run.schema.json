@@ -869,6 +869,93 @@
         "reason"
       ]
     },
+    "LongRound": {
+      "properties": {
+        "reply": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "clipped": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "gen_tokens": {
+          "type": "integer"
+        },
+        "reasoning_tokens": {
+          "type": "integer"
+        },
+        "timing": {
+          "$ref": "#/$defs/ReplyTiming"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "reply",
+        "prompt_tokens",
+        "gen_tokens"
+      ]
+    },
+    "LongTask": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rounds": {
+          "items": {
+            "$ref": "#/$defs/LongRound"
+          },
+          "type": "array"
+        },
+        "client_score": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "rounds",
+        "client_score"
+      ]
+    },
+    "LongTasks": {
+      "properties": {
+        "way": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/LongTask"
+          },
+          "type": "array"
+        },
+        "client_score": {
+          "type": "number"
+        },
+        "retries": {
+          "type": "integer"
+        },
+        "skipped": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "tasks",
+        "client_score",
+        "skipped"
+      ]
+    },
     "ManifestAssetProvenance": {
       "properties": {
         "name": {
@@ -1877,6 +1964,9 @@
         "tasks": {
           "$ref": "#/$defs/Tasks"
         },
+        "long_tasks": {
+          "$ref": "#/$defs/LongTasks"
+        },
         "accuracy": {
           "$ref": "#/$defs/Accuracy"
         },
@@ -2060,9 +2150,6 @@
         "reasoning_tokens": {
           "type": "integer"
         },
-        "timing": {
-          "$ref": "#/$defs/ReplyTiming"
-        },
         "errored": {
           "type": "boolean"
         },
@@ -2081,7 +2168,7 @@
         "truncated": {
           "type": "boolean"
         },
-        "clipped": {
+        "off_form": {
           "type": "boolean"
         },
         "forbidden": {
@@ -2127,10 +2214,7 @@
         "truncated_retry": {
           "type": "integer"
         },
-        "unavailable": {
-          "type": "integer"
-        },
-        "truncated": {
+        "off_form": {
           "type": "integer"
         },
         "accuracy": {
@@ -2154,6 +2238,15 @@
     },
     "Tasks": {
       "properties": {
+        "way": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "string"
+        },
+        "retries": {
+          "type": "integer"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/TaskItem"

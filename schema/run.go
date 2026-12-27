@@ -35,11 +35,11 @@ const (
 	SuiteVersion = "2.0"
 	// MaxDocBytes is the decompressed size cap for a submission.
 	MaxDocBytes = 16 << 20
-	// MaxOutputBytes caps each oracle, canary and accuracy output text, and task outputs of suite major 1.
+	// MaxOutputBytes caps each oracle, canary, accuracy and task output text.
 	MaxOutputBytes = 2048
-	// MaxTaskOutputBytes caps a task output from suite 2.0. It holds a whole reply at the largest token budget; a
-	// longer one keeps its end (TaskItem.Clipped).
-	MaxTaskOutputBytes = 16384
+	// MaxLongReplyBytes caps the reply of one round of a long task. It holds a whole reply at the largest token limit; a
+	// longer one keeps its end (LongRound.Clipped).
+	MaxLongReplyBytes = 16384
 	// MaxCheckTextBytes caps each text of an engine check: a reply, and the arguments of one tool call.
 	MaxCheckTextBytes = 4096
 )
@@ -93,9 +93,12 @@ const (
 	// SkipDepthNotReached marks a depth whose request finished but whose prompt the engine did not process in
 	// full (it reported fewer prompt tokens than were sent, or none), so there is no measurement at that depth.
 	SkipDepthNotReached = "depth_not_reached"
-	// SkipTooShort and SkipThinking mark a kind of text (Run.TextSpeed) whose reply could not be used.
+	// SkipTooShort and SkipThinking mark a kind of text (Run.TextSpeed) whose reply could not be used. SkipThinking also marks the
+	// quick questions of a model that always thinks first (Tasks.Skipped).
 	SkipTooShort = "too_short"
 	SkipThinking = "thinking"
+	// SkipTooSlow marks long tasks that would take more than half an hour at the measured speed.
+	SkipTooSlow = "too_slow"
 )
 
 // Failure classes (BENCHMARK_SPEC §11).
@@ -151,6 +154,7 @@ type Run struct {
 	Scenarios []ScenarioResult `json:"scenarios"`
 	Fidelity  *Fidelity        `json:"fidelity,omitempty"`
 	Tasks     *Tasks           `json:"tasks,omitempty"`
+	LongTasks *LongTasks       `json:"long_tasks,omitempty"` // suite 2.0, BENCHMARK_SPEC §8.2
 	// Accuracy is the P8 distributable qbench accuracy phase (BENCHMARK_SPEC §8.5), present in full runs.
 	Accuracy *Accuracy `json:"accuracy,omitempty"`
 	// TextSpeed is the decode speed of three fixed replies, one per kind of text (suite 2.0, BENCHMARK_SPEC §6.7).
@@ -444,9 +448,9 @@ type Drafting struct {
 	Suspected *DraftingSuspicion `json:"suspected,omitempty"`
 }
 
-// DraftingSuspicion is what was seen: the same direction of speeds in the task answers and in the fixed test.
+// DraftingSuspicion is what was seen: the same direction of speeds in the long tasks and in the fixed test.
 type DraftingSuspicion struct {
-	Tasks SpeedGap `json:"tasks"` // fastest and slowest task family, at the same number of replies at once
+	Tasks SpeedGap `json:"tasks"` // fastest and slowest long task, at the same number of replies at once
 	Texts SpeedGap `json:"texts"` // fastest and slowest kind of text in the fixed test
 }
 
@@ -941,7 +945,14 @@ type ReferenceKLD struct {
 
 // ---------- Tasks (BENCHMARK_SPEC §8) ----------
 
+// Tasks are the replies to the task items: the quick questions from suite 2.0 (§8.1), eight task families in suite 1.
 type Tasks struct {
+	// Way is how the quick questions were asked (suite 2.0): "chat" or "opened_reply". Runs made in different ways are not compared.
+	Way string `json:"way,omitempty"`
+	// Skipped is why the quick questions were not asked: "thinking" for a model that always thinks first.
+	Skipped *string `json:"skipped,omitempty"`
+	// Retries is how many requests had to be sent again after an error (suite 2.0).
+	Retries int                    `json:"retries,omitempty"`
 	Items   []TaskItem             `json:"items"`
 	Summary map[string]TaskSummary `json:"summary"`
 	// ForbiddenTokens are the model's chat-template control tokens that every item forbids (BENCHMARK_SPEC §8.3),
@@ -961,12 +972,8 @@ type TaskItem struct {
 
 	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3). All optional. ----
 
-	// Timing is how fast the reply was written (suite 2.0, BENCHMARK_SPEC §6.7). Absent when it could not be timed.
-	Timing *ReplyTiming `json:"timing,omitempty"`
-
-	// Errored marks a harness error (HTTP error, timeout, truncated stream) or an item that the served context cannot
-	// hold: the item is excluded from N and counted in TaskSummary.Errors, never scored as wrong. ErrorKind is a short
-	// class (http, timeout, truncated, unavailable).
+	// Errored marks a harness error (HTTP error, timeout, truncated stream): the item is excluded from N and counted in
+	// TaskSummary.Errors, never scored as wrong. ErrorKind is a short class (http, timeout, truncated).
 	Errored   bool   `json:"errored,omitempty"`
 	ErrorKind string `json:"error_kind,omitempty"`
 	// AnswerInReasoning: the reasoning field was non-empty but the content was empty.
@@ -978,11 +985,10 @@ type TaskItem struct {
 	// TruncatedRetry is true when the answer hit the token budget before a Final answer line and the
 	// client retried the item once with +1024 tokens (suite 1.7). The retry is task-only.
 	TruncatedRetry bool `json:"truncated_retry,omitempty"`
-	// Truncated (suite 2.0): the reply, after its retry, still stopped on the token limit before the answer was
-	// finished. It is scored like any other reply, so it is normally wrong.
+	// Truncated (suite 2.0): the reply stopped on its token limit. The answer is wrong, whatever it says.
 	Truncated bool `json:"truncated,omitempty"`
-	// Clipped (suite 2.0): Output is only the last MaxTaskOutputBytes of the reply. The grade is for that text.
-	Clipped bool `json:"clipped,omitempty"`
+	// OffForm (suite 2.0): the reply was cut off or does not have the asked form. It is wrong.
+	OffForm bool `json:"off_form,omitempty"`
 	// Forbidden are the item's own forbidden strings (two-sided grading); ForbiddenHit lists those that appeared
 	// in the output, including template control tokens from Tasks.ForbiddenTokens.
 	Forbidden    []string `json:"forbidden,omitempty"`
@@ -995,8 +1001,12 @@ const (
 	AnswerChannelReasoning = "reasoning"
 )
 
-// TaskErrUnavailable is the TaskItem.ErrorKind of an item that does not fit the served context (suite 2.0).
-const TaskErrUnavailable = "unavailable"
+// How a model was asked (Tasks.Way, LongTasks.Way).
+const (
+	WayChat     = "chat"         // a chat request with thinking off
+	WayOpened   = "opened_reply" // the engine's own chat template with effort none, and the reply already opened
+	WayThinking = "thinking"     // a chat request with the model's normal thinking; long tasks only
+)
 
 // TaskSummary is one family's tally. From suite 2.0 it covers the fixed items only; the challenge-seeded extras are in
 // Tasks.Items but not in any count here.
@@ -1008,14 +1018,12 @@ type TaskSummary struct {
 	// reasoning_content (a subset of AnswerInReasoning) and TruncatedRetry counts items retried once after
 	// hitting the token budget without a Final answer; all are included in N and Accuracy. Accuracy is
 	// Correct/N, or JSON null ("withheld") when no item was scorable (N == 0); see MarshalJSON.
-	// Suite 2.0: Unavailable is the part of Errors that did not fit the served context; Truncated counts scored
-	// items cut by the token limit even after their retry.
+	// Suite 2.0: OffForm counts the wrong answers that were cut off or did not have the asked form.
 	Errors            int      `json:"errors,omitempty"`
 	AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 	ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
 	TruncatedRetry    int      `json:"truncated_retry,omitempty"`
-	Unavailable       int      `json:"unavailable,omitempty"`
-	Truncated         int      `json:"truncated,omitempty"`
+	OffForm           int      `json:"off_form,omitempty"`
 	Accuracy          *float64 `json:"accuracy" jsonschema:"oneof_type=number;null"`
 }
 
@@ -1028,8 +1036,7 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 		AnswerInReasoning int      `json:"answer_in_reasoning"`
 		ReasoningChannel  int      `json:"reasoning_channel"`
 		TruncatedRetry    int      `json:"truncated_retry"`
-		Unavailable       int      `json:"unavailable"`
-		Truncated         int      `json:"truncated"`
+		OffForm           int      `json:"off_form"`
 		Accuracy          *float64 `json:"accuracy"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -1039,7 +1046,7 @@ func (t *TaskSummary) UnmarshalJSON(b []byte) error {
 	}
 	*t = TaskSummary{N: a.N, Correct: a.Correct, Errors: a.Errors, AnswerInReasoning: a.AnswerInReasoning,
 		ReasoningChannel: a.ReasoningChannel, TruncatedRetry: a.TruncatedRetry,
-		Unavailable: a.Unavailable, Truncated: a.Truncated, Accuracy: a.Accuracy}
+		OffForm: a.OffForm, Accuracy: a.Accuracy}
 	if a.Accuracy != nil && a.N > 0 && math.Abs(*a.Accuracy-float64(a.Correct)/float64(a.N)) < 1e-9 {
 		t.Accuracy = nil
 	}
@@ -1063,10 +1070,9 @@ func (t TaskSummary) MarshalJSON() ([]byte, error) {
 		AnswerInReasoning int      `json:"answer_in_reasoning,omitempty"`
 		ReasoningChannel  int      `json:"reasoning_channel,omitempty"`
 		TruncatedRetry    int      `json:"truncated_retry,omitempty"`
-		Unavailable       int      `json:"unavailable,omitempty"`
-		Truncated         int      `json:"truncated,omitempty"`
+		OffForm           int      `json:"off_form,omitempty"`
 		Accuracy          *float64 `json:"accuracy"`
-	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, t.TruncatedRetry, t.Unavailable, t.Truncated, acc})
+	}{t.N, t.Correct, t.Errors, t.AnswerInReasoning, t.ReasoningChannel, t.TruncatedRetry, t.OffForm, acc})
 }
 
 // TemplateCheck is one row of the chat-template check matrix (BENCHMARK_SPEC §8.4): the same seeded code is
@@ -1080,6 +1086,50 @@ type TemplateCheck struct {
 	PlainLeaks      int    `json:"plain_leaks,omitempty"`
 	Errors          int    `json:"errors,omitempty"` // harness errors excluded from N
 }
+
+// ---------- Long tasks (BENCHMARK_SPEC §8.2) ----------
+
+// LongTasks are the replies to the three long tasks, or why they did not run.
+type LongTasks struct {
+	Way   string     `json:"way,omitempty"` // chat | opened_reply | thinking
+	Tasks []LongTask `json:"tasks"`
+	// ClientScore is the mean of the three tasks, 0 to 100; null when one of them has no score. The server grades the replies itself.
+	ClientScore *float64 `json:"client_score"`
+	Retries     int      `json:"retries,omitempty"` // requests that were sent again after an error
+	Skipped     *string  `json:"skipped"`           // too_slow | ctx
+}
+
+// LongTask is one task: a fixed number of rounds in one chat.
+type LongTask struct {
+	ID          string      `json:"id"` // faults | boxes | cheaper
+	Rounds      []LongRound `json:"rounds"`
+	ClientScore *float64    `json:"client_score"` // 0 to 100; null when more than one round is missing
+}
+
+// Long task ids (LongTask.ID).
+const (
+	LongFaults  = "faults"
+	LongBoxes   = "boxes"
+	LongCheaper = "cheaper"
+)
+
+// LongRound is what came back for one round.
+type LongRound struct {
+	Reply   string `json:"reply"`             // without the thinking
+	Cut     bool   `json:"cut,omitempty"`     // stopped on the token limit
+	Clipped bool   `json:"clipped,omitempty"` // Reply is only the last MaxLongReplyBytes
+	// Error is set when there was no complete reply: http, timeout, truncated, or context (it did not fit the served context).
+	// Such a round is missing, not wrong.
+	Error           string `json:"error,omitempty"`
+	PromptTokens    int    `json:"prompt_tokens"`
+	GenTokens       int    `json:"gen_tokens"`
+	ReasoningTokens int    `json:"reasoning_tokens,omitempty"`
+	// Timing is how fast the reply was written (§6.7). Absent when it could not be timed.
+	Timing *ReplyTiming `json:"timing,omitempty"`
+}
+
+// LongErrContext is the LongRound.Error of a round that did not fit the served context. The others are those of CheckReply.
+const LongErrContext = "context"
 
 // ---------- Engine checks (BENCHMARK_SPEC §6.5) ----------
 

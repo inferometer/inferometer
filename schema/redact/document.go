@@ -46,6 +46,7 @@ var fieldClasses = map[string]class{
 	"tasks.items.forbidden":                     classOutput,
 	"tasks.items.forbidden_hit":                 classOutput,
 	"tasks.forbidden_tokens":                    classOutput,
+	"long_tasks.tasks.rounds.reply":             classOutput,
 	"accuracy.benches.items.answer":             classOutput,
 	"accuracy.benches.items.got":                classOutput,
 	"accuracy.benches.items.gold":               classOutput,
@@ -84,6 +85,8 @@ var fieldClasses = map[string]class{
 	"fidelity.oracle.prompt_id": classToken, "fidelity.oracle.mode": classToken, "fidelity.oracle.sha256": classToken,
 	"fidelity.canaries.sha256": classToken, "fidelity.reference.pack": classToken, "fidelity.reference.method": classToken,
 	"tasks.items.family": classToken, "tasks.items.error_kind": classToken, "tasks.items.answer_channel": classToken,
+	"tasks.way": classToken, "tasks.skipped": classToken,
+	"long_tasks.way": classToken, "long_tasks.skipped": classToken, "long_tasks.tasks.id": classToken, "long_tasks.tasks.rounds.error": classToken,
 	// accuracy.benches.items.error is not listed: it holds transport errors and Python tracebacks, and is not graded.
 	"accuracy.suite": classToken, "accuracy.version": classToken, "accuracy.benches.id": classToken,
 	"accuracy.benches.skipped": classToken, "accuracy.benches.items.error_kind": classToken,
@@ -472,10 +475,16 @@ func repair(r *schema.Run) {
 	}
 	if t := r.Tasks; t != nil {
 		for i := range t.Items {
-			ti := &t.Items[i]
-			cut := false
-			ti.Output, cut = schema.CapTaskOutput(r.SuiteVersion, ti.Output)
-			ti.Clipped = ti.Clipped || cut && schema.TaskOutputLimit(r.SuiteVersion) == schema.MaxTaskOutputBytes
+			t.Items[i].Output = schema.CapUTF8(t.Items[i].Output, schema.MaxOutputBytes)
+		}
+	}
+	if l := r.LongTasks; l != nil {
+		for i := range l.Tasks {
+			for j := range l.Tasks[i].Rounds {
+				rd, cut := &l.Tasks[i].Rounds[j], false
+				rd.Reply, cut = schema.CapLongReply(rd.Reply)
+				rd.Clipped = rd.Clipped || cut
+			}
 		}
 	}
 	for i := range r.EngineChecks {
