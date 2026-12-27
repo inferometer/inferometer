@@ -536,13 +536,16 @@ type QuantPart struct {
 }
 
 type ModelEvidence struct {
-	ServedIDs     []string  `json:"served_ids,omitempty"`
-	FileName      string    `json:"file_name,omitempty"` // basename only, never a full path
-	FileSHA256    string    `json:"file_sha256,omitempty"`
-	GGUF          *GGUFInfo `json:"gguf,omitempty"`
-	OllamaDigest  string    `json:"ollama_digest,omitempty"`
-	LMStudioQuant string    `json:"lmstudio_quant,omitempty"`
-	HFRepo        string    `json:"hf_repo,omitempty"`
+	ServedIDs  []string `json:"served_ids,omitempty"`
+	FileName   string   `json:"file_name,omitempty"` // basename only, never a full path
+	FileSHA256 string   `json:"file_sha256,omitempty"`
+	// FileFingerprint is a fast hash of a local GGUF model: the header and size of every file and samples of the data (BENCHMARK_SPEC §2.3),
+	// as "gguf1:" and 64 hex digits. Two files with different values are different; equal values are almost certainly the same file.
+	FileFingerprint string    `json:"file_fingerprint,omitempty"`
+	GGUF            *GGUFInfo `json:"gguf,omitempty"`
+	OllamaDigest    string    `json:"ollama_digest,omitempty"`
+	LMStudioQuant   string    `json:"lmstudio_quant,omitempty"`
+	HFRepo          string    `json:"hf_repo,omitempty"`
 	// Size is the exact size of the model files that were benchmarked. Set it with SetSize.
 	Size *ModelSize     `json:"size,omitempty"`
 	Raw  map[string]any `json:"raw,omitempty"` // other adapter-reported metadata
@@ -632,7 +635,16 @@ type ModelIdentity struct {
 	Quant     string `json:"quant"`               // Q4_K_M, AWQ, FP8, MXFP4, BF16...
 	Format    string `json:"format"`              // gguf, safetensors, exl3, mlx
 	Quantizer string `json:"quantizer,omitempty"` // unsloth, bartowski, official...
+	// QuantizerSource says where Quantizer comes from: MakerUser, MakerFile or MakerEngine. Absent in runs of older clients.
+	QuantizerSource string `json:"quantizer_source,omitempty"`
 }
+
+// ModelIdentity.QuantizerSource values, best first.
+const (
+	MakerUser   = "user"   // typed by the user
+	MakerFile   = "file"   // the model file's own metadata, read by the client
+	MakerEngine = "engine" // reported by the engine: a name, a publisher or the account of a Hugging Face repo
+)
 
 // ---------- Performance (BENCHMARK_SPEC §6) ----------
 
@@ -1094,13 +1106,14 @@ type TemplateCheck struct {
 
 // LongTasks are the replies to the three long tasks, or why they did not run.
 type LongTasks struct {
-	Way        string     `json:"way,omitempty"`         // chat | opened_reply | thinking
-	OpenedWith string     `json:"opened_with,omitempty"` // as in Tasks
-	Tasks      []LongTask `json:"tasks"`
+	Way   string     `json:"way,omitempty"` // chat | opened_reply | thinking
+	Tasks []LongTask `json:"tasks"`
 	// ClientScore is the mean of the three tasks, 0 to 100; null when one of them has no score. The server grades the replies itself.
 	ClientScore *float64 `json:"client_score" jsonschema:"oneof_type=number;null"`
 	Retries     int      `json:"retries,omitempty"` // requests that were sent again after an error
 	Skipped     *string  `json:"skipped"`           // too_slow | ctx
+	// PredictedS is how many seconds they would have taken, when Skipped is "too_slow".
+	PredictedS float64 `json:"predicted_s,omitempty"`
 }
 
 // LongTask is one task: a fixed number of rounds in one chat.

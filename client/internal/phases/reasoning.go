@@ -13,7 +13,7 @@ import (
 // reasoningAllowance is extra max_tokens granted when a model reasons even with thinking
 // disabled (observed: Inkling 2 Mini on Strata reasons at reasoning_effort "none").
 // The answer budget (req.MaxTokens) is kept for the content; reasoning gets its own allowance.
-const reasoningAllowance = 1024
+const reasoningAllowance = runner.RetryAllowance
 
 // completeWithAllowance runs req; if the model spent the budget on reasoning and produced
 // little or no content, it retries once with MaxTokens + reasoningAllowance. Tokens are

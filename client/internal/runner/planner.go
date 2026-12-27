@@ -41,6 +41,8 @@ type Item struct {
 	TextVaries    bool          // the engine drafts, so its decode speed differs from text to text
 	Priority      int           // lower runs first
 	Cost          time.Duration // per-rep override; 0 = derive from pp/tg model
+	// Expect predicts one rep for the time left when that is more than the planner counts with; nil = Cost.
+	Expect func() time.Duration
 }
 
 // Planner implements the budget planner of BENCHMARK_SPEC §10.

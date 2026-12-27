@@ -52,6 +52,22 @@ func (p *Planner) LoadTime(l Load) time.Duration {
 	return time.Duration(float64(l.N) * (one + dec) * float64(time.Second))
 }
 
+// RetryAllowance is the room that a chat request gets on its second try, after the model spent the whole limit on thinking.
+const RetryAllowance = 1024
+
+// ChatCost predicts one chat request with thinking off. reply is the usual length of the answer. A model that thinks all the same writes its
+// thinking first, and when that takes the whole limit, the request is sent again with more room.
+func (e *Env) ChatCost(prompt, reply, limit int) time.Duration {
+	if e.Trial == nil || e.Trial.Thinking <= 0 {
+		return e.Planner.ReqCost(prompt, reply)
+	}
+	need := e.Trial.Thinking + reply
+	if e.Trial.Thinking < limit {
+		return e.Planner.ReqCost(prompt, min(need, limit))
+	}
+	return e.Planner.ReqCost(prompt, limit) + e.Planner.ReqCost(prompt, min(need, limit+RetryAllowance))
+}
+
 // Measured reports whether P3 has measured both a prefill and a decode rate.
 func (p *Planner) Measured() bool { return p.ppSeen && p.tgSeen }
 
@@ -104,7 +120,7 @@ func (e *Env) itemsLeft(items []Item) (started func(it Item)) {
 		var d time.Duration
 		for _, it := range items {
 			if !past[it.ID] {
-				d += time.Duration(max(1, it.Reps)) * e.Planner.RepCost(it)
+				d += e.itemTime(it)
 			}
 		}
 		return d
@@ -115,6 +131,15 @@ func (e *Env) itemsLeft(items []Item) (started func(it Item)) {
 		}
 		current = it.ID
 	}
+}
+
+// itemTime is the predicted time of an item, for the time left. The planner's own cost stays as it is: it decides what is run.
+func (e *Env) itemTime(it Item) time.Duration {
+	per := e.Planner.RepCost(it)
+	if it.Expect != nil {
+		per = it.Expect()
+	}
+	return time.Duration(max(1, it.Reps)) * per
 }
 
 // phaseTime is one line of a time breakdown.
@@ -387,7 +412,7 @@ func (ScenarioPhase) Estimate(e *Env) (PhaseEstimate, bool) {
 	var d time.Duration
 	runnable, _ := scenarioSplit(e)
 	for _, it := range runnable {
-		d += time.Duration(max(1, it.Reps)) * e.Planner.RepCost(it)
+		d += e.itemTime(it)
 	}
 	return PhaseEstimate{Time: d}, true
 }

@@ -464,6 +464,8 @@ func TestLongTasksValidate(t *testing.T) {
 	}{
 		{"good", func(*LongTasks) {}, ""},
 		{"too slow", func(l *LongTasks) { *l = LongTasks{Skipped: &slow} }, ""},
+		{"too slow, and how slow", func(l *LongTasks) { *l = LongTasks{Skipped: &slow, PredictedS: 2700} }, ""},
+		{"a predicted time without a skip", func(l *LongTasks) { l.PredictedS = 2700 }, "long_tasks.predicted_s"},
 		{"nothing", func(l *LongTasks) { l.Tasks = nil }, "long_tasks.tasks"},
 		{"skipped with tasks", func(l *LongTasks) { l.Skipped = &slow }, "long_tasks.tasks"},
 		{"no way", func(l *LongTasks) { l.Way = "" }, "long_tasks.way"},
@@ -493,5 +495,30 @@ func TestLongTasksValidate(t *testing.T) {
 	}
 	if s, cut := CapLongReply(strings.Repeat("é", MaxLongReplyBytes) + "end"); !cut || len(s) > MaxLongReplyBytes || !utf8.ValidString(s) || !strings.HasSuffix(s, "end") {
 		t.Errorf("clipped to %d bytes", len(s))
+	}
+}
+
+func TestModelFileValidate(t *testing.T) {
+	hash := strings.Repeat("0a", 32)
+	for _, c := range []struct {
+		fingerprint, maker, source string
+		ok                         bool
+	}{
+		{"", "", "", true},
+		{"gguf1:" + hash, "unsloth", MakerFile, true},
+		{"gguf2:" + hash, "unsloth", MakerEngine, true},
+		{"", "unsloth", "", true}, // an older client
+		{hash, "", "", false},
+		{"gguf1:" + hash[1:], "", "", false},
+		{"/home/x:" + hash, "", "", false},
+		{"", "unsloth", "folder", false},
+		{"", "", MakerUser, false},
+	} {
+		r := goldenRun()
+		r.Model.Evidence.FileFingerprint = c.fingerprint
+		r.Model.UserConfirmed = &ModelIdentity{BaseModel: "m", Quant: "Q4_K_M", Format: "gguf", Quantizer: c.maker, QuantizerSource: c.source}
+		if err := r.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
 	}
 }

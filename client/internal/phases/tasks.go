@@ -61,6 +61,9 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 		}
 		note(env, taskgrade.QuickLines(env.Run.Tasks))
 	}
+	if thinks(env) {
+		a.way, a.block = schema.WayThinking, ""
+	}
 	if env.Run.LongTasks = askLong(ctx, a); ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -91,7 +94,7 @@ func askShort(ctx context.Context, a *asker) {
 func plan(env *runner.Env) []string {
 	var parts []string
 	if t := env.Trial; t != nil && t.Way != schema.WayThinking && t.Latency > 0 {
-		parts = append(parts, fmt.Sprintf("%d quick questions about %s (%.1f s each, %d at a time)", tasks.QuickTotal, runner.Approx(quickTime(env)), t.Latency.Seconds(), t.Together))
+		parts = append(parts, fmt.Sprintf("%d quick questions about %s (%s each, %d at a time)", tasks.QuickTotal, runner.Approx(quickTime(env)), each(t.Latency), t.Together))
 	}
 	if env.Planner != nil && env.Planner.Measured() {
 		if d := longTime(env, thinks(env)); d > longLimit {
@@ -106,9 +109,18 @@ func plan(env *runner.Env) []string {
 	return []string{"questions: " + strings.Join(parts, "; ")}
 }
 
-// thinks reports whether the long tasks will run with the model's thinking.
+// each says the time of one question.
+func each(d time.Duration) string {
+	if d < 100*time.Millisecond {
+		return "under 0.1 s"
+	}
+	return fmt.Sprintf("%.1f s", d.Seconds())
+}
+
+// thinks reports whether the long tasks will run with the model's thinking: also when only an empty thinking block kept the model from it.
+// Without its thinking such a model writes on to the token limit, which says nothing about it. The quick questions keep the block.
 func thinks(env *runner.Env) bool {
-	return onlyThinking(env) || env.Trial != nil && env.Trial.Way == schema.WayThinking
+	return onlyThinking(env) || env.Trial != nil && (env.Trial.Way == schema.WayThinking || env.Trial.Block != "")
 }
 
 // longShown is the predicted time of the long tasks, 0 when they will be left out.
@@ -307,6 +319,10 @@ func (a *asker) try(ctx context.Context) runner.Trial {
 	if chat.answered == 0 || chat.works() {
 		return t // without any answer there is nothing to learn; the questions will record the errors
 	}
+	thinking := 2*chat.thought > chat.answered
+	if thinking {
+		t.Thinking = a.thinkingTokens(ctx)
+	}
 	if a.env.CanOpenReply() {
 		if opened := a.probe(ctx, schema.WayOpened); opened.works() {
 			t.Way, t.Latency = schema.WayOpened, opened.latency()
@@ -319,10 +335,22 @@ func (a *asker) try(ctx context.Context) runner.Trial {
 			a.block = ""
 		}
 	}
-	if 2*chat.thought > chat.answered {
+	if thinking {
 		t.Way = schema.WayThinking
 	}
 	return t
+}
+
+// thinkingTokens asks one question with room to think, to see how much this model writes before a short answer. The other phases send their
+// requests again with the same room.
+func (a *asker) thinkingTokens(ctx context.Context) int {
+	it := probeItems()[0]
+	limit := it.MaxTokens + reasoningAllowance
+	r, _, err := a.ask(ctx, schema.WayChat, user(it.Prompt), limit, true, attemptTimeout(limit))
+	if err != nil {
+		return 0
+	}
+	return max(r.CompletionTokens, r.ReasoningTokens)
 }
 
 // probeItems are the first questions of the first four kinds, in both forms.

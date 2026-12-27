@@ -1,8 +1,10 @@
 package phases
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -53,10 +55,10 @@ func outcomeOf(run *schema.Run) (o outcome) {
 	}
 	_, o.score = tasks.QuickScore(rs)
 	if l := run.LongTasks; l != nil {
-		if l.OpenedWith != t.OpenedWith {
-			o.block += " and " + l.OpenedWith
-		}
 		o.longWay, o.longSkipped, o.retried = l.Way, str(l.Skipped), o.retried || l.Retries > 0
+		if (l.PredictedS > longLimit.Seconds()) != (o.longSkipped == schema.SkipTooSlow) {
+			o.longSkipped += fmt.Sprintf(", predicted %.0f s", l.PredictedS)
+		}
 		if l.ClientScore != nil {
 			o.long = math.Round(*l.ClientScore)
 		}
@@ -143,9 +145,15 @@ func TestTasksRun(t *testing.T) {
 		{"needs the opened reply", fakeengine.Config{Slots: 4, Think: 300, Opens: true}, nil,
 			with(func(o *outcome) { o.way, o.longWay = opened, opened })},
 		{"needs an empty block, which its template shows", fakeengine.Config{Slots: 4, Think: 300, Opens: true, NeedsBlock: true, ShowsBlock: true}, nil,
-			with(func(o *outcome) { o.way, o.longWay, o.block = opened, opened, fakeengine.EmptyBlock })},
+			with(func(o *outcome) { o.way, o.longWay, o.block = opened, thinking, fakeengine.EmptyBlock })},
 		{"needs an empty block, which its replies show", fakeengine.Config{Slots: 4, Think: 300, Opens: true, NeedsBlock: true}, nil,
-			with(func(o *outcome) { o.way, o.longWay, o.block = opened, opened, fakeengine.EmptyBlock })},
+			with(func(o *outcome) { o.way, o.longWay, o.block = opened, thinking, fakeengine.EmptyBlock })},
+		{"needs an empty block, slow", fakeengine.Config{Slots: 1, Think: 300, Opens: true, NeedsBlock: true}, func(e *runner.Env) {
+			e.Planner.ObservePP(0, 500)
+			e.Planner.ObserveTG(0, 20) // fast enough without thinking
+		}, with(func(o *outcome) {
+			o.way, o.block, o.longWay, o.longSkipped, o.rounds, o.long = opened, fakeengine.EmptyBlock, "", schema.SkipTooSlow, 0, -1
+		})},
 		{"always thinks, also after an empty block", fakeengine.Config{Slots: 4, Think: 300, Opens: true, Stubborn: true, ShowsBlock: true}, nil,
 			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
 		{"thinks a little, but answers", fakeengine.Config{Slots: 1, Think: 1}, nil, good},
@@ -478,3 +486,57 @@ func TestOpenReplyInChat(t *testing.T) {
 		}
 	})
 }
+
+func TestTimeOfOneQuestion(t *testing.T) {
+	for d, want := range map[time.Duration]string{0: "under 0.1 s", 26 * time.Millisecond: "under 0.1 s", 100 * time.Millisecond: "0.1 s", 940 * time.Millisecond: "0.9 s"} {
+		if got := each(d); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
+	}
+}
+
+// The engine checks and the fidelity prompts take much longer with a model that always thinks. What is announced must be near what they take.
+func TestAlwaysThinkingIsPredicted(t *testing.T) {
+	for _, think := range []int{60, 300, 3000} {
+		t.Run(fmt.Sprint(think), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				usual := map[int]int{128: 100, 256: 45, 512: 130} // reply lengths by token limit, as in real runs
+				eng := fakeengine.New(fakeengine.Config{Step: 5 * time.Millisecond, Prefill: 100 * time.Millisecond, Slots: 1, Think: think, Opens: true,
+					Reply: func(_, _ string, limit int) string {
+						return strings.Repeat("word", cmp.Or(usual[limit%runner.RetryAllowance], 12))
+					}})
+				f, _ := adapters.Get("llama.cpp")
+				starts, left, took := map[string]time.Time{}, map[string]time.Duration{}, map[string]time.Duration{}
+				_, err := runner.New(runner.Config{Adapter: f("http://fake", "", eng.Client()), Profile: schema.ProfileStandard, Clock: runner.RealClock,
+					Phases: map[string]runner.Phase{runner.P1: none(runner.P1), runner.P3b: none(runner.P3b), runner.P3c: none(runner.P3c), runner.P4: none(runner.P4),
+						runner.P6: Oracle{}, runner.P7: justPrepare{}, runner.P7b: none(runner.P7b)},
+					Progress: func(e runner.Event) {
+						switch e.Kind {
+						case "start":
+							starts[e.Phase], left[e.Phase] = time.Now(), e.Left
+						case "end":
+							took[e.Phase] = time.Since(starts[e.Phase])
+						}
+					}}).Run(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				checks, fidelity := left[runner.P5]-left[runner.P6], left[runner.P6]
+				t.Logf("engine checks: predicted %s, took %s; fidelity: predicted %s, took %s", checks.Round(time.Second), took[runner.P5].Round(time.Second),
+					fidelity.Round(time.Second), took[runner.P6].Round(time.Second))
+				for name, x := range map[string][2]time.Duration{"engine checks": {checks, took[runner.P5]}, "fidelity": {fidelity, took[runner.P6]}} {
+					if r := x[0].Seconds() / x[1].Seconds(); r < 0.6 || r > 1.7 {
+						t.Errorf("%s: predicted %s, took %s", name, x[0], x[1])
+					}
+				}
+			})
+		})
+	}
+}
+
+// justPrepare asks the trial questions and nothing else.
+type justPrepare struct{}
+
+func (justPrepare) ID() string                                   { return runner.P7 }
+func (justPrepare) Run(context.Context, *runner.Env) error       { return nil }
+func (justPrepare) Prepare(ctx context.Context, env *runner.Env) { Tasks{}.Prepare(ctx, env) }

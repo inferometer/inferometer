@@ -243,17 +243,20 @@ const oracleReplyTokens = 100
 
 // oracleCost predicts the oracle, self-determinism and canary requests.
 func oracleCost(env *runner.Env) time.Duration {
-	perPrompt := 1
-	if env.Adapter.Capabilities().RawCompletions {
-		perPrompt = 2
+	raw := env.Adapter.Capabilities().RawCompletions
+	chats := func(prompt, reply, limit, n int) time.Duration {
+		return time.Duration(n) * env.ChatCost(prompt, reply, limit)
 	}
 	var d time.Duration
 	for _, p := range oracle.Prompts() {
-		d += env.Planner.LoadTime(runner.Load{Prompt: approxTokens(p.Raw), Gen: oracleReplyTokens, N: perPrompt})
+		d += chats(approxTokens(p.Raw), oracleReplyTokens, oracle.MaxTokens, 1)
+		if raw { // the model goes on with the text and does not think
+			d += env.Planner.ReqCost(approxTokens(p.Raw), oracleReplyTokens)
+		}
 	}
-	d += env.Planner.LoadTime(runner.Load{Prompt: 200, Gen: oracleReplyTokens, N: len(oracle.SelfDeterminismIDs)})
+	d += chats(200, oracleReplyTokens, oracle.MaxTokens, len(oracle.SelfDeterminismIDs))
 	if env.Run.Challenge != nil {
-		d += env.Planner.LoadTime(runner.Load{Prompt: 200, Gen: oracle.CanaryMaxTokens, N: oracle.CanaryCount})
+		d += chats(200, oracle.CanaryMaxTokens, oracle.CanaryMaxTokens, oracle.CanaryCount)
 	}
 	return d
 }

@@ -2,6 +2,7 @@ package phases
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,8 @@ const longLimit = 30 * time.Minute
 // usualReply is the mean number of tokens in a reply, over 52 measured runs of several models and quants.
 var usualReply = map[string]int{longtasks.Faults: 550, longtasks.Boxes: 660, longtasks.Cheaper: 313}
 
-// usualThinking is what a model that thinks is taken to add to each reply. It is an assumption, not a measurement.
+// usualThinking is what a model that thinks is taken to add to each reply, or what it wrote before one short answer when that is more. It is an
+// assumption, not a measurement.
 const usualThinking = 1500
 
 // askLong runs the three tasks side by side, as far as the engine's slots and context allow. The rounds of one task follow each other.
@@ -35,7 +37,9 @@ func askLong(ctx context.Context, a *asker) *schema.LongTasks {
 	thinking := a.way == schema.WayThinking
 	predicted := longTime(env, thinking)
 	if env.Planner != nil && env.Planner.Measured() && predicted > longLimit {
-		return skip(schema.SkipTooSlow)
+		out := skip(schema.SkipTooSlow)
+		out.PredictedS = math.Round(predicted.Seconds())
+		return out
 	}
 	most := longNeed(ctx, a)
 	if env.NCtx > 0 && most > env.NCtx {
@@ -52,7 +56,7 @@ func askLong(ctx context.Context, a *asker) *schema.LongTasks {
 		total += longtasks.Rounds(id)
 	}
 	meter := env.Meter(total, predicted, min(a.slots, len(longtasks.IDs)))
-	out := &schema.LongTasks{Way: a.way, OpenedWith: a.block}
+	out := &schema.LongTasks{Way: a.way}
 	var mu sync.Mutex
 	done := 0
 	results := make([]schema.LongTask, len(longtasks.IDs))
@@ -185,7 +189,11 @@ func samePrefix(a, b string) (n int) {
 func longTime(env *runner.Env, thinking bool) time.Duration {
 	l := longLoad()
 	if thinking {
-		l.Gen += usualThinking
+		n := usualThinking
+		if env.Trial != nil {
+			n = max(n, env.Trial.Thinking)
+		}
+		l.Gen += n
 	}
 	l.Parallel = min(max(1, env.Slots), len(longtasks.IDs))
 	return loadTime(env, l)

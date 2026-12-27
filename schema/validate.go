@@ -286,6 +286,8 @@ func (v *validator) longScore(f string, s *float64) {
 	}
 }
 
+var fingerprintRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}:[0-9a-f]{64}$`)
+
 func (v *validator) openedWith(field, way, block string) {
 	if block != "" && way != WayOpened {
 		v.add(field, "only with way opened_reply")
@@ -306,7 +308,9 @@ func (v *validator) longTasks(l *LongTasks) {
 	if l.Skipped == nil && l.Way != WayChat && l.Way != WayOpened && l.Way != WayThinking {
 		v.add("long_tasks.way", "must be chat, opened_reply or thinking")
 	}
-	v.openedWith("long_tasks.opened_with", l.Way, l.OpenedWith)
+	if l.PredictedS < 0 || l.PredictedS > 1e7 || l.PredictedS > 0 && (l.Skipped == nil || *l.Skipped != SkipTooSlow) {
+		v.add("long_tasks.predicted_s", "the predicted seconds, only when skipped as too slow")
+	}
 	v.nonNeg("long_tasks.retries", l.Retries, 0)
 	v.longScore("long_tasks.client_score", l.ClientScore)
 	seen := map[string]bool{}
@@ -583,6 +587,19 @@ func (r *Run) Validate() error {
 	// Model
 	if strings.ContainsAny(r.Model.Evidence.FileName, `/\`) {
 		v.add("model.evidence.file_name", "must be a basename, not a path")
+	}
+	if fp := r.Model.Evidence.FileFingerprint; fp != "" && !fingerprintRE.MatchString(fp) {
+		v.add("model.evidence.file_fingerprint", "must be a method name, a colon and 64 hex digits")
+	}
+	if id := r.Model.UserConfirmed; id != nil {
+		switch id.QuantizerSource {
+		case "", MakerUser, MakerFile, MakerEngine:
+		default:
+			v.add("model.user_confirmed.quantizer_source", "must be user, file or engine")
+		}
+		if id.QuantizerSource != "" && id.Quantizer == "" {
+			v.add("model.user_confirmed.quantizer_source", "needs a quantizer")
+		}
 	}
 	if sz := r.Model.Evidence.Size; sz != nil {
 		if sz.WeightBytes <= 0 || sz.WeightBytes > maxModelBytes {

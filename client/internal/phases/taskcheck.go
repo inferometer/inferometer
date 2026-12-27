@@ -245,6 +245,6 @@ func runTemplateChecks(ctx context.Context, env *runner.Env, slots int, ctrl []s
 // templateCost predicts the time of all template requests (2 per pair) at the given parallelism.
 func templateCost(env *runner.Env, slots int) time.Duration {
 	reqs := 2 * len(tasks.TemplateStructures()) * templatePairsFor(env.Run.Profile)
-	per := env.Planner.ReqCost(templatePromptTokens, tasks.TemplateMaxTokens/4)
+	per := env.ChatCost(templatePromptTokens, tasks.TemplateMaxTokens/4, tasks.TemplateMaxTokens)
 	return per * time.Duration(reqs) / time.Duration(max(1, slots))
 }

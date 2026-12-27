@@ -939,9 +939,6 @@
         "way": {
           "type": "string"
         },
-        "opened_with": {
-          "type": "string"
-        },
         "tasks": {
           "items": {
             "$ref": "#/$defs/LongTask"
@@ -963,6 +960,9 @@
         },
         "skipped": {
           "type": "string"
+        },
+        "predicted_s": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -1115,6 +1115,9 @@
         "file_sha256": {
           "type": "string"
         },
+        "file_fingerprint": {
+          "type": "string"
+        },
         "gguf": {
           "$ref": "#/$defs/GGUFInfo"
         },
@@ -1149,6 +1152,9 @@
           "type": "string"
         },
         "quantizer": {
+          "type": "string"
+        },
+        "quantizer_source": {
           "type": "string"
         }
       },

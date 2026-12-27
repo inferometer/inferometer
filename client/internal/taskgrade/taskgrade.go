@@ -5,6 +5,7 @@ package taskgrade
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/inferometer/inferometer/schema"
@@ -155,6 +156,9 @@ func LongLines(l *schema.LongTasks) []string {
 		switch why {
 		case schema.SkipTooSlow:
 			why = "they would take more than half an hour at this speed"
+			if m := math.Round(l.PredictedS / 60); m > 0 {
+				why = fmt.Sprintf("they would take about %.0f minutes at this speed, and the limit is 30", m)
+			}
 		case schema.SkipCtx:
 			why = "they do not fit the served context"
 		}

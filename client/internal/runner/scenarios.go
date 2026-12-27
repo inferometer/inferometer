@@ -30,14 +30,15 @@ const (
 	jsonPromptTokens, jsonGenTokens = 450, 130
 
 	chatContext = 1500 // tokens of the longest conversation with its last reply
-	// checkAllowance is the extra room for a model that spent the limit on reasoning although thinking is off.
-	checkAllowance = 1024
 )
 
 func scenarioItems(e *Env) []Item {
 	p := e.Planner
 	chat := Item{ID: chatScenario, Kind: "scenario", Priority: 0, Required: true, Reps: checks.Dialogs, MinReps: 1,
-		PromptTokens: chatContext, Cost: checks.DialogTurns * p.ReqCost(turnPromptTokens, turnGenTokens)}
+		PromptTokens: chatContext, Cost: checks.DialogTurns * p.ReqCost(turnPromptTokens, turnGenTokens),
+		Expect: func() time.Duration {
+			return checks.DialogTurns * e.ChatCost(turnPromptTokens, turnGenTokens, checks.AnswerMaxTokens)
+		}}
 	if e.Profile.Name == schema.ProfileQuick {
 		chat.Reps = 1
 		return []Item{chat}
@@ -45,9 +46,15 @@ func scenarioItems(e *Env) []Item {
 	cases := func(id string) time.Duration { return time.Duration(checks.Count(checkSuite, id)) }
 	return []Item{chat,
 		{ID: schema.CheckToolCalls, Kind: "scenario", Priority: 1, Reps: 1, PromptTokens: toolPromptTokens, GenTokens: checks.ToolMaxTokens,
-			Cost: cases(schema.CheckToolCalls) * p.ReqCost(toolPromptTokens, toolGenTokens)},
+			Cost: cases(schema.CheckToolCalls) * p.ReqCost(toolPromptTokens, toolGenTokens),
+			Expect: func() time.Duration {
+				return cases(schema.CheckToolCalls) * e.ChatCost(toolPromptTokens, toolGenTokens, checks.ToolMaxTokens)
+			}},
 		{ID: schema.CheckJSONSchema, Kind: "scenario", Priority: 2, Reps: 1, PromptTokens: 2 * jsonPromptTokens, GenTokens: checks.JSONMaxTokens,
-			Cost: cases(schema.CheckJSONSchema) * p.ReqCost(jsonPromptTokens, jsonGenTokens)},
+			Cost: cases(schema.CheckJSONSchema) * p.ReqCost(jsonPromptTokens, jsonGenTokens),
+			Expect: func() time.Duration {
+				return cases(schema.CheckJSONSchema) * e.ChatCost(jsonPromptTokens, jsonGenTokens, checks.JSONMaxTokens)
+			}},
 	}
 }
 
@@ -114,7 +121,7 @@ func (e *Env) ask(ctx context.Context, req adapters.GenRequest) (schema.CheckRep
 	}
 	res, err := send()
 	if err == nil && res.FinishReason == "length" && strings.TrimSpace(res.Text) == "" && len(res.ToolCalls) == 0 && res.Reasoning != "" {
-		req.MaxTokens += checkAllowance
+		req.MaxTokens += RetryAllowance
 		var more adapters.GenResult
 		if more, err = send(); err == nil {
 			more.T0, more.TFirst = res.T0, res.TFirst // the wait for the first token was the first request's
