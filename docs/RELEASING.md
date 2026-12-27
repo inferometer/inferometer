@@ -18,6 +18,11 @@ If the four R2 secrets are absent the checksum handoff step logs a warning and i
 downloadable archives still succeed. Add the secrets and re-run the `official-builds` workflow (or import the
 release's `binaries.sha256` manually) to finish registration.
 
+## Before the tag
+
+Run `scripts/check-live-suite.sh` on your own machine. It must say that the server's signed manifest has the suite of this client. The release
+job runs it too, but Cloudflare's bot protection usually refuses GitHub's machines (403), and then the job only warns.
+
 ## What happens on a `v*` tag
 
 1. `ibgpu.yml` builds the GPU microbench helper on every platform and, on Windows, the AMD telemetry helper
