@@ -93,7 +93,7 @@ func (ScenarioPhase) Run(ctx context.Context, e *Env) error {
 			e.SkipTests("scenario", it, reason)
 		}
 	}
-	started := e.itemsLeft(runnable)
+	started := e.itemsLeft(e.withRoom(runnable))
 	done := 0
 	return e.Planner.Schedule(ctx, runnable,
 		func(it Item, reps int) error {

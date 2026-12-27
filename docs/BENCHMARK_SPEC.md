@@ -1050,7 +1050,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    requests without outliers, sent as many at once as the engine has slots, times 600 (612 with a challenge), over the number sent at once. The speed of long prompts says little about them: an engine with part of the model in
    RAM needed 1 to 2.4 s for each. Without a measured question there is no estimate. The 8 questions have
    the mean length of all 600, and each way of asking is tried with 8 others, because an engine is quicker with a question it has just seen. When
-   the model thinks although the request says no, the easy question of §8.1a shows how much. The engine checks, fidelity and template checks are then predicted with that thinking, and with the second
+   the model thinks although the request says no, the easy question of §8.1a shows how much. The engine checks may then take several times
+   their budget; checks and fidelity prompts that find no room after that are not counted. The engine checks, fidelity and template checks are then predicted with that thinking, and with the second
    request they send when it takes the whole limit. The prediction follows the pace of the finished steps within a phase and is refined after each
    phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
    continuously; other output gets a line every 2 minutes.

@@ -33,6 +33,8 @@ type PhaseEstimate struct {
 	Time time.Duration
 	// OwnTime: the phase does not count against the profile's cap (depth sweep, task suites).
 	OwnTime bool
+	// Scheduled: Time already leaves out what the phase's budget has no room for, and the rest runs to its end.
+	Scheduled bool
 	// Excludes names work of the phase whose length is not known yet.
 	Excludes string
 }
@@ -151,6 +153,25 @@ func (e *Env) itemsLeft(items []Item) (started func(it Item)) {
 	}
 }
 
+// thinksAnyway: the trial showed that the model thinks although the request says no.
+func (e *Env) thinksAnyway() bool { return e.Trial != nil && e.Trial.Thinking > 0 }
+
+// withRoom leaves out the optional items that the planner will skip, because the thinking in the items before them uses up the phase's budget.
+func (e *Env) withRoom(items []Item) (out []Item) {
+	if !e.thinksAnyway() {
+		return items
+	}
+	room := e.Planner.budgetOf(P5)
+	for _, it := range items {
+		if !it.Required && time.Duration(minReps(it))*e.Planner.RepCost(it) > room {
+			continue
+		}
+		out = append(out, it)
+		room -= e.itemTime(it)
+	}
+	return out
+}
+
 // itemTime is the predicted time of an item, for the time left. The planner's own cost stays as it is: it decides what is run.
 func (e *Env) itemTime(it Item) time.Duration {
 	per := e.Planner.RepCost(it)
@@ -180,7 +201,10 @@ func (e *Env) laterTimes(used time.Duration) (out []phaseTime, ok bool) {
 			return nil, false
 		}
 		if !pe.OwnTime {
-			pe.Time = min(pe.Time, e.Planner.phaseLimit(ph.ID()), room)
+			if !pe.Scheduled {
+				pe.Time = min(pe.Time, e.Planner.phaseLimit(ph.ID()))
+			}
+			pe.Time = min(pe.Time, room)
 			room -= pe.Time
 		}
 		out = append(out, phaseTime{ph.ID(), pe})
@@ -197,6 +221,19 @@ func (p *Planner) phaseLimit(id string) time.Duration {
 	return math.MaxInt64
 }
 
+// ownTime reports whether the current phase does not count against the profile's cap.
+func (e *Env) ownTime() bool {
+	return e.phase == P3b || e.phase == P3c || e.phase == P7b || untimed(e.phase)
+}
+
+// budgetOf is the budget of a phase that runs now or later, with what the phases before it have left over so far.
+func (p *Planner) budgetOf(id string) time.Duration {
+	if p.cur == id {
+		return p.curBudget
+	}
+	return p.budgets[id] + max(0, p.Remaining())
+}
+
 // TimeLeft predicts the rest of the run. ok is false until the speeds it needs are measured.
 func (e *Env) TimeLeft() (left time.Duration, ok bool) {
 	if e.Planner == nil || !e.Planner.Measured() {
@@ -206,9 +243,12 @@ func (e *Env) TimeLeft() (left time.Duration, ok bool) {
 		if left = e.left(); left < 0 {
 			return 0, false
 		}
+		if !e.ownTime() {
+			left = min(left, max(0, e.Planner.cap()-e.Planner.Elapsed())) // no new request starts after the cap
+		}
 	}
 	used := left
-	if e.phase == P3b || e.phase == P3c || e.phase == P7b || e.phase == P7 {
+	if e.ownTime() {
 		used = 0
 	}
 	later, ok := e.laterTimes(used)
@@ -429,10 +469,11 @@ func (DepthPhase) Estimate(e *Env) (PhaseEstimate, bool) {
 func (ScenarioPhase) Estimate(e *Env) (PhaseEstimate, bool) {
 	var d time.Duration
 	runnable, _ := scenarioSplit(e)
+	runnable = e.withRoom(runnable)
 	for _, it := range runnable {
 		d += e.itemTime(it)
 	}
-	return PhaseEstimate{Time: d}, true
+	return PhaseEstimate{Time: d, Scheduled: e.thinksAnyway()}, true
 }
 
 // Estimate implements Estimator.

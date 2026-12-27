@@ -763,6 +763,42 @@ func TestAlwaysThinkingIsPredicted(t *testing.T) {
 	}
 }
 
+// As measured with DeepSeek R1 8B on a GTX 1080: 33 tokens/s and about 600 tokens of thinking. The engine checks take several times their budget, the later checks
+// find no room, and fidelity ends at the cap.
+func TestSlowThinkingIsPredicted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		eng := fakeengine.New(fakeengine.Config{Step: 30 * time.Millisecond, Prefill: 100 * time.Millisecond, Slots: 1, Think: 600, Opens: true,
+			Reply: func(_, _ string, limit int) string { return strings.Repeat("word", 12) }})
+		f, _ := adapters.Get("llama.cpp")
+		started, left, took := map[string]time.Time{}, map[string]time.Duration{}, map[string]time.Duration{}
+		run, err := runner.New(runner.Config{Adapter: f("http://fake", "", eng.Client()), Profile: schema.ProfileStandard, Clock: runner.RealClock,
+			Phases: map[string]runner.Phase{runner.P1: none(runner.P1), runner.P3b: none(runner.P3b), runner.P3c: none(runner.P3c), runner.P4: none(runner.P4),
+				runner.P6: Oracle{}, runner.P7: justPrepare{}, runner.P7b: none(runner.P7b)},
+			Progress: func(e runner.Event) {
+				switch e.Kind {
+				case "start":
+					started[e.Phase], left[e.Phase] = time.Now(), e.Left
+				case "end":
+					took[e.Phase] = time.Since(started[e.Phase])
+				}
+			}}).Run(context.Background())
+		if err != nil && !errors.Is(err, runner.ErrPartial) {
+			t.Fatal(err)
+		}
+		rest := took[runner.P5] + took[runner.P6]
+		t.Logf("before the checks %s, at their start %s, after them %s; took %s and %s; %d checks", left[runner.P3c].Round(time.Second), left[runner.P5].Round(time.Second),
+			left[runner.P6].Round(time.Second), took[runner.P5].Round(time.Second), took[runner.P6].Round(time.Second), len(run.EngineChecks))
+		if took[runner.P5] < 8*time.Minute {
+			t.Fatalf("the engine checks took only %s", took[runner.P5])
+		}
+		for name, x := range map[string][2]time.Duration{"before the checks": {left[runner.P3c], rest}, "at their start": {left[runner.P5], rest}, "after them": {left[runner.P6], took[runner.P6]}} {
+			if r := x[0].Seconds() / x[1].Seconds(); (r < 0.7 || r > 1.4) && (x[0]-x[1]).Abs() > 30*time.Second {
+				t.Errorf("%s: predicted %s, took %s", name, x[0], x[1])
+			}
+		}
+	})
+}
+
 // justPrepare asks the trial questions and nothing else.
 type justPrepare struct{}
 
