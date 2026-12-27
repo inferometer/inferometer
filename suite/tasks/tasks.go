@@ -25,7 +25,7 @@ type Item struct {
 	Difficulty int    `json:"difficulty"`
 	Prompt     string `json:"prompt"`
 	// Answer is the reference answer. For most families it is the expected final
-	// answer text. For "constraints" and "minutes" it is the encoded rule list the grader checks.
+	// answer text. For "constraints" it is the encoded rule list the grader checks.
 	Answer    string `json:"answer"`
 	MaxTokens int    `json:"max_tokens"`
 	// Forbidden are strings that must not appear in the output (two-sided grading, SPEC §8.3). No generator sets

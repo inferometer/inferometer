@@ -59,19 +59,21 @@ func TestQuickItemsAreThePrototypes(t *testing.T) {
 	}
 }
 
-// storedReply is one reply of a stored run with what the prototype read in it.
+// storedReply is one real reply with what a second implementation read in it. That one is in Python and was written from the text of
+// BENCHMARK_SPEC §8.1.
 type storedReply struct {
-	Kind   string  `json:"k"`
-	Index  int     `json:"i"`
-	Text   string  `json:"t"`
-	Answer *string `json:"a"` // null: not in the asked form
-	Right  bool    `json:"r"`
+	Kind   string `json:"k"`
+	Index  int    `json:"i"`
+	Text   string `json:"t"`
+	Answer string `json:"a"`
+	InForm bool   `json:"f"`
+	Right  bool   `json:"r"`
 }
 
-// TestQuickGradingIsThePrototypes reads every file in testdata/quick: real replies of several models and engines.
-func TestQuickGradingIsThePrototypes(t *testing.T) {
+// TestQuickGradingIsTheSpecs reads every file in testdata/quick: real replies of several models and engines.
+func TestQuickGradingIsTheSpecs(t *testing.T) {
 	files, _ := filepath.Glob("testdata/quick/*.json.gz")
-	n, right, off := 0, 0, 0
+	n := 0
 	for _, f := range files {
 		r, err := os.Open(f)
 		if err != nil {
@@ -87,6 +89,7 @@ func TestQuickGradingIsThePrototypes(t *testing.T) {
 			t.Fatal(err)
 		}
 		for run, replies := range runs {
+			right, off := 0, 0
 			for _, s := range replies {
 				it, ok := ItemAt(2, s.Kind, s.Index)
 				if !ok {
@@ -94,13 +97,8 @@ func TestQuickGradingIsThePrototypes(t *testing.T) {
 				}
 				got, inForm := QuickAnswer(s.Index, s.Text)
 				isRight, isOff := GradeQuick(it, s.Text, false)
-				// The prototype calls a reply without any answer in FormRead in form and wrong; here it is off form and wrong.
-				want, wantForm := "", s.Answer != nil
-				if wantForm {
-					want = *s.Answer
-				}
-				if got != want || isRight != s.Right || inForm != (wantForm && want != "") || isOff == inForm {
-					t.Errorf("%s %s/%d %q: answer %q in form %v right %v, the prototype read %q %v %v", run, s.Kind, s.Index, s.Text, got, inForm, isRight, want, wantForm, s.Right)
+				if got != s.Answer || inForm != s.InForm || isRight != s.Right || isOff == inForm {
+					t.Errorf("%s %s/%d %q: answer %q in form %v right %v, want %q %v %v", run, s.Kind, s.Index, s.Text, got, inForm, isRight, s.Answer, s.InForm, s.Right)
 				}
 				if n++; isRight {
 					right++
@@ -109,9 +107,9 @@ func TestQuickGradingIsThePrototypes(t *testing.T) {
 					off++
 				}
 			}
+			t.Logf("%s: %d right, %d off form", run, right, off)
 		}
 	}
-	t.Logf("%d replies, %d right, %d off form", n, right, off)
 	if n < 1200 {
 		t.Errorf("only %d stored replies", n)
 	}
@@ -134,7 +132,7 @@ func TestQuickGrading(t *testing.T) {
 		right, off bool
 	}{
 		{"decorated", read, " **" + a + "**\n", false, true, false},
-		{"a sentence after it", read, a + " is next.", false, true, false},
+		{"a sentence that starts with it", read, a + " is next.", false, false, true},
 		{"wrong", read, a + "1", false, false, false},
 		{"cut off, even when it is right", read, a, true, false, true},
 		{"cut off after the answer", read, a + "\n\nThe sequence is", true, true, false},
@@ -154,7 +152,7 @@ func TestQuickGrading(t *testing.T) {
 		{"empty", read, " \n", false, false, true},
 		{"no number or word", read, "?!", false, false, true},
 		{"thinking in the text", read, "<think>\nLet me see", true, false, true},
-		{"other words first", read, "The answer is " + a, false, false, false},
+		{"a sentence", read, "The answer is " + a, false, false, true},
 		{"write", write, "The answer is " + a + ".", false, true, false},
 		{"write in bold", write, "The answer is **" + a + "**.", false, true, false},
 		{"write without its sentence", write, a, false, false, true},
@@ -164,10 +162,60 @@ func TestQuickGrading(t *testing.T) {
 			t.Errorf("%s: right %v off %v", c.name, right, off)
 		}
 	}
-	for index, replies := range map[int][2]string{0: {"12,5", "12.5"}, 30: {"The answer is Yes.", "The answer is yes"}} {
-		a, _ := QuickAnswer(index, replies[0])
-		if b, ok := QuickAnswer(index, replies[1]); a != b || !ok {
-			t.Errorf("%q and %q are the same answer", replies[0], replies[1])
+}
+
+// The same number is right however it is written, and nothing else is.
+func TestQuickValues(t *testing.T) {
+	const read, write = 0, 25
+	for _, c := range []struct {
+		index  int
+		want   string
+		inForm bool
+		texts  []string
+	}{
+		{read, "3402", true, []string{"3402", "3,402", "**3,402**\n", "3402.0", "3402.", "03402", "3,402 euros", "€3,402", "$3402", "3402€", "EUR 3402", "3,402.00", "```\n3402\n```", "```text\n3402\n```", "'3402'"}},
+		{read, "104.5", true, []string{"104.5", "104.50", "104,50", "104.50 euros", "€ 104.5", "104.500"}},
+		{read, "1234567.8", true, []string{"1,234,567.8", "1234567,80"}},
+		{read, "3.402", true, []string{"3.402"}}, // a dot is always the decimal mark
+		{read, "0.5", true, []string{"0.5", ".5", "0,50", "0.50 euros"}},
+		{read, "0", true, []string{"0", "-0", "0.0", "00"}},
+		{read, "-9", true, []string{"-9", "\u22129", "**-9**", "-9.0"}},
+		{read, "6:40", true, []string{"6:40", "06:40", "**06:40**.", "[6:40]", "06:40 h"}},
+		{read, "0:08", true, []string{"0:08", "00:08"}},
+		{read, "true", true, []string{"True", "true.", "**TRUE**", "\"True\"", "\n\n True"}},
+		{write, "104.5", true, []string{"The answer is 104.5.", "The answer is 104.50 euros.", "the answer is 104,50", "\"The answer is 104.50 euros.\"", "**The answer is €104.50.**", "**The answer is** 104.5", "The answer is: 104.5", "The  answer is\n104.5"}},
+		{write, "hugo", true, []string{"The answer is Hugo.", "“the answer is hugo”", "*The Answer is* **Hugo**."}},
+		// Not in the asked form. The value is still what the reply says.
+		{read, "7", false, []string{"The answer is 7", "The answer is 7.", "**The answer is** 7 euros"}},
+		{read, "9", false, []string{"The answer is 9"}},
+		{read, "the remainder is 2", false, []string{"The remainder is **2**."}},
+		{read, "52 days ago was tuesday", false, []string{"52 days ago was **Tuesday**.\n\n(Since"}},
+		{read, "52 days ago was friday", false, []string{"52 days ago was Friday"}},
+		{read, "not 7", false, []string{"Not 7", "not 7."}},
+		{read, "7 or", false, []string{"7 or\n8"}},
+		{read, "6:51 pm", false, []string{"6:51 PM", "06:51 pm"}}, // 18:51
+		{read, "7 8", false, []string{"7, 8", "7 / 8"}},
+		{read, "96 106", false, []string{"96-106", "96 - 106"}},
+		{read, "1.2.3", true, []string{"1.2.3"}}, // no number, but one word
+		{read, "hugo is the oldest", false, []string{"Hugo is the oldest."}},
+		{read, "think", false, []string{"<think>\nLet me see", "[THINK]"}},
+		{read, "", false, []string{"", "\n\n", "?", "...", "```"}},
+		{write, "7", false, []string{"7", "**7**\nThe answer is 7."}},
+		{write, "the answer is 264", false, []string{"The answer is The answer is 264."}},
+		{write, "", false, []string{"The answer is", "The answer is **"}},
+		{write, "not 7", false, []string{"The answer is not 7."}},
+		{write, "3402 euros and 5", false, []string{"The answer is 3,402 euros and 5"}},
+	} {
+		for _, text := range c.texts {
+			if got, ok := QuickAnswer(c.index, text); got != c.want || ok != c.inForm {
+				t.Errorf("%d %q: %q %v, want %q %v", c.index, text, got, ok, c.want, c.inForm)
+			}
+		}
+	}
+	for ref, reply := range map[Ref]string{{"arith", 45}: "The answer is 3,402.", {"arith", 20}: "3,402", {"clock", 1}: "6:40", {"money", 17}: "104.50 euros", {"money", 42}: "the answer is €104.50"} {
+		it, _ := ItemAt(2, ref.Family, ref.Index)
+		if right, off := GradeQuick(it, reply, false); !right || off {
+			t.Errorf("%v wants %s: %q is right %v, off form %v", ref, it.Answer, reply, right, off)
 		}
 	}
 }
@@ -176,11 +224,11 @@ func TestQuickGrading(t *testing.T) {
 func TestQuickGradingIsCheap(t *testing.T) {
 	it, _ := ItemAt(2, "pick", 0)
 	start := time.Now()
-	for _, s := range []string{strings.Repeat("-", 1<<20), strings.Repeat("1", 1<<20), strings.Repeat("*\n", 1<<19), strings.Repeat("\xff\x00", 1<<19)} {
+	for _, s := range []string{strings.Repeat("-", 1<<20), strings.Repeat("1", 1<<20), strings.Repeat("*\n", 1<<19), strings.Repeat("\xff\x00", 1<<19), strings.Repeat("1,", 1<<19), strings.Repeat("a\n", 1<<19), strings.Repeat("?\n", 1<<19), strings.Repeat("7 ", 1<<19), strings.Repeat("the answer is ", 1<<16)} {
 		GradeQuick(it, s, false)
 	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("4 replies of 1 MiB took %v", d)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("9 replies of 1 MiB took %v", d)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The quick questions of suite major 2 (BENCHMARK_SPEC §8.1): 300 short questions of 12 kinds and 5 levels, each asked in two
@@ -153,56 +154,140 @@ func seededQuestion(kind string, index int) (Item, bool) {
 	return it, true
 }
 
-// ---------- grading ----------
+// ---------- grading (BENCHMARK_SPEC §8.1) ----------
 
-var quickAnswerRE = regexp.MustCompile(`\p{Nd}{1,2}:\p{Nd}{2}|-?\p{Nd}+(?:[.,]\p{Nd}+)?|[A-Za-z]+`)
+var (
+	quickLeadRE = regexp.MustCompile(`^[^\pL\pN]*the\s+answer\s+is\b`)
+	// quickTagRE finds a tag at the start of a reply: thinking, or a form that nobody asked for.
+	quickTagRE = regexp.MustCompile(`^\s*(?:</?[a-z]|\[/?think)`)
+	fenceRE    = regexp.MustCompile("^```[a-z]*$")
+	// tokenRE finds numbers and times, then words. Digits inside a word belong to it.
+	tokenRE = regexp.MustCompile(`-?(?:[0-9]+(?:[.,:][0-9]+)*|\.[0-9]+)|[\pL\pN][\pL\pM\pN]*`)
+	timeRE  = regexp.MustCompile(`^[0-9]{1,2}:[0-9]{2}$`)
+)
 
-// strip removes white space at both ends, as the prototype's language sees it.
-func strip(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f })
+// notUnits are words next to a number that change what it says.
+var notUnits = map[string]bool{"not": true, "no": true, "or": true, "and": true, "minus": true, "plus": true, "am": true, "pm": true}
+
+// quickRead is what a reply to a quick question says.
+type quickRead struct {
+	answer string
+	inForm bool
+	ended  bool // the line with the answer has ended
 }
 
-// QuickAnswer is what a reply to a quick question says: the first time, number or word of its first line, in small letters. Two runs
-// gave the same answer when both values are equal. ok is false when the reply does not have the asked form: FormWrite needs its
-// fixed words at the start, FormRead some answer.
-func QuickAnswer(index int, output string) (answer string, ok bool) {
-	t := strip(output)
-	if QuickForm(index) == FormWrite {
-		if t, ok = strings.CutPrefix(t, quickLead); !ok {
-			return "", false
+func readQuick(index int, output string) (r quickRead) {
+	t := strings.ReplaceAll(strings.ToLower(output), "\u2212", "-") // the minus sign
+	lead := quickLeadRE.FindStringIndex(t)
+	r.inForm = (lead != nil) == (QuickForm(index) == FormWrite) && !quickTagRE.MatchString(t)
+	if lead != nil {
+		t = t[lead[1]:]
+	}
+	var found []string
+	for more := true; more && len(found) == 0; {
+		var line string
+		if line, t, more = strings.Cut(t, "\n"); !fenceRE.MatchString(strings.TrimSpace(line)) {
+			found = quickTokens(line)
+		}
+		r.ended = more
+	}
+	value, ok := quickValue(found)
+	r.answer, r.inForm = value, r.inForm && ok
+	return r
+}
+
+// quickTokens are the numbers, times and words of a line, each in its normal form.
+func quickTokens(line string) (out []string) {
+	for _, at := range tokenRE.FindAllStringIndex(line, -1) {
+		s := line[at[0]:at[1]]
+		if s[0] == '-' && at[0] > 0 {
+			if before, _ := utf8.DecodeLastRuneInString(line[:at[0]]); unicode.IsLetter(before) || unicode.IsNumber(before) {
+				s = s[1:] // "96-106" is not a negative number
+			}
+		}
+		out = append(out, normalNumber(s))
+	}
+	return out
+}
+
+// quickValue is the one value of a line, or the whole line when it has another form.
+func quickValue(found []string) (value string, ok bool) {
+	switch {
+	case len(found) == 0:
+		return "", false
+	case len(found) == 1:
+		return found[0], true
+	case len(found) == 2 && isNumber(found[0]) != isNumber(found[1]):
+		number, unit := found[0], found[1]
+		if isNumber(unit) {
+			number, unit = unit, number
+		}
+		if !notUnits[unit] {
+			return number, true
 		}
 	}
-	line, _, _ := strings.Cut(strings.Trim(strip(t), quickMarks), "\n")
-	answer = strings.ToLower(strings.ReplaceAll(quickAnswerRE.FindString(line), ",", "."))
-	return answer, answer != ""
+	return strings.Join(found, " "), false
 }
 
-// quickMarks are signs around an answer that do not matter.
-const quickMarks = "`*.\"'"
+func isNumber(s string) bool { return strings.ContainsAny(s[:1], "-0123456789") }
 
-// moreAnswersRE finds signs of a second answer, or of working, in what follows the first one.
-var moreAnswersRE = regexp.MustCompile(`\p{Nd}|[,;/|]|\b(?i:or|and)\b`)
-
-// answered reports whether a reply gave its answer before the token limit cut it off: the line that QuickAnswer reads has ended, and it gives
-// one answer and nothing before it. "The answer is 7." and a cut explanation on the next lines is such a reply; "10:16 plus 290 minutes." is not.
-func answered(index int, output string) bool {
-	t := strings.TrimLeftFunc(output, unicode.IsSpace)
-	if QuickForm(index) == FormWrite {
-		t = strings.TrimLeftFunc(strings.TrimPrefix(t, quickLead), unicode.IsSpace)
+// normalNumber writes a number or a time in one way: "3,402" as 3402, "104,50" as 104.5, "06:40" as 6:40. Anything else stays as it is.
+func normalNumber(s string) string {
+	if timeRE.MatchString(s) {
+		if s[0] == '0' && s[2] == ':' {
+			return s[1:]
+		}
+		return s
 	}
-	line, _, ended := strings.Cut(strings.TrimLeft(t, quickMarks), "\n")
-	at := quickAnswerRE.FindStringIndex(line)
-	return ended && at != nil && strings.Trim(line[:at[0]], " $€£(") == "" && !moreAnswersRE.MatchString(line[at[1]:])
+	if !strings.ContainsAny(s[:1], "-.0123456789") || strings.Contains(s, ":") {
+		return s
+	}
+	digits, minus := strings.CutPrefix(s, "-")
+	parts := strings.FieldsFunc(digits, func(r rune) bool { return r == ',' || r == '.' })
+	whole, fraction, at := "", "", 0
+	if digits[0] != '.' {
+		whole, at, parts = parts[0], len(parts[0]), parts[1:]
+	}
+	for i, p := range parts {
+		switch {
+		case digits[at] == ',' && len(p) == 3 && fraction == "":
+			whole += p
+		case i == len(parts)-1:
+			fraction = p
+		default:
+			return s // several decimal marks: a version, a date
+		}
+		at += 1 + len(p)
+	}
+	whole, fraction = strings.TrimLeft(whole, "0"), strings.TrimRight(fraction, "0")
+	if whole == "" {
+		whole = "0"
+	}
+	if fraction != "" {
+		whole += "." + fraction
+	}
+	if minus && whole != "0" {
+		whole = "-" + whole
+	}
+	return whole
 }
 
-// GradeQuick grades the reply to a quick question. A reply that does not have the asked form, or that its token limit cut off before the answer
-// was complete, is wrong and off form, whatever it says. What a cut reply says after its answer does not matter.
+// QuickAnswer is what a reply to a quick question says, in a normal form. Two runs gave the same answer when both values are equal. ok is false when
+// the reply does not have the asked form; the value is then the whole text of its line, so that two different sentences are two answers.
+func QuickAnswer(index int, output string) (answer string, ok bool) {
+	r := readQuick(index, output)
+	return r.answer, r.inForm
+}
+
+// GradeQuick grades the reply to a quick question. A reply that does not have the asked form, or that its token limit cut off before the line with
+// the answer had ended, is wrong and off form, whatever it says. What follows that line does not matter.
 func GradeQuick(it Item, output string, cut bool) (right, offForm bool) {
-	got, ok := QuickAnswer(it.Index, output)
-	if !ok || cut && !answered(it.Index, output) {
+	r := readQuick(it.Index, output)
+	if !r.inForm || cut && !r.ended {
 		return false, true
 	}
-	return got == strings.ToLower(it.Answer), false
+	want, _ := quickValue(quickTokens(strings.ToLower(it.Answer)))
+	return r.answer == want, false
 }
 
 // QuickReply is a right reply to a quick question, for tests, examples and fake engines.
