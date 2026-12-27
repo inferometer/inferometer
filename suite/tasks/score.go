@@ -10,13 +10,9 @@ import (
 // definitions; testdata/score_vectors.json holds input/output pairs for implementations in other languages.
 
 const (
-	// FixedPerFamily is the complete fixed set of one family (indexes 0..39). Only fixed items count in the score.
+	// FixedPerFamily is the complete fixed set of one family of suite major 1 (indexes 0..39).
 	FixedPerFamily = 40
-	// MaxErrorsPerFamily and MaxErrorsTotal are the harness errors a suite 2 run may have and still be complete.
-	// If every missing item was really wrong, the score is at most 4/40/9 = 1.1 points too high.
-	MaxErrorsPerFamily = 2
-	MaxErrorsTotal     = 4
-	z95                = 1.959964
+	z95            = 1.959964
 	// scorePseudo is added to the right and to the wrong answers of each family, pairPseudo to each of the four
 	// cells of a family's paired table, for the interval only. Without them a family with no wrong answer, or two
 	// runs that never differ, would get a zero-width interval. Simulated coverage is 95-100% (spec §8.3b).
@@ -30,10 +26,19 @@ type Completeness struct {
 	MaxMissing int // largest number of unscored items over all families; negative = no limit
 }
 
-// CompletenessFor is the rule of a suite major. Suite 1 keeps its rule from 1.8: at least 8 items in every family.
+// FixedCount is the number of fixed items of a family. Only fixed items count in the score.
+func FixedCount(suiteMajor int) int {
+	if suiteMajor >= 2 {
+		return 2 * quickPerKind
+	}
+	return FixedPerFamily
+}
+
+// CompletenessFor is the rule of a suite major. Suite 1 keeps its rule from 1.8: at least 8 items in every family. Suite 2 has a
+// score when at most 2% of all answers are missing, wherever they are.
 func CompletenessFor(suiteMajor int) Completeness {
 	if suiteMajor >= 2 {
-		return Completeness{MinItems: FixedPerFamily - MaxErrorsPerFamily, MaxMissing: MaxErrorsTotal}
+		return Completeness{MinItems: FixedCount(suiteMajor) - MaxQuickErrors, MaxMissing: MaxQuickErrors}
 	}
 	return Completeness{MinItems: 8, MaxMissing: -1}
 }
@@ -55,7 +60,7 @@ func CoverageGap(suiteMajor int, rs []Result) string {
 		if n < rule.MinItems {
 			return fmt.Sprintf("family %s has %d scored items, needs %d", f, n, rule.MinItems)
 		}
-		missing += FixedPerFamily - n
+		missing += FixedCount(suiteMajor) - n
 	}
 	if rule.MaxMissing >= 0 && missing > rule.MaxMissing {
 		return fmt.Sprintf("%d items are missing, at most %d are allowed", missing, rule.MaxMissing)
@@ -63,7 +68,21 @@ func CoverageGap(suiteMajor int, rs []Result) string {
 	return ""
 }
 
-// MacroAverage is the task score: the unweighted mean of per-family accuracies (families with no items are
+// QuickScore is the score of suite major 2: right answers of all scored ones, 0 to 100. ok is false when it is not a complete run
+// (CoverageGap says why). It has no interval: the two forms of a question are not independent, and runs are compared answer by
+// answer (QuickAnswer), not by their scores alone.
+func QuickScore(rs []Result) (score float64, ok bool) {
+	right, scored := 0, 0
+	for _, r := range rs {
+		right, scored = right+r.Correct, scored+r.Total
+	}
+	if CoverageGap(2, rs) != "" {
+		return 0, false
+	}
+	return 100 * float64(right) / float64(scored), true
+}
+
+// MacroAverage is the task score of suite major 1: the unweighted mean of per-family accuracies (families with no items are
 // skipped), with its 95% interval. Families are strata, so the variances of the family means add up:
 //
 //	halfwidth = 1.96 * sqrt(sum_f p_f*(1-p_f)/n_f) / F, with p_f = (correct+1/4)/(total+1/2), n_f = total+1/2
@@ -131,18 +150,11 @@ type Paired struct {
 	Verdict string  `json:"verdict"`
 }
 
-// ErrSuiteMajor is returned for runs of different suite majors: they answered different items.
-var ErrSuiteMajor = errors.New("task runs of different suite majors cannot be compared")
+// ErrSuiteMajor is returned for runs that are not all of suite major 1: the majors have different items, and runs of major 2 are
+// compared answer by answer, without a verdict.
+var ErrSuiteMajor = errors.New("only task runs of suite 1 can be compared item by item with a verdict")
 
-// MinSharedPerFamily is how many shared scored items every family needs for a verdict.
-func MinSharedPerFamily(suiteMajor int) int {
-	if suiteMajor >= 2 {
-		return FixedPerFamily - 2*MaxErrorsPerFamily // two complete runs always reach it
-	}
-	return CompletenessFor(suiteMajor).MinItems
-}
-
-// ComparePaired compares two runs, or two groups of runs, of the same model and quant on the same items. Because both
+// ComparePaired compares two runs, or two groups of runs, of suite major 1 with the same model and quant on the same items. Because both
 // sides answered the same items, item difficulty cancels out and the interval depends only on the items whose result
 // differs. An item's value is the mean over the runs of its group, so repeated runs do not add items. For family f with
 // n shared items and item differences d_i, and with two half-discordant pseudo-items (1/8 in each of the four cells):
@@ -157,7 +169,7 @@ func ComparePaired(a, b []RunGrades) (Paired, error) {
 	if len(a) == 0 || len(b) == 0 {
 		return none, nil
 	}
-	major := a[0].SuiteMajor
+	const major = 1
 	for _, side := range [][]RunGrades{a, b} {
 		for _, r := range side {
 			if r.SuiteMajor != major {
@@ -183,7 +195,7 @@ func ComparePaired(a, b []RunGrades) (Paired, error) {
 				p.BBetter++
 			}
 		}
-		enough = enough && n >= MinSharedPerFamily(major)
+		enough = enough && n >= CompletenessFor(major).MinItems // how many shared scored items every family needs for a verdict
 		if n == 0 {
 			continue
 		}

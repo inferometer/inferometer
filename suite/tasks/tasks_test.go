@@ -23,7 +23,7 @@ func fuzzN() int {
 // reference returns a model-like reply that should grade as correct.
 func reference(it Item) string {
 	switch it.Family {
-	case "constraints", "minutes":
+	case "constraints":
 		return Reference(it)
 	case "json_fill":
 		return "Here is the object:\n```json\n" + it.Answer + "\n```\nFinal answer: " + it.Answer
@@ -270,8 +270,8 @@ func TestTraceGradeVersionedWhitespace(t *testing.T) {
 	if !GradeAt(1, 9, it, out) {
 		t.Fatal("suite 1.9 trace grading must ignore whitespace")
 	}
-	if !GradeAt(2, 0, it, out) {
-		t.Fatal("a later suite major must keep the 1.9+ behaviour")
+	if GradeAt(2, 0, it, out) {
+		t.Fatal("suite 2 has its own grader")
 	}
 	// The unversioned grader keeps the original (1.8) behaviour for callers with no version.
 	if (traceFamily{}).Grade(it, out) {

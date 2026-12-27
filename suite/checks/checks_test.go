@@ -1,6 +1,8 @@
 package checks
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -183,13 +185,14 @@ func TestToolDefinitions(t *testing.T) {
 	}
 }
 
-// The schema follows the task item, whatever its generator writes: the same keys as the answer, in the order of the prompt.
+// The schema follows the prompt: the same keys as the answer, in the order of the prompt. The cases themselves are pinned: changing one
+// needs a suite MAJOR bump.
 func TestJSONCases(t *testing.T) {
-	per := map[int]int{}
+	all := sha256.New()
 	for i := range Count(2, schema.CheckJSONSchema) {
 		it := jsonItem(2, i)
-		per[it.Difficulty]++
-		fs, _ := form(it.Prompt)
+		fmt.Fprintf(all, "%s\n%s\n%s\n", JSONRequest(2, i), ResponseFormat(2, i), it.Answer)
+		fs := form(it.Prompt)
 		want, ok := object(it.Answer)
 		if !ok || len(fs) != len(want) || len(fs) < 4 {
 			t.Fatalf("item %d: %d keys in the prompt, %d in the answer %s", i, len(fs), len(want), it.Answer)
@@ -241,12 +244,13 @@ func TestJSONCases(t *testing.T) {
 				t.Errorf("item %d, %q: %q, want %q", i, s, got, reason)
 			}
 		}
-		if grade("Here it is:\n```json\n"+it.Answer+"\n```", true) != "" || grade(change("name", "Nobody"), true) != ReasonWrong {
-			t.Errorf("item %d: plain replies are graded like the task", i)
+		if grade("Here it is:\n```json\n"+it.Answer+"\n```", true) != "" || grade(change("name", "Nobody"), true) != ReasonWrong ||
+			grade(it.Answer+" or "+change("name", "Nobody"), true) != ReasonWrong || grade(`{"name":"Nobody",`+it.Answer[1:], true) != ReasonWrong {
+			t.Errorf("item %d: a plain reply may have words around the object", i)
 		}
 	}
-	if fmt.Sprint(per) != "map[1:4 2:4]" {
-		t.Errorf("items per difficulty: %v", per)
+	if got := hex.EncodeToString(all.Sum(nil)); got != "91210e5097626a3038939d7cb6786235f611a25bddf6d708599c00628819e2cc" {
+		t.Errorf("the cases changed: %s", got)
 	}
 }
 

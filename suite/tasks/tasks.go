@@ -4,7 +4,7 @@
 // here must be bit-for-bit reproducible across OS/arch: a local PRNG, no map
 // iteration order dependence, no floating point in answers, no math/rand.
 //
-// Suite major 1 items come from each family's Generate, major 2 items from generatorsV2 (v2.go).
+// Suite major 1 items come from each family's Generate. Major 2 has the fixed quick questions of quick.go.
 //
 // Any change to a generator, template, vocabulary or seed salt changes
 // items and therefore requires a suite MAJOR bump (SPEC §12). A grader change that
@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync"
 )
 
 // Item is one generated task instance.
@@ -43,12 +42,11 @@ type Family interface {
 	Grade(item Item, output string) bool
 }
 
-// familiesV1 and familiesV2 are the families of each suite major in canonical (SPEC §8.1) order. The score, the
-// completeness rule, the uploads and the client all follow these lists, so taking a family out (or adding one) before a
-// release is a change of one entry here.
+// familiesV1 and familiesV2 are the families of each suite major in canonical (SPEC §8.1) order. In major 2 a family is a kind of
+// quick question.
 var (
 	familiesV1 = []string{"trace", "arith_word", "kv_retrieve", "constraints", "json_fill", "strings", "calendar", "logic_grid"}
-	familiesV2 = []string{"trace", "arith_word", "doc_qa", "constraints", "json_fill", "strings", "calendar", "logic_grid", "minutes"}
+	familiesV2 = []string{"pick", "arith", "mod", "order", "moves", "weekday", "boolean", "seq", "clock", "code", "sets", "money"}
 )
 
 func families(suiteMajor int) []string {
@@ -81,7 +79,7 @@ func SeedFor(suiteMajor int, family string, index int) uint64 {
 	return h
 }
 
-// DifficultyFor is the difficulty (1..4) used for item index i, in every family but doc_qa (docLevels).
+// DifficultyFor is the difficulty (1..4) of item index i in suite major 1.
 func DifficultyFor(index int) int { return 1 + index%4 }
 
 // Items generates n items (indexes 0..n-1) of a family for a suite major version.
@@ -114,25 +112,21 @@ func Grade(item Item, output string) bool {
 	return f.Grade(item, output)
 }
 
-// Reference is a reply to the item that passes, for tests, examples and demo data.
+// Reference is a reply to a major 1 item that passes, for tests, examples and demo data. For major 2 see QuickReply.
 func Reference(it Item) string {
-	switch it.Family {
-	case "constraints":
+	if it.Family == "constraints" {
 		return ConstraintsReference(it)
-	case "minutes":
-		return minutesReference(it)
 	}
 	return "Final answer: " + it.Answer
 }
 
 // GradeAt grades for a specific suite version. Whitespace-insensitive trace grading starts at suite 1.9;
 // earlier versions keep their original strict comparison so regrading an old submission cannot rewrite
-// its history. Suite major 2 has its own answer matching (gradeV2). Families without a version-dependent
-// grader ignore the minor.
+// its history. Families without a version-dependent grader ignore the minor. It passes nothing of major 2, whose
+// grader also needs to know whether the reply was cut off: GradeQuick.
 func GradeAt(suiteMajor, suiteMinor int, item Item, output string) bool {
 	if suiteMajor >= 2 {
-		_, ok := generatorsV2[item.Family]
-		return ok && gradeV2(item, output)
+		return false
 	}
 	f, ok := registry[item.Family]
 	if !ok {
@@ -371,8 +365,8 @@ func (r Result) Accuracy() float64 {
 
 // ---------- Challenge-seeded items ----------
 
-// Seeded item indexes live at or above SeededBase, beyond the fixed per-family range (0..maxPerFamily-1),
-// so a run's seeded items never collide with the fixed set.
+// Seeded item indexes live at or above SeededBase, beyond the fixed range of every family, so a run's seeded items never
+// collide with the fixed set. SeededCount is the number of major 1; major 2 has QuickSeeded.
 const (
 	SeededBase  = 1 << 20
 	SeededSpan  = 1 << 20
@@ -390,6 +384,9 @@ type Ref struct {
 // client was asked to answer.
 func SeededRefs(suiteMajor int, seed uint64, n int) []Ref {
 	order := families(suiteMajor)
+	if suiteMajor >= 2 {
+		order = seededKinds
+	}
 	r := NewRNG(seed ^ 0x1bf0c4a3d5e7f921)
 	seen := map[Ref]bool{}
 	var out []Ref
@@ -404,41 +401,20 @@ func SeededRefs(suiteMajor int, seed uint64, n int) []Ref {
 	return out
 }
 
-// fixedV2 keeps the fixed major 2 items: puzzles and documents take a while to make, and client and server ask for them
-// many times.
-var fixedV2 sync.Map // Ref -> Item
-
 // ItemAt generates the single item at index (pure; same result as Items(...)[index]).
 func ItemAt(suiteMajor int, family string, index int) (Item, bool) {
 	if index < 0 {
 		return Item{}, false
 	}
-	d := DifficultyFor(index)
-	var it Item
 	if suiteMajor >= 2 {
-		gen, ok := generatorsV2[family]
-		if !ok {
-			return Item{}, false
-		}
-		ref := Ref{family, index}
-		if v, ok := fixedV2.Load(ref); ok && suiteMajor == 2 {
-			return v.(Item), true
-		}
-		it = gen(SeedFor(suiteMajor, family, index), index)
-		if family == "doc_qa" {
-			d = docLevels[index%docQuestions]
-		}
-		it.Family, it.Index, it.Difficulty, it.MaxTokens = family, index, d, maxTokensV2[family]
-		if index < FixedPerFamily && suiteMajor == 2 {
-			fixedV2.Store(ref, it)
-		}
-		return it, true
+		return quickAt(family, index)
 	}
 	f, ok := registry[family]
 	if !ok {
 		return Item{}, false
 	}
-	it = f.Generate(SeedFor(suiteMajor, family, index), d)
+	d := DifficultyFor(index)
+	it := f.Generate(SeedFor(suiteMajor, family, index), d)
 	it.Family, it.Index, it.Difficulty = family, index, d
 	return it, true
 }

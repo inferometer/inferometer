@@ -1,0 +1,300 @@
+pick	1	72	Numbers: 78, 41, 93, 72. Which one is number 2 when they are sorted from small to large?
+pick	1	28	Numbers: 28, 73, 23, 26. Which one is number 3 when they are sorted from small to large?
+pick	1	69	Numbers: 87, 71, 69, 57. Which one is number 2 when they are sorted from small to large?
+pick	1	17	Numbers: 86, 17, 37, 10. Which one is number 2 when they are sorted from small to large?
+pick	1	45	Numbers: 91, 56, 29, 45. Which one is number 2 when they are sorted from small to large?
+arith	1	175	What is 9 x 18 + 13?
+arith	1	211	What is 7 x 26 + 29?
+arith	1	136	What is 6 x 19 + 22?
+arith	1	130	What is 6 x 20 + 10?
+arith	1	91	What is 6 x 11 + 25?
+mod	1	0	What is the remainder of 54 divided by 3?
+mod	1	3	What is the remainder of 53 divided by 5?
+mod	1	0	What is the remainder of 36 divided by 3?
+mod	1	1	What is the remainder of 37 divided by 3?
+mod	1	3	What is the remainder of 33 divided by 6?
+order	1	Hugo	Dan is older than Gita. Hugo is older than Dan. Who is number 1, counted from the oldest?
+order	1	Cleo	Eva is older than Cleo. Cleo is older than Dan. Who is number 2, counted from the oldest?
+order	1	Eva	Jon is older than Dan. Dan is older than Eva. Who is number 3, counted from the oldest?
+order	1	Ada	Eva is older than Ada. Jon is older than Eva. Who is number 3, counted from the oldest?
+order	1	Gita	Iris is older than Gita. Gita is older than Dan. Who is number 2, counted from the oldest?
+moves	1	fork	A row holds, from left to right: lamp, fork, nail, coin. Move the fork to the right end. What is in place 4 from the left now?
+moves	1	kite	A row holds, from left to right: lamp, coin, kite, sock. Move the coin to the right end. What is in place 2 from the left now?
+moves	1	nail	A row holds, from left to right: kite, fork, drum, nail. Move the drum to the right end. What is in place 3 from the left now?
+moves	1	drum	A row holds, from left to right: nail, drum, fork, kite. Move the kite to the right end. What is in place 2 from the left now?
+moves	1	coin	A row holds, from left to right: nail, drum, coin, fork. Move the drum to the right end. What is in place 2 from the left now?
+weekday	1	Saturday	Today is Tuesday. Which day of the week was it 3 days ago?
+weekday	1	Friday	Today is Sunday. Which day of the week will it be in 5 days?
+weekday	1	Sunday	Today is Wednesday. Which day of the week will it be in 4 days?
+weekday	1	Monday	Today is Wednesday. Which day of the week was it 2 days ago?
+weekday	1	Monday	Today is Wednesday. Which day of the week will it be in 5 days?
+boolean	1	false	True: A, C, D. False: B, E. Is this true or false: (E and A) and (D or E)?
+boolean	1	false	True: B, D, E. False: A, C. Is this true or false: (E or E) and A?
+boolean	1	true	True: A, E. False: B, C, D. Is this true or false: (E or C) or (A and B)?
+boolean	1	true	True: A, B, E. False: C, D. Is this true or false: (E and A) or (A and C)?
+boolean	1	false	True: A, D. False: B, C, E. Is this true or false: not (E or D)?
+seq	1	47	Which number comes next: 17, 22, 27, 32, 37, 42?
+seq	1	45	Which number comes next: 9, 15, 21, 27, 33, 39?
+seq	1	38	Which number comes next: 2, 8, 14, 20, 26, 32?
+seq	1	64	Which number comes next: 10, 19, 28, 37, 46, 55?
+seq	1	55	Which number comes next: 1, 10, 19, 28, 37, 46?
+clock	1	07:45	It is 07:13. What time is it 32 minutes later? Answer as HH:MM.
+clock	1	06:40	It is 06:12. What time is it 28 minutes later? Answer as HH:MM.
+clock	1	08:34	It is 07:52. What time is it 42 minutes later? Answer as HH:MM.
+clock	1	00:08	It is 23:42. What time is it 26 minutes later? Answer as HH:MM.
+clock	1	18:51	It is 18:13. What time is it 38 minutes later? Answer as HH:MM.
+code	1	10	Python: l = [4, 9, 5, 4, 6]. What is l[2]+l[-3]?
+code	1	6	Python: l = [1, 4, 5, 5, 2]. What is l[0]+l[-2]?
+code	1	18	Python: l = [7, 3, 9, 2, 3]. What is l[2]+l[-3]?
+code	1	10	Python: l = [4, 3, 1, 6, 7]. What is l[0]+l[-2]?
+code	1	10	Python: l = [5, 2, 5, 9, 8]. What is l[1]+l[-1]?
+sets	1	4	List A: 6, 13, 37, 44, 57. List B: 6, 13, 15, 31, 37, 44, 53. How many numbers are in both lists?
+sets	1	1	List A: 9, 25, 27, 51, 54. List B: 4, 30, 54, 57. How many numbers are in both lists?
+sets	1	4	List A: 6, 21, 23, 39, 45. List B: 6, 13, 21, 23, 31, 45, 57. How many numbers are in both lists?
+sets	1	4	List A: 20, 26, 35, 47, 59. List B: 20, 25, 26, 35, 51, 55, 59. How many numbers are in both lists?
+sets	1	3	List A: 16, 30, 31, 47, 57. List B: 16, 25, 29, 30, 51, 57. How many numbers are in both lists?
+money	1	8	One ticket costs 3 euros. 2 tickets are bought, plus 2 euros for delivery. How many euros is that in total?
+money	1	32	One ticket costs 8 euros. 3 tickets are bought, plus 8 euros for delivery. How many euros is that in total?
+money	1	22	One ticket costs 5 euros. 3 tickets are bought, plus 7 euros for delivery. How many euros is that in total?
+money	1	25	One ticket costs 6 euros. 3 tickets are bought, plus 7 euros for delivery. How many euros is that in total?
+money	1	34	One ticket costs 9 euros. 3 tickets are bought, plus 7 euros for delivery. How many euros is that in total?
+pick	2	60	Numbers: 17, 93, 98, 60, 34. Which one is number 3 when they are sorted from small to large?
+pick	2	34	Numbers: 34, 26, 37, 69, 86. Which one is number 2 when they are sorted from small to large?
+pick	2	16	Numbers: 14, 92, 63, 76, 16. Which one is number 2 when they are sorted from small to large?
+pick	2	24	Numbers: 20, 24, 51, 62, 72. Which one is number 2 when they are sorted from small to large?
+pick	2	48	Numbers: 22, 72, 48, 87, 40. Which one is number 3 when they are sorted from small to large?
+arith	2	724	What is 9 x 77 + 31?
+arith	2	545	What is 9 x 55 + 50?
+arith	2	406	What is 7 x 51 + 49?
+arith	2	390	What is 7 x 48 + 54?
+arith	2	490	What is 7 x 67 + 21?
+mod	2	3	What is the remainder of 99 divided by 6?
+mod	2	3	What is the remainder of 183 divided by 6?
+mod	2	7	What is the remainder of 196 divided by 9?
+mod	2	7	What is the remainder of 79 divided by 8?
+mod	2	6	What is the remainder of 182 divided by 8?
+order	2	Dan	Finn is older than Iris. Dan is older than Finn. Iris is older than Cleo. Who is number 1, counted from the oldest?
+order	2	Hugo	Hugo is older than Cleo. Gita is older than Ada. Ada is older than Hugo. Who is number 3, counted from the oldest?
+order	2	Jon	Finn is older than Ada. Ben is older than Jon. Ada is older than Ben. Who is number 4, counted from the oldest?
+order	2	Finn	Finn is older than Cleo. Cleo is older than Hugo. Jon is older than Finn. Who is number 2, counted from the oldest?
+order	2	Dan	Gita is older than Cleo. Hugo is older than Gita. Cleo is older than Dan. Who is number 4, counted from the oldest?
+moves	2	lamp	A row holds, from left to right: sock, kite, rope, lamp. Swap the kite and the rope. Swap the rope and the lamp. What is in place 2 from the left now?
+moves	2	lamp	A row holds, from left to right: rope, lamp, sock, drum. Swap the lamp and the rope. Move the sock to the right end. What is in place 1 from the left now?
+moves	2	coin	A row holds, from left to right: sock, coin, drum, kite. Swap the sock and the drum. Swap the sock and the kite. What is in place 2 from the left now?
+moves	2	fork	A row holds, from left to right: fork, kite, rope, sock. Swap the kite and the rope. Swap the rope and the kite. What is in place 1 from the left now?
+moves	2	nail	A row holds, from left to right: nail, lamp, rope, sock. Move the lamp to the right end. Swap the nail and the sock. What is in place 3 from the left now?
+weekday	2	Wednesday	Today is Wednesday. Which day of the week was it 14 days ago?
+weekday	2	Wednesday	Today is Friday. Which day of the week will it be in 12 days?
+weekday	2	Sunday	Today is Wednesday. Which day of the week was it 10 days ago?
+weekday	2	Friday	Today is Saturday. Which day of the week will it be in 13 days?
+weekday	2	Saturday	Today is Wednesday. Which day of the week was it 18 days ago?
+boolean	2	false	True: A, B. False: C, D, E. Is this true or false: not (not (not A))?
+boolean	2	true	True: B, C. False: A, D, E. Is this true or false: not (not (D or C))?
+boolean	2	false	True: A, D, E. False: B, C. Is this true or false: (not (E and D)) or ((not A) or C)?
+boolean	2	true	True: C, D, E. False: A, B. Is this true or false: (not (not E)) or (not A)?
+boolean	2	true	True: B, C. False: A, D, E. Is this true or false: (not (not C)) or C?
+seq	2	122	Which number comes next: 14, 17, 26, 41, 62, 89?
+seq	2	150	Which number comes next: 18, 20, 30, 48, 74, 108?
+seq	2	191	Which number comes next: 20, 26, 41, 65, 98, 140?
+seq	2	85	Which number comes next: 7, 15, 25, 37, 51, 67?
+seq	2	89	Which number comes next: 2, 9, 19, 32, 48, 67?
+clock	2	16:28	It is 14:01. What time is it 147 minutes later? Answer as HH:MM.
+clock	2	16:38	It is 14:09. What time is it 149 minutes later? Answer as HH:MM.
+clock	2	20:24	It is 19:07. What time is it 77 minutes later? Answer as HH:MM.
+clock	2	15:45	It is 14:08. What time is it 97 minutes later? Answer as HH:MM.
+clock	2	13:02	It is 10:13. What time is it 169 minutes later? Answer as HH:MM.
+code	2	15	Python: l = [9, 4, 2, 5, 2, 4]. What is sum(l[0:3])?
+code	2	18	Python: l = [1, 9, 2, 7, 9, 5]. What is sum(l[1:4])?
+code	2	22	Python: l = [9, 9, 4, 4, 8, 8]. What is sum(l[0:3])?
+code	2	18	Python: l = [8, 8, 2, 3, 1, 7]. What is sum(l[0:3])?
+code	2	13	Python: l = [2, 7, 4, 7, 5, 6]. What is sum(l[0:3])?
+sets	2	1	List A: 21, 35, 43, 51, 53, 55, 57. List B: 7, 8, 33, 35, 46. How many numbers are in both lists?
+sets	2	5	List A: 9, 19, 21, 23, 31, 32, 39. List B: 1, 19, 21, 23, 31, 38, 39, 49, 59. How many numbers are in both lists?
+sets	2	2	List A: 1, 13, 18, 21, 36, 43, 56. List B: 1, 22, 30, 43, 48, 59. How many numbers are in both lists?
+sets	2	2	List A: 8, 13, 14, 19, 22, 47, 49. List B: 14, 21, 28, 46, 49, 52. How many numbers are in both lists?
+sets	2	3	List A: 6, 23, 34, 38, 41, 42, 53. List B: 7, 19, 38, 41, 42, 54, 59. How many numbers are in both lists?
+money	2	60	One ticket costs 19 euros. 3 tickets are bought, plus 3 euros for delivery. How many euros is that in total?
+money	2	103	One ticket costs 24 euros. 4 tickets are bought, plus 7 euros for delivery. How many euros is that in total?
+money	2	42	One ticket costs 20 euros. 2 tickets are bought, plus 2 euros for delivery. How many euros is that in total?
+money	2	121	One ticket costs 23 euros. 5 tickets are bought, plus 6 euros for delivery. How many euros is that in total?
+money	2	52	One ticket costs 17 euros. 3 tickets are bought, plus 1 euros for delivery. How many euros is that in total?
+pick	3	56	Numbers: 18, 56, 70, 78, 14, 13. Which one is number 4 when they are sorted from small to large?
+pick	3	78	Numbers: 40, 78, 63, 93, 13, 82. Which one is number 4 when they are sorted from small to large?
+pick	3	78	Numbers: 90, 78, 71, 91, 65, 83. Which one is number 3 when they are sorted from small to large?
+pick	3	38	Numbers: 17, 67, 91, 31, 13, 38. Which one is number 4 when they are sorted from small to large?
+pick	3	30	Numbers: 17, 28, 74, 30, 16, 84. Which one is number 4 when they are sorted from small to large?
+arith	3	264	What is 15 x 15 + 39?
+arith	3	391	What is 15 x 24 + 31?
+arith	3	531	What is 14 x 37 + 13?
+arith	3	367	What is 13 x 25 + 42?
+arith	3	670	What is 18 x 34 + 58?
+mod	3	4	What is the remainder of 460 divided by 12?
+mod	3	5	What is the remainder of 852 divided by 7?
+mod	3	5	What is the remainder of 203 divided by 9?
+mod	3	7	What is the remainder of 898 divided by 11?
+mod	3	8	What is the remainder of 236 divided by 12?
+order	3	Jon	Eva is older than Jon. Iris is older than Ben. Hugo is older than Eva. Jon is older than Iris. Who is number 3, counted from the oldest?
+order	3	Dan	Ada is older than Hugo. Hugo is older than Eva. Dan is older than Ben. Eva is older than Dan. Who is number 4, counted from the oldest?
+order	3	Gita	Gita is older than Jon. Cleo is older than Iris. Iris is older than Hugo. Jon is older than Cleo. Who is number 1, counted from the oldest?
+order	3	Eva	Ada is older than Dan. Jon is older than Ada. Eva is older than Jon. Ben is older than Eva. Who is number 2, counted from the oldest?
+order	3	Finn	Hugo is older than Finn. Jon is older than Ben. Finn is older than Gita. Gita is older than Jon. Who is number 2, counted from the oldest?
+moves	3	kite	A row holds, from left to right: coin, kite, lamp, fork, rope. Swap the lamp and the rope. Move the coin to the right end. Swap the fork and the rope. What is in place 1 from the left now?
+moves	3	lamp	A row holds, from left to right: fork, lamp, sock, rope, nail. Swap the lamp and the rope. Move the sock to the right end. Move the fork to the right end. What is in place 2 from the left now?
+moves	3	nail	A row holds, from left to right: nail, coin, sock, drum, lamp. Swap the lamp and the coin. Swap the lamp and the sock. Swap the coin and the drum. What is in place 1 from the left now?
+moves	3	sock	A row holds, from left to right: nail, coin, rope, lamp, sock. Swap the nail and the lamp. Swap the lamp and the sock. Move the sock to the right end. What is in place 5 from the left now?
+moves	3	nail	A row holds, from left to right: sock, coin, kite, nail, fork. Move the nail to the right end. Swap the fork and the kite. Move the sock to the right end. What is in place 4 from the left now?
+weekday	3	Sunday	Today is Thursday. Which day of the week was it 32 days ago?
+weekday	3	Monday	Today is Thursday. Which day of the week was it 17 days ago?
+weekday	3	Wednesday	Today is Friday. Which day of the week will it be in 26 days?
+weekday	3	Friday	Today is Wednesday. Which day of the week will it be in 30 days?
+weekday	3	Tuesday	Today is Monday. Which day of the week will it be in 22 days?
+boolean	3	false	True: A, C, D, E. False: B. Is this true or false: ((B or D) or (not B)) and ((not E) and (not C))?
+boolean	3	true	True: A. False: B, C, D, E. Is this true or false: ((A or C) and (not C)) or (D or E)?
+boolean	3	true	True: A. False: B, C, D, E. Is this true or false: (not (C or E)) or (B and C)?
+boolean	3	true	True: B. False: A, C, D, E. Is this true or false: not (not (not D))?
+boolean	3	false	True: A, B, E. False: C, D. Is this true or false: ((A or C) and C) and (not D)?
+seq	3	637	Which number comes next: 7, 17, 37, 77, 157, 317?
+seq	3	1148	Which number comes next: 14, 32, 68, 140, 284, 572?
+seq	3	831	Which number comes next: 12, 25, 51, 103, 207, 415?
+seq	3	8020	Which number comes next: 12, 34, 100, 298, 892, 2674?
+seq	3	13124	Which number comes next: 20, 56, 164, 488, 1460, 4376?
+clock	3	12:39	It is 08:16. What time is it 263 minutes later? Answer as HH:MM.
+clock	3	15:06	It is 10:16. What time is it 290 minutes later? Answer as HH:MM.
+clock	3	03:50	It is 00:03. What time is it 227 minutes later? Answer as HH:MM.
+clock	3	11:13	It is 01:14. What time is it 599 minutes later? Answer as HH:MM.
+clock	3	04:21	It is 01:20. What time is it 181 minutes later? Answer as HH:MM.
+code	3	6	Python: l = [8, 3, 5, 8, 4, 3, 1]. What is sum(x for x in l if x%3==0)?
+code	3	28	Python: l = [7, 8, 8, 4, 8, 2, 6]. What is sum(x for x in l if x%4==0)?
+code	3	10	Python: l = [5, 9, 9, 4, 2, 4, 9]. What is sum(x for x in l if x%2==0)?
+code	3	16	Python: l = [3, 1, 7, 7, 6, 6, 4]. What is sum(x for x in l if x%2==0)?
+code	3	12	Python: l = [4, 6, 3, 2, 3, 4, 4]. What is sum(x for x in l if x%3==0)?
+sets	3	4	List A: 7, 11, 16, 32, 42, 44, 46, 47, 56. List B: 3, 5, 11, 35, 37, 42, 44, 46, 57. How many numbers are in both lists?
+sets	3	6	List A: 2, 9, 19, 21, 25, 29, 31, 32, 54. List B: 2, 9, 14, 16, 17, 21, 29, 31, 36, 46, 54. How many numbers are in both lists?
+sets	3	4	List A: 14, 17, 30, 31, 37, 40, 41, 42, 45. List B: 1, 2, 7, 14, 26, 36, 40, 41, 42. How many numbers are in both lists?
+sets	3	4	List A: 1, 21, 25, 39, 40, 49, 54, 55, 59. List B: 10, 20, 25, 26, 28, 31, 40, 55, 59. How many numbers are in both lists?
+sets	3	6	List A: 16, 21, 24, 26, 39, 43, 44, 54, 56. List B: 8, 16, 26, 31, 42, 43, 44, 47, 49, 54, 56. How many numbers are in both lists?
+money	3	73	One ticket costs 44 euros. 3 tickets are bought with 50 percent off, plus 7 euros for delivery. How many euros is that in total?
+money	3	132	One ticket costs 42 euros. 6 tickets are bought with 50 percent off, plus 6 euros for delivery. How many euros is that in total?
+money	3	40.4	One ticket costs 24 euros. 2 tickets are bought with 20 percent off, plus 2 euros for delivery. How many euros is that in total?
+money	3	40	One ticket costs 24 euros. 3 tickets are bought with 50 percent off, plus 4 euros for delivery. How many euros is that in total?
+money	3	152	One ticket costs 40 euros. 5 tickets are bought with 25 percent off, plus 2 euros for delivery. How many euros is that in total?
+pick	4	56	Numbers: 44, 78, 52, 73, 93, 84, 56. Which one is number 3 when they are sorted from small to large?
+pick	4	44	Numbers: 47, 82, 44, 36, 57, 60, 89. Which one is number 2 when they are sorted from small to large?
+pick	4	50	Numbers: 65, 47, 48, 43, 88, 50, 62. Which one is number 4 when they are sorted from small to large?
+pick	4	21	Numbers: 20, 57, 84, 21, 68, 89, 72. Which one is number 2 when they are sorted from small to large?
+pick	4	41	Numbers: 49, 35, 79, 40, 82, 41, 10. Which one is number 4 when they are sorted from small to large?
+arith	4	1011	What is 23 x 34 + 229?
+arith	4	1766	What is 24 x 69 + 110?
+arith	4	1123	What is 13 x 57 + 382?
+arith	4	775	What is 13 x 50 + 125?
+arith	4	758	What is 18 x 23 + 344?
+mod	4	6	What is the remainder of 1434 divided by 14?
+mod	4	4	What is the remainder of 4948 divided by 16?
+mod	4	12	What is the remainder of 4126 divided by 17?
+mod	4	4	What is the remainder of 4484 divided by 16?
+mod	4	3	What is the remainder of 1758 divided by 15?
+order	4	Gita	Ada is older than Gita. Gita is older than Ben. Finn is older than Dan. Ben is older than Eva. Dan is older than Ada. Who is number 4, counted from the oldest?
+order	4	Finn	Cleo is older than Dan. Gita is older than Jon. Dan is older than Gita. Jon is older than Eva. Eva is older than Finn. Who is number 6, counted from the oldest?
+order	4	Iris	Dan is older than Cleo. Iris is older than Eva. Cleo is older than Iris. Eva is older than Ada. Finn is older than Dan. Who is number 4, counted from the oldest?
+order	4	Cleo	Cleo is older than Eva. Eva is older than Jon. Gita is older than Cleo. Hugo is older than Gita. Ada is older than Hugo. Who is number 4, counted from the oldest?
+order	4	Gita	Ada is older than Iris. Cleo is older than Dan. Gita is older than Eva. Dan is older than Gita. Eva is older than Ada. Who is number 3, counted from the oldest?
+moves	4	rope	A row holds, from left to right: drum, fork, kite, rope, nail. Swap the fork and the nail. Swap the fork and the drum. Swap the drum and the fork. Swap the fork and the kite. What is in place 4 from the left now?
+moves	4	sock	A row holds, from left to right: lamp, fork, drum, sock, rope. Move the drum to the right end. Swap the sock and the drum. Move the drum to the right end. Swap the rope and the sock. What is in place 3 from the left now?
+moves	4	kite	A row holds, from left to right: nail, fork, kite, sock, rope. Swap the nail and the kite. Swap the rope and the kite. Move the nail to the right end. Move the kite to the right end. What is in place 5 from the left now?
+moves	4	rope	A row holds, from left to right: sock, kite, nail, coin, rope. Move the kite to the right end. Move the nail to the right end. Move the coin to the right end. Swap the nail and the sock. What is in place 2 from the left now?
+moves	4	kite	A row holds, from left to right: coin, fork, rope, kite, lamp. Swap the kite and the fork. Move the fork to the right end. Swap the coin and the lamp. Swap the fork and the coin. What is in place 2 from the left now?
+weekday	4	Friday	Today is Monday. Which day of the week was it 52 days ago?
+weekday	4	Monday	Today is Friday. Which day of the week was it 81 days ago?
+weekday	4	Friday	Today is Tuesday. Which day of the week will it be in 59 days?
+weekday	4	Thursday	Today is Sunday. Which day of the week will it be in 88 days?
+weekday	4	Monday	Today is Tuesday. Which day of the week will it be in 90 days?
+boolean	4	false	True: B, D, E. False: A, C. Is this true or false: (not ((not A) or (D and A))) and ((B and A) and E)?
+boolean	4	false	True: A, B. False: C, D, E. Is this true or false: ((not (not E)) or ((not C) and C)) or (((A or E) and E) and A)?
+boolean	4	false	True: A, B, C, E. False: D. Is this true or false: (not ((C or C) or D)) or (not (A or B))?
+boolean	4	true	True: A, B, D, E. False: C. Is this true or false: (not (not (D or D))) and D?
+boolean	4	true	True: D, E. False: A, B, C. Is this true or false: (not ((C or D) and (not B))) or ((not A) and D)?
+seq	4	17	Which number comes next: 5, -3, 5, -1, 9, 5?
+seq	4	28	Which number comes next: 10, 5, 12, 9, 18, 17?
+seq	4	40	Which number comes next: 13, 10, 18, 17, 27, 28?
+seq	4	42	Which number comes next: 18, 17, 22, 23, 30, 33?
+seq	4	22	Which number comes next: 10, 4, 10, 6, 14, 12?
+clock	4	20:36	It is 03:56. What time is it 1000 minutes later? Answer as HH:MM.
+clock	4	23:48	It is 00:31. What time is it 1397 minutes later? Answer as HH:MM.
+clock	4	06:51	It is 06:27. What time is it 1464 minutes later? Answer as HH:MM.
+clock	4	14:58	It is 02:56. What time is it 722 minutes later? Answer as HH:MM.
+clock	4	18:57	It is 00:47. What time is it 1090 minutes later? Answer as HH:MM.
+code	4	-2	Python: l = [8, 6, 6, 8, 6, 6, 3, 5]. What is sum(l[::2])-sum(l[1::2])?
+code	4	5	Python: l = [7, 4, 6, 8, 6, 6, 5, 1]. What is sum(l[::2])-sum(l[1::2])?
+code	4	14	Python: l = [5, 3, 9, 4, 8, 4, 5, 2]. What is sum(l[::2])-sum(l[1::2])?
+code	4	1	Python: l = [3, 5, 9, 6, 5, 5, 4, 4]. What is sum(l[::2])-sum(l[1::2])?
+code	4	-9	Python: l = [3, 9, 2, 5, 5, 5, 2, 2]. What is sum(l[::2])-sum(l[1::2])?
+sets	4	6	List A: 23, 29, 40, 41, 50, 52, 53, 54, 56, 57, 58. List B: 4, 6, 31, 36, 41, 51, 52, 53, 54, 56, 57, 59. How many numbers are in both lists?
+sets	4	6	List A: 7, 10, 12, 14, 16, 17, 38, 39, 47, 52, 58. List B: 5, 7, 10, 14, 17, 18, 32, 43, 45, 47, 54, 58. How many numbers are in both lists?
+sets	4	5	List A: 1, 11, 14, 15, 17, 20, 21, 26, 33, 42, 55. List B: 1, 2, 11, 14, 25, 26, 29, 46, 48, 53, 55. How many numbers are in both lists?
+sets	4	6	List A: 3, 6, 8, 26, 33, 42, 45, 50, 55, 57, 59. List B: 3, 6, 15, 17, 18, 27, 31, 42, 45, 48, 57, 59. How many numbers are in both lists?
+sets	4	4	List A: 22, 23, 28, 33, 34, 35, 36, 39, 43, 45, 53. List B: 4, 13, 22, 27, 31, 35, 36, 39, 40, 54. How many numbers are in both lists?
+money	4	94.4	One ticket costs 36 euros. 3 tickets are bought with 20 percent off, plus 8 euros for delivery. How many euros is that in total?
+money	4	63.25	One ticket costs 25 euros. 3 tickets are bought with 25 percent off, plus 7 euros for delivery. How many euros is that in total?
+money	4	104.5	One ticket costs 26 euros. 5 tickets are bought with 25 percent off, plus 7 euros for delivery. How many euros is that in total?
+money	4	237.25	One ticket costs 45 euros. 7 tickets are bought with 25 percent off, plus 1 euros for delivery. How many euros is that in total?
+money	4	48	One ticket costs 22 euros. 4 tickets are bought with 50 percent off, plus 4 euros for delivery. How many euros is that in total?
+pick	5	37	Numbers: 37, 41, 52, 39, 73, 93, 35, 23. Which one is number 3 when they are sorted from small to large?
+pick	5	41	Numbers: 41, 95, 50, 25, 31, 40, 24, 61. Which one is number 5 when they are sorted from small to large?
+pick	5	32	Numbers: 75, 14, 10, 15, 92, 79, 32, 35. Which one is number 4 when they are sorted from small to large?
+pick	5	69	Numbers: 59, 71, 96, 14, 85, 65, 78, 69. Which one is number 4 when they are sorted from small to large?
+pick	5	18	Numbers: 18, 34, 84, 60, 14, 67, 19, 79. Which one is number 2 when they are sorted from small to large?
+arith	5	3402	What is 68 x 40 + 682?
+arith	5	4818	What is 60 x 66 + 858?
+arith	5	5973	What is 72 x 76 + 501?
+arith	5	6748	What is 70 x 86 + 728?
+arith	5	2599	What is 41 x 54 + 385?
+mod	5	15	What is the remainder of 20451 divided by 26?
+mod	5	16	What is the remainder of 15724 divided by 17?
+mod	5	20	What is the remainder of 29852 divided by 24?
+mod	5	19	What is the remainder of 19357 divided by 22?
+mod	5	3	What is the remainder of 7621 divided by 26?
+order	5	Finn	Ada is older than Ben. Gita is older than Ada. Iris is older than Dan. Dan is older than Jon. Jon is older than Finn. Finn is older than Gita. Who is number 4, counted from the oldest?
+order	5	Finn	Hugo is older than Ben. Jon is older than Cleo. Finn is older than Jon. Ben is older than Ada. Ada is older than Finn. Cleo is older than Iris. Who is number 4, counted from the oldest?
+order	5	Jon	Gita is older than Finn. Cleo is older than Jon. Ada is older than Gita. Hugo is older than Cleo. Finn is older than Eva. Eva is older than Hugo. Who is number 7, counted from the oldest?
+order	5	Hugo	Gita is older than Finn. Iris is older than Gita. Hugo is older than Iris. Jon is older than Ben. Ben is older than Hugo. Finn is older than Dan. Who is number 3, counted from the oldest?
+order	5	Ada	Eva is older than Jon. Finn is older than Cleo. Jon is older than Ada. Iris is older than Eva. Ada is older than Hugo. Cleo is older than Iris. Who is number 6, counted from the oldest?
+moves	5	fork	A row holds, from left to right: sock, fork, rope, nail, coin, kite. Swap the kite and the rope. Swap the nail and the fork. Swap the coin and the kite. Move the coin to the right end. Swap the coin and the sock. What is in place 3 from the left now?
+moves	5	nail	A row holds, from left to right: kite, coin, drum, rope, nail, lamp. Swap the nail and the lamp. Move the kite to the right end. Swap the nail and the coin. Swap the lamp and the rope. Swap the coin and the lamp. What is in place 1 from the left now?
+moves	5	rope	A row holds, from left to right: rope, fork, lamp, nail, drum, kite. Swap the fork and the rope. Swap the kite and the fork. Move the nail to the right end. Swap the lamp and the nail. Swap the lamp and the fork. What is in place 2 from the left now?
+moves	5	lamp	A row holds, from left to right: fork, coin, nail, lamp, rope, sock. Swap the coin and the sock. Swap the lamp and the nail. Move the rope to the right end. Swap the coin and the fork. Swap the nail and the fork. What is in place 3 from the left now?
+moves	5	drum	A row holds, from left to right: rope, drum, sock, kite, coin, lamp. Swap the coin and the rope. Move the lamp to the right end. Move the rope to the right end. Swap the lamp and the rope. Swap the kite and the coin. What is in place 2 from the left now?
+weekday	5	Saturday	Today is Sunday. Which day of the week will it be in 286 days?
+weekday	5	Monday	Today is Saturday. Which day of the week will it be in 317 days?
+weekday	5	Tuesday	Today is Monday. Which day of the week will it be in 155 days?
+weekday	5	Sunday	Today is Sunday. Which day of the week was it 175 days ago?
+weekday	5	Wednesday	Today is Saturday. Which day of the week was it 178 days ago?
+boolean	5	true	True: C. False: A, B, D, E. Is this true or false: not (not ((B or C) or C))?
+boolean	5	true	True: B, D, E. False: A, C. Is this true or false: (((not B) or (E and E)) or E) or (((C or A) or B) or ((A or B) or (not B)))?
+boolean	5	false	True: A, B. False: C, D, E. Is this true or false: (((C and E) or (A and B)) and E) and (((C and B) and (E and B)) or (A or A))?
+boolean	5	false	True: C. False: A, B, D, E. Is this true or false: ((not (C and D)) or A) and A?
+boolean	5	false	True: A, B, D, E. False: C. Is this true or false: (not ((B and D) and E)) and (((E and C) or (C or D)) and B)?
+seq	5	190	Which number comes next: 6, 14, 24, 42, 70, 116?
+seq	5	232	Which number comes next: 8, 15, 29, 50, 85, 141?
+seq	5	286	Which number comes next: 18, 20, 41, 64, 108, 175?
+seq	5	366	Which number comes next: 18, 21, 48, 78, 135, 222?
+seq	5	366	Which number comes next: 18, 24, 49, 80, 136, 223?
+clock	5	08:06	It is 00:52. What time is it 1874 minutes later? Answer as HH:MM.
+clock	5	13:19	It is 04:28. What time is it 1971 minutes later? Answer as HH:MM.
+clock	5	18:06	It is 00:17. What time is it 3949 minutes later? Answer as HH:MM.
+clock	5	05:47	It is 10:07. What time is it 2620 minutes later? Answer as HH:MM.
+clock	5	06:57	It is 08:37. What time is it 2780 minutes later? Answer as HH:MM.
+code	5	229	Python: l = [6, 7, 7, 9, 1, 3, 8, 6, 9]. What is sum(i*x for i, x in enumerate(l))?
+code	5	136	Python: l = [7, 2, 8, 9, 2, 5, 1, 4, 3]. What is sum(i*x for i, x in enumerate(l))?
+code	5	211	Python: l = [7, 5, 7, 3, 8, 2, 9, 9, 3]. What is sum(i*x for i, x in enumerate(l))?
+code	5	122	Python: l = [1, 3, 1, 4, 3, 1, 2, 4, 6]. What is sum(i*x for i, x in enumerate(l))?
+code	5	160	Python: l = [9, 2, 1, 7, 8, 7, 3, 6, 1]. What is sum(i*x for i, x in enumerate(l))?
+sets	5	8	List A: 1, 7, 8, 11, 15, 18, 22, 29, 40, 46, 48, 49, 58. List B: 1, 2, 3, 7, 8, 10, 11, 14, 15, 28, 29, 37, 43, 48, 58. How many numbers are in both lists?
+sets	5	3	List A: 3, 4, 13, 14, 19, 21, 24, 27, 31, 40, 44, 55, 56. List B: 3, 5, 6, 14, 18, 20, 23, 42, 53, 56. How many numbers are in both lists?
+sets	5	8	List A: 4, 5, 6, 9, 10, 11, 23, 27, 30, 33, 40, 43, 59. List B: 4, 6, 7, 8, 9, 10, 11, 14, 24, 30, 40, 48, 57, 58, 59. How many numbers are in both lists?
+sets	5	3	List A: 2, 8, 12, 23, 24, 27, 35, 39, 44, 45, 48, 50, 56. List B: 4, 6, 8, 25, 31, 38, 41, 42, 44, 56. How many numbers are in both lists?
+sets	5	6	List A: 6, 8, 13, 16, 17, 20, 31, 37, 41, 46, 51, 56, 57. List B: 6, 8, 10, 12, 13, 19, 29, 31, 34, 37, 40, 57, 58. How many numbers are in both lists?
+money	5	271	One ticket costs 66 euros. 8 tickets are bought with 50 percent off, plus 7 euros for delivery. How many euros is that in total?
+money	5	338	One ticket costs 96 euros. 7 tickets are bought with 50 percent off, plus 2 euros for delivery. How many euros is that in total?
+money	5	153.5	One ticket costs 97 euros. 2 tickets are bought with 25 percent off, plus 8 euros for delivery. How many euros is that in total?
+money	5	405.5	One ticket costs 89 euros. 5 tickets are bought with 10 percent off, plus 5 euros for delivery. How many euros is that in total?
+money	5	277	One ticket costs 60 euros. 6 tickets are bought with 25 percent off, plus 7 euros for delivery. How many euros is that in total?
