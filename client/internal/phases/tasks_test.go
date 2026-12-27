@@ -54,10 +54,13 @@ func outcomeOf(run *schema.Run) (o outcome) {
 		rs = append(rs, tasks.Result{Family: kind, Correct: s.Correct, Total: s.N})
 	}
 	_, o.score = tasks.QuickScore(rs)
+	if (t.PredictedS > quickLimit.Seconds()) != (o.skipped == schema.SkipTooSlow) {
+		o.skipped += fmt.Sprintf(", predicted %.0f s", t.PredictedS)
+	}
 	if l := run.LongTasks; l != nil {
 		o.longWay, o.longSkipped, o.retried = l.Way, str(l.Skipped), o.retried || l.Retries > 0
-		if (l.PredictedS > longLimit.Seconds()) != (o.longSkipped == schema.SkipTooSlow) {
-			o.longSkipped += fmt.Sprintf(", predicted %.0f s", l.PredictedS)
+		if (l.PredictedS > longLimit.Seconds()) != (o.longSkipped == schema.SkipTooSlow) || (l.NeedsCtx > 0) != (o.longSkipped == schema.SkipCtx) {
+			o.longSkipped += fmt.Sprintf(", predicted %.0f s, needs %d", l.PredictedS, l.NeedsCtx)
 		}
 		if l.ClientScore != nil {
 			o.long = math.Round(*l.ClientScore)
@@ -173,8 +176,31 @@ func TestTasksRun(t *testing.T) {
 			with(func(o *outcome) { o.right, o.bad, o.retried = 590, 10, true })},
 		{"dies", fakeengine.Config{Slots: 1, Fail: between(101, 1e9, http.StatusBadGateway)}, nil, // 12 template and 8 trial requests come first
 			outcome{way: chat, items: 80 + 13, right: 80, bad: 13, retried: true, longWay: chat, rounds: 5, failed: 5, long: -1}},
-		{"hangs on every prompt", fakeengine.Config{Slots: 1, Prefill: 3 * time.Minute}, nil, // long replies may take that long, short ones not
-			outcome{way: chat, items: 13, bad: 13, longWay: chat, rounds: all, long: 100}},
+		{"hangs on every prompt", fakeengine.Config{Slots: 1, Prefill: 3 * time.Minute}, nil,
+			outcome{skipped: schema.SkipTooSlow, longSkipped: schema.SkipTooSlow, long: -1}},
+		{"hangs after the trial", fakeengine.Config{Slots: 1, Hang: func(n int) bool { return n > 20 }}, nil,
+			outcome{way: chat, items: 13, bad: 13, longWay: chat, rounds: 5, failed: 5, long: -1}},
+		{"slow, and the speed tests were left out", fakeengine.Config{Slots: 1, Step: 400 * time.Millisecond, Prefill: 2 * time.Second}, nil, // 2.5 tokens/s
+			with(func(o *outcome) { o.longWay, o.longSkipped, o.rounds, o.long = "", schema.SkipTooSlow, 0, -1 })},
+		{"very slow", fakeengine.Config{Slots: 1, Step: 2 * time.Second, Prefill: 8 * time.Second}, nil,
+			outcome{skipped: schema.SkipTooSlow, longSkipped: schema.SkipTooSlow, long: -1}},
+		{"very slow, reasoning profile", fakeengine.Config{Slots: 1, Step: 2 * time.Second, Prefill: 8 * time.Second},
+			func(e *runner.Env) { e.Profile = runner.Profiles(schema.ProfileReasoning) }, outcome{longSkipped: schema.SkipTooSlow, long: -1}},
+		{"fast enough, and the speed tests were left out", fakeengine.Config{Slots: 1, Step: 25 * time.Millisecond, Prefill: 300 * time.Millisecond}, nil, good},
+		{"thinks in the text", fakeengine.Config{Slots: 4, Think: 300, InText: true}, nil,
+			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
+		{"thinks in the text and needs an empty block", fakeengine.Config{Slots: 4, Think: 300, InText: true, Opens: true, NeedsBlock: true, ShowsBlock: true}, nil,
+			with(func(o *outcome) { o.way, o.longWay, o.block = opened, thinking, fakeengine.EmptyBlock })},
+		{"thinks only when its reply is opened", fakeengine.Config{Slots: 4, ThinkRaw: 300, Opens: true, Stubborn: true, Reply: chatty}, nil,
+			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 0}},
+		{"keeps its thinking back", fakeengine.Config{Slots: 4, Think: 300, Hidden: true}, nil,
+			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
+		{"writes only line breaks", fakeengine.Config{Slots: 4, Opens: true, Reply: func(_, _ string, limit int) string { return strings.Repeat("\n\n\n\n", limit+5) }}, nil,
+			with(func(o *outcome) { o.right, o.off, o.long = 0, 600, 0 })},
+		{"writes only blanks", fakeengine.Config{Slots: 4, Reply: func(_, _ string, limit int) string { return "    " }}, nil,
+			with(func(o *outcome) { o.right, o.off, o.long = 0, 600, 0 })},
+		{"chats", fakeengine.Config{Slots: 4, Reply: chatty}, nil,
+			with(func(o *outcome) { o.right, o.off, o.long = 0, 600, 0 })},
 		{"slow", fakeengine.Config{Slots: 1}, func(e *runner.Env) { e.Planner.ObservePP(0, 500); e.Planner.ObserveTG(0, 5) },
 			with(func(o *outcome) { o.longWay, o.longSkipped, o.rounds, o.long = "", schema.SkipTooSlow, 0, -1 })},
 		{"small context", fakeengine.Config{Slots: 4}, func(e *runner.Env) { e.NCtx = 4096 },
@@ -221,6 +247,108 @@ func TestTasksRun(t *testing.T) {
 		})
 	}
 }
+
+// chatty never answers in the asked form.
+func chatty(_, _ string, _ int) string {
+	return "Well, that is a good question and I would say 7 or so."
+}
+
+// A reply that used all its tokens is a cut one, also when the engine reports that it stopped by itself.
+func TestStopAtTheLimit(t *testing.T) {
+	for _, says := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			env, _, err := runTasks(t, fakeengine.Config{Slots: 4, SaysStop: says, Reply: func(_, _ string, limit int) string {
+				if limit > 24 {
+					return strings.Repeat("word", limit+1)
+				}
+				return "The answer is" + strings.Repeat(" ", 4*limit-15) + "712"
+			}}, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ti := range env.Run.Tasks.Items {
+				if !ti.Truncated || !ti.OffForm {
+					t.Fatalf("says stop %v: %+v", says, ti)
+				}
+			}
+			for _, task := range env.Run.LongTasks.Tasks {
+				for _, r := range task.Rounds {
+					if !r.Cut {
+						t.Fatalf("says stop %v: a round of %d tokens is not marked as cut", says, r.GenTokens)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Thinking that never ended is no answer, also when only the prompt has its opening tag. Long text of a model that does not think is one.
+func TestUnfinishedThinkingIsNotKept(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		profile schema.Profile
+		cfg     fakeengine.Config
+		kept    bool
+	}{
+		{"standard", schema.ProfileStandard, fakeengine.Config{Slots: 4, InText: true, ThinkFor: longOnly(300, 9000)}, false},
+		{"reasoning", schema.ProfileReasoning, fakeengine.Config{Slots: 4, InText: true, ThinkFor: longOnly(300, 9000)}, false},
+		{"reasoning, never ends", schema.ProfileReasoning, fakeengine.Config{Slots: 1, InText: true, Think: 9000}, false},
+		{"no thinking", schema.ProfileReasoning, fakeengine.Config{Slots: 4, Reply: func(_, _ string, limit int) string {
+			if limit < 5000 {
+				return "17"
+			}
+			return strings.Repeat("word", 9000)
+		}}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				env, _, err := runTasks(t, c.cfg, 0, func(e *runner.Env) { e.Profile = runner.Profiles(c.profile); e.NCtx = 65536 })
+				if err != nil {
+					t.Fatal(err)
+				}
+				l := env.Run.LongTasks
+				if l.Way != schema.WayThinking || len(l.Tasks) != len(longtasks.IDs) {
+					t.Fatalf("%+v", l)
+				}
+				for _, task := range l.Tasks {
+					for i, r := range task.Rounds {
+						if !r.Cut || (r.Reply != "") != c.kept || !c.kept && r.Timing != nil {
+							t.Fatalf("%s %d: cut %v, timing %v, reply %.60q", task.ID, i, r.Cut, r.Timing, r.Reply)
+						}
+					}
+				}
+			})
+		})
+	}
+}
+
+// longOnly thinks briefly before short replies and for a long time before long ones.
+func longOnly(short, long int) func(limit int) int {
+	return func(limit int) int {
+		if limit > 4200 {
+			return long
+		}
+		return short
+	}
+}
+
+// Compare mode launches the engines with room for the longest conversation, also when nothing can count its tokens.
+func TestLaunchContextHoldsTheLongTasks(t *testing.T) {
+	f, _ := adapters.Get("vllm")
+	for _, p := range []schema.Profile{schema.ProfileStandard, schema.ProfileFull, schema.ProfileReasoning} {
+		def := runner.Profiles(p)
+		a := &asker{env: &runner.Env{Adapter: noTokenizer{f("http://fake", "m", nil)}, Profile: def, Run: &schema.Run{}}, way: schema.WayThinking}
+		if need := longNeed(t.Context(), a); need > def.LaunchCtx {
+			t.Errorf("%s: the long tasks need %d tokens, the engine is launched with %d", p, need, def.LaunchCtx)
+		} else {
+			t.Logf("%s: %d of %d", p, need, def.LaunchCtx)
+		}
+	}
+}
+
+type noTokenizer struct{ adapters.Adapter }
+
+func (noTokenizer) Capabilities() adapters.Caps { return adapters.Caps{} }
 
 // What was measured before the stop is kept, and nothing that did not run counts as an error.
 func TestTasksRunStopped(t *testing.T) {
@@ -362,9 +490,78 @@ func TestQuickTime(t *testing.T) {
 			t.Errorf("%.1f s, %d at a time: %.1f min, want %.1f", c.latency, c.together, got, c.minutes)
 		}
 	}
-	p := probed{times: []time.Duration{9, 1, 1, 2, 1, 2, 2, 2}} // the first one was slow
-	if p.latency() != 2 {
-		t.Errorf("median %d", p.latency())
+	p := probed{times: []time.Duration{90, 10, 10, 20, 10, 20, 20, 50}} // the first one was slow
+	if p.latency() != 20 {
+		t.Errorf("mean %d", p.latency())
+	}
+}
+
+// The trial questions stand for all of them: as long, and with replies as long. The bounds hold for the texts; the tokens of real models are nearer.
+func TestTrialQuestions(t *testing.T) {
+	mean := func(items []tasks.Item, form string) (prompt, reply float64) {
+		n := 0.0
+		for _, it := range items {
+			if tasks.QuickForm(it.Index) == form {
+				prompt, reply, n = prompt+float64(len(it.Prompt)), reply+float64(len(tasks.QuickReply(it))), n+1
+			}
+		}
+		return prompt / n, reply / n
+	}
+	seen := map[string]bool{}
+	for set := range trialStarts {
+		items, levels, kinds := trialItems(set), map[int]bool{}, map[string]bool{}
+		for _, it := range items {
+			levels[it.Difficulty], kinds[it.Family] = true, true
+			q, _, _ := strings.Cut(it.Prompt, "?")
+			if seen[q] {
+				t.Errorf("set %d repeats %q", set, q)
+			}
+			seen[q] = true
+		}
+		if len(items) != trialQuestions || len(levels) < 4 || len(kinds) != 8 {
+			t.Errorf("set %d: %d questions, levels %v, kinds %v", set, len(items), levels, kinds)
+		}
+		for _, form := range []string{tasks.FormRead, tasks.FormWrite} {
+			p, r := mean(items, form)
+			allP, allR := mean(tasks.QuickItems(), form)
+			if math.Abs(p/allP-1) > 0.15 || math.Abs(r/allR-1) > 0.35 {
+				t.Errorf("set %d %s: prompts of %.0f bytes, all %.0f; replies of %.1f, all %.1f", set, form, p, allP, r, allR)
+			}
+		}
+	}
+}
+
+// What the trial says about the quick questions against what they take, on an engine that is quick with a prompt it has just seen.
+func TestQuickTimeIsNear(t *testing.T) {
+	for name, cfg := range map[string]fakeengine.Config{
+		"chat":           {Slots: 1},
+		"opened":         {Slots: 1, Think: 300, Opens: true},
+		"an empty block": {Slots: 1, Think: 300, Opens: true, NeedsBlock: true, ShowsBlock: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg.Step, cfg.Prefill, cfg.PerToken, cfg.Warm = 60*time.Millisecond, 200*time.Millisecond, 8*time.Millisecond, true
+				var from, to time.Time
+				env, _, err := runTasks(t, cfg, 0, func(e *runner.Env) {
+					e.Progress = func(ev runner.Event) {
+						switch {
+						case strings.HasPrefix(ev.Name, "template:"):
+							from = time.Now()
+						case ev.Name == "quick questions":
+							to = time.Now()
+						}
+					}
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				said, took := quickTime(env), to.Sub(from)
+				t.Logf("predicted %s, took %s", said.Round(time.Second), took.Round(time.Second))
+				if r := said.Seconds() / took.Seconds(); r < 0.9 || r > 1.1 {
+					t.Errorf("predicted %s, took %s", said, took)
+				}
+			})
+		})
 	}
 }
 
@@ -437,6 +634,11 @@ func TestQuestionsAreAnnounced(t *testing.T) {
 	}
 }
 
+func length(env *runner.Env, thinking bool) time.Duration {
+	d, _ := longTime(env, thinking)
+	return d
+}
+
 // The predicted length of the long tasks and of the whole phase.
 func TestTasksEstimate(t *testing.T) {
 	for _, slots := range []int{1, 4} {
@@ -446,7 +648,7 @@ func TestTasksEstimate(t *testing.T) {
 			env.Planner.ObservePP(0, speed[0])
 			env.Planner.ObserveTG(0, speed[1])
 			t.Logf("%d slots, prompts %4.0f tok/s, replies %3.0f tok/s: long tasks %s, with thinking %s", slots, speed[0], speed[1],
-				longTime(env, false).Round(time.Second), longTime(env, true).Round(time.Second))
+				length(env, false).Round(time.Second), length(env, true).Round(time.Second))
 		}
 		for _, trial := range []*runner.Trial{nil, {Way: schema.WayChat, Together: 1}} { // not asked, or no answer
 			env.Trial = trial
@@ -455,7 +657,7 @@ func TestTasksEstimate(t *testing.T) {
 			}
 		}
 		env.Trial = &runner.Trial{Way: schema.WayChat, Latency: time.Second, Together: 1}
-		if est, ok := (Tasks{}).Estimate(env); !ok || !est.OwnTime || est.Time < 10*time.Minute+longTime(env, false) {
+		if est, ok := (Tasks{}).Estimate(env); !ok || !est.OwnTime || est.Time < 10*time.Minute+length(env, false) {
 			t.Errorf("%+v %v", est, ok)
 		}
 		env.Planner.ObserveTG(0, 5)
@@ -472,7 +674,7 @@ func TestTasksEstimate(t *testing.T) {
 // An engine without a route for its template can go on writing an assistant message.
 func TestOpenReplyInChat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for _, name := range []string{"vllm", "sglang"} {
+		for _, name := range []string{"vllm"} {
 			eng := fakeengine.New(fakeengine.Config{Step: time.Millisecond, Slots: 4, Think: 300})
 			f, _ := adapters.Get(name)
 			env := &runner.Env{Adapter: f("http://fake", "m", eng.Client()), Clock: runner.RealClock, RunID: "t", Slots: 4, NCtx: 32768, Run: &schema.Run{}}
@@ -480,7 +682,7 @@ func TestOpenReplyInChat(t *testing.T) {
 				t.Errorf("%s: %+v", name, got)
 			}
 			a := &asker{env: env, slots: 4, block: fakeengine.EmptyBlock}
-			if p := a.probe(t.Context(), schema.WayOpened); !p.works() {
+			if p := a.probe(t.Context(), schema.WayOpened, 2); !p.works() {
 				t.Errorf("%s with a block: %+v", name, p)
 			}
 		}

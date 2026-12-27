@@ -17,6 +17,8 @@ import (
 const (
 	// quickTimeout is the limit of one request. The longest is about 80 prompt tokens and 24 new ones.
 	quickTimeout = 2 * time.Minute
+	// quickLimit is the predicted time above which the quick questions are left out.
+	quickLimit = time.Hour
 	// quickEvery is how many answers lie between two progress lines.
 	quickEvery = 50
 )

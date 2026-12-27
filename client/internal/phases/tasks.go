@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,14 +31,22 @@ func onlyThinking(env *runner.Env) bool { return env.Profile.Name == schema.Prof
 
 // Prepare implements runner.Preparer: it asks the trial questions, which show how to ask this model and how long a short question takes.
 func (Tasks) Prepare(ctx context.Context, env *runner.Env) {
-	if onlyThinking(env) {
+	if !needsTrial(env) {
 		return
 	}
-	env.Emit("note", "trial", fmt.Sprintf("asking %d short questions to see how long this engine needs for one", len(probeItems())), 0, 0)
-	a := &asker{env: env, slots: max(1, env.Slots)}
-	if t := a.try(ctx); ctx.Err() == nil {
+	env.Emit("note", "trial", fmt.Sprintf("asking %d short questions to see how long this engine needs for one", trialQuestions), 0, 0)
+	a, try := &asker{env: env, slots: max(1, env.Slots)}, (*asker).try
+	if onlyThinking(env) {
+		try = (*asker).speeds
+	}
+	if t := try(a, ctx); ctx.Err() == nil {
 		env.Trial = &t
 	}
+}
+
+// needsTrial: with thinking on only the speed can be missing.
+func needsTrial(env *runner.Env) bool {
+	return env.Trial == nil && (!onlyThinking(env) || env.Planner != nil && !env.Planner.Measured())
 }
 
 func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
@@ -46,12 +56,12 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 		defer env.Planner.Resume()
 	}
 	a := &asker{env: env, slots: max(1, env.Slots), way: schema.WayThinking}
-	if !onlyThinking(env) {
-		if env.Trial == nil {
-			if t.Prepare(ctx, env); env.Trial == nil {
-				return ctx.Err()
-			}
+	if needsTrial(env) {
+		if t.Prepare(ctx, env); env.Trial == nil {
+			return ctx.Err()
 		}
+	}
+	if !onlyThinking(env) {
 		a.way, a.block = env.Trial.Way, env.Trial.Block
 	}
 	note(env, plan(env))
@@ -77,13 +87,18 @@ func askShort(ctx context.Context, a *asker) {
 	out := &schema.Tasks{Items: []schema.TaskItem{}, Summary: map[string]schema.TaskSummary{}}
 	env.Run.Tasks = out
 	quick, long := quickTime(env), longShown(env)
-	out.TemplateChecks = runTemplateChecks(ctx, env, a.slots, controlTokens(ctx, env.Adapter), quick+long)
+	out.TemplateChecks = runTemplateChecks(ctx, env, a.slots, controlTokens(ctx, env.Adapter), quickShown(env)+long)
+	skip := func(reason string) {
+		out.Skipped = &reason
+		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "quick_questions", Reason: reason})
+	}
 	switch {
 	case ctx.Err() != nil:
 	case a.way == schema.WayThinking:
-		skip := schema.SkipThinking
-		out.Skipped = &skip
-		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "quick_questions", Reason: skip})
+		skip(schema.SkipThinking)
+	case quick > quickLimit:
+		skip(schema.SkipTooSlow)
+		out.PredictedS = math.Round(quick.Seconds())
 	default:
 		out.Way, out.OpenedWith = a.way, a.block
 		askQuick(ctx, a, out, long)
@@ -93,15 +108,15 @@ func askShort(ctx context.Context, a *asker) {
 // plan says before the first question how long the parts will take.
 func plan(env *runner.Env) []string {
 	var parts []string
-	if t := env.Trial; t != nil && t.Way != schema.WayThinking && t.Latency > 0 {
-		parts = append(parts, fmt.Sprintf("%d quick questions about %s (%s each, %d at a time)", tasks.QuickTotal, runner.Approx(quickTime(env)), each(t.Latency), t.Together))
+	if t, d := env.Trial, quickTime(env); d > quickLimit {
+		parts = append(parts, "quick questions left out, they would take about "+runner.Approx(d))
+	} else if d > 0 {
+		parts = append(parts, fmt.Sprintf("%d quick questions about %s (%s each, %d at a time)", tasks.QuickTotal, runner.Approx(d), each(t.Latency), t.Together))
 	}
-	if env.Planner != nil && env.Planner.Measured() {
-		if d := longTime(env, thinks(env)); d > longLimit {
-			parts = append(parts, "long tasks left out, they would take about "+runner.Approx(d))
-		} else {
-			parts = append(parts, "long tasks about "+runner.Approx(d))
-		}
+	if d, known := longTime(env, thinks(env)); known && d > longLimit {
+		parts = append(parts, "long tasks left out, they would take about "+runner.Approx(d))
+	} else if known {
+		parts = append(parts, "long tasks about "+runner.Approx(d))
 	}
 	if len(parts) == 0 {
 		return nil
@@ -125,7 +140,15 @@ func thinks(env *runner.Env) bool {
 
 // longShown is the predicted time of the long tasks, 0 when they will be left out.
 func longShown(env *runner.Env) time.Duration {
-	if d := longTime(env, thinks(env)); d <= longLimit {
+	if d, _ := longTime(env, thinks(env)); d <= longLimit {
+		return d
+	}
+	return 0
+}
+
+// quickShown is the predicted time of the quick questions, 0 when they will be left out.
+func quickShown(env *runner.Env) time.Duration {
+	if d := quickTime(env); d <= quickLimit {
 		return d
 	}
 	return 0
@@ -148,16 +171,8 @@ func (Tasks) Estimate(env *runner.Env) (runner.PhaseEstimate, bool) {
 	if t == nil || t.Way != schema.WayThinking && t.Latency <= 0 {
 		return est, false
 	}
-	est.Time += templateCost(env, max(1, env.Slots)) + quickTime(env)
+	est.Time += templateCost(env, max(1, env.Slots)) + quickShown(env)
 	return est, true
-}
-
-// loadTime is the predicted time of a load, 0 without a planner.
-func loadTime(env *runner.Env, l runner.Load) time.Duration {
-	if env.Planner == nil {
-		return 0
-	}
-	return env.Planner.LoadTime(l)
 }
 
 func suiteMajor() int {
@@ -185,6 +200,9 @@ type asker struct {
 	open    inFlight
 	ids     atomic.Int64
 	retries atomic.Int64
+
+	inText   sync.Once // thinksInText
+	inTextIs bool
 }
 
 // errBrokenOff: the stream ended without a finish reason or an end marker, so the reply may be incomplete (§8.3).
@@ -194,14 +212,15 @@ var errBrokenOff = errors.New("the stream ended without a finish reason")
 type asked struct {
 	together int // the most requests that were open at once while it ran
 	took     time.Duration
+	seen
 }
 
 // ask sends one conversation until a complete reply comes back, at most maxTries times. fresh keeps it out of the prompt cache.
 func (a *asker) ask(ctx context.Context, way string, msgs []adapters.Message, limit int, fresh bool, timeout time.Duration) (r adapters.GenResult, how asked, err error) {
 	for try := 1; ; try++ {
 		closed, start := a.open.begin(int(a.ids.Add(1))), time.Now()
-		r, err = a.once(ctx, way, msgs, limit, fresh, timeout)
-		how = asked{together: closed(), took: time.Since(start)}
+		r, how.seen, err = a.once(ctx, way, msgs, limit, fresh, timeout)
+		how.together, how.took = closed(), time.Since(start)
 		if err == nil || ctx.Err() != nil || try == maxTries || !worthRetry(err) {
 			return r, how, err
 		}
@@ -223,7 +242,7 @@ func worthRetry(err error) bool {
 	return !isContextError(err) && classifyErr(err) != errKindTimeout
 }
 
-func (a *asker) once(ctx context.Context, way string, msgs []adapters.Message, limit int, fresh bool, timeout time.Duration) (adapters.GenResult, error) {
+func (a *asker) once(ctx context.Context, way string, msgs []adapters.Message, limit int, fresh bool, timeout time.Duration) (adapters.GenResult, seen, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	seed, think := 1234, way == schema.WayThinking
@@ -236,36 +255,54 @@ func (a *asker) once(ctx context.Context, way string, msgs []adapters.Message, l
 	}
 	if way == schema.WayOpened {
 		if err := a.env.OpenReply(ctx, &req, a.block); err != nil {
-			return adapters.GenResult{}, err
+			return adapters.GenResult{}, seen{}, err
 		}
 	}
 	r, err := a.env.Adapter.Complete(ctx, req)
 	if err != nil {
-		return r, err
+		return r, seen{}, err
 	}
 	if a.env.Tele != nil {
 		a.env.Tele.SetTokens(a.env.CurrentPhase(), r.CompletionTokens)
 	}
 	switch {
 	case !r.Finished():
-		return r, errBrokenOff
+		return r, seen{}, errBrokenOff
 	case contextFull(r, req, a.env.NCtx):
-		return r, errContextFull
-	case think:
-		r.Text = withoutThinking(r.Text)
-	case way == schema.WayOpened:
+		return r, seen{}, errContextFull
+	case r.CompletionTokens >= req.MaxTokens:
+		r.FinishReason = "length" // whatever the engine calls it
+	}
+	if way == schema.WayOpened {
 		r.Text, _, _ = strings.Cut(r.Text, "<|") // the template's own end of the reply, when the engine shows it
 	}
-	return r, nil
+	how := look(&r)
+	if think && how.tag && !how.closed {
+		r.Text = "" // it never came to an answer
+	}
+	return r, how, nil
 }
 
-// withoutThinking removes thinking that the engine left in the text.
-func withoutThinking(s string) string {
-	if i := strings.LastIndex(s, "</think>"); i >= 0 {
-		return strings.TrimLeft(s[i+len("</think>"):], " \n")
-	}
-	if strings.HasPrefix(strings.TrimSpace(s), "<think") {
-		return "" // it never came to an answer
+// seen is what a reply shows about thinking.
+type seen struct {
+	thought  bool   // there was some
+	separate bool   // the engine returned it apart from the text
+	tag      bool   // the text starts with the tag that opens it
+	closed   bool   // the text had the tag that closes it
+	block    string // the empty form of the block that the text starts with
+}
+
+var thinkEnd = regexp.MustCompile(`</[a-zA-Z:_]*think[a-zA-Z_]*>|\[/THINK\]`)
+
+// look removes closed thinking from the text of a reply and says what it saw. An empty block is no thinking.
+func look(r *adapters.GenResult) seen {
+	s := seen{separate: strings.TrimSpace(r.Reasoning) != "" || r.ReasoningTokens > 0, block: adapters.EmptyThinking(r.Text)}
+	s.tag, s.thought = s.block != "", s.separate || s.block != ""
+	if all := thinkEnd.FindAllStringIndex(r.Text, -1); len(all) > 0 {
+		end := all[len(all)-1]
+		before := strings.TrimSpace(r.Text[:end[0]])
+		s.closed, s.thought = true, s.separate || before != "" && !(s.tag && strings.HasPrefix(strings.TrimSpace(r.Text), strings.TrimSpace(s.block)))
+		r.Text = strings.TrimLeft(r.Text[end[1]:], " \n")
 	}
 	return s
 }
@@ -292,46 +329,92 @@ func (a *asker) each(ctx context.Context, n int, f func(i int)) {
 
 // probed is what came back for the trial questions.
 type probed struct {
-	answered, bad, thought int
-	block                  string          // the empty form of the thinking block that a reply started with
-	times                  []time.Duration // of the answered ones
+	answered, bad, thought, blank int
+	block                         string          // the empty form of the thinking block that a reply started with
+	times                         []time.Duration // of the answered ones, and of those that ran into the time limit
+	pp, tg                        pace
+	late                          int // that ran into the time limit
+}
+
+// pace adds up tokens and the time they took.
+type pace struct {
+	tokens int
+	took   time.Duration
+}
+
+func (p *pace) add(tokens int, took time.Duration) {
+	if tokens > 0 && took > 0 {
+		p.tokens, p.took = p.tokens+tokens, p.took+took
+	}
+}
+
+func (p pace) rate() float64 {
+	if p.took <= 0 {
+		return 0
+	}
+	return float64(p.tokens) / p.took.Seconds()
 }
 
 func (p probed) works() bool { return p.answered > 0 && 2*p.bad <= p.answered }
 
-// latency is the median time of one question. The first one after a long prompt can be slow and does not count much.
+// latency is the mean time of one question. The first one after a long prompt can be very slow, so times far above the middle one do not count.
 func (p probed) latency() time.Duration {
 	n := len(p.times)
 	if n == 0 {
 		return 0
 	}
 	slices.Sort(p.times)
-	return (p.times[(n-1)/2] + p.times[n/2]) / 2
+	var sum time.Duration
+	used := 0
+	for _, d := range p.times {
+		if d <= 4*p.times[n/2] {
+			sum, used = sum+d, used+1
+		}
+	}
+	return sum / time.Duration(used)
 }
 
-// try asks a few easy questions, to see whether the model answers at once and how long that takes. When most replies are empty, thinking or
-// not in the asked form, it tries with the reply already opened, and then with an empty thinking block at its start, in the form that the
-// template or the replies show. The way is schema.WayThinking when the model still thinks first. Replies that
-// are bad for another reason are no excuse: the questions are then asked in a normal chat, and those replies count.
+// trial starts the result of the trial questions with their times and speeds.
+func (a *asker) trial(way string, p probed) runner.Trial {
+	c := min(a.slots, trialQuestions)
+	// Prompts are taken to be read one after the other, so with c at once the first token comes after (c+1)/2 of them on average.
+	return runner.Trial{Way: way, Latency: p.latency(), Together: c, PP: p.pp.rate() * float64(c+1) / 2, TG: runner.OneOf(c, p.tg.rate())}
+}
+
+// speeds asks the trial questions only to see how fast the engine is.
+func (a *asker) speeds(ctx context.Context) runner.Trial {
+	return a.trial(schema.WayThinking, a.probe(ctx, schema.WayChat, 0))
+}
+
+// try asks a few easy questions, to see whether the model answers at once and how long that takes. When most replies do not have the asked
+// form, it asks one question with much more room, to see whether the model thinks. Then it tries with the reply already opened, and with an empty
+// thinking block at its start, in the form that the template or the replies show. The way is schema.WayThinking when the model still thinks first.
+// Replies that are bad for another reason are no excuse: the questions are then asked in a normal chat, and those replies count.
 func (a *asker) try(ctx context.Context) runner.Trial {
-	chat := a.probe(ctx, schema.WayChat)
-	t := runner.Trial{Way: schema.WayChat, Latency: chat.latency(), Together: min(a.slots, len(probeItems()))}
+	chat := a.probe(ctx, schema.WayChat, 0)
+	t := a.trial(schema.WayChat, chat)
 	if chat.answered == 0 || chat.works() {
 		return t // without any answer there is nothing to learn; the questions will record the errors
 	}
-	thinking := 2*chat.thought > chat.answered
+	tokens, thinks, inText := a.askLonger(ctx, 2*chat.blank > chat.answered)
+	thinking := thinks || 2*chat.thought > chat.answered
 	if thinking {
-		t.Thinking = a.thinkingTokens(ctx)
+		t.Thinking, t.InText = tokens, inText
 	}
 	if a.env.CanOpenReply() {
-		if opened := a.probe(ctx, schema.WayOpened); opened.works() {
+		opened := a.probe(ctx, schema.WayOpened, 1)
+		if opened.works() {
 			t.Way, t.Latency = schema.WayOpened, opened.latency()
 			return t
-		} else if a.block = cmp.Or(a.env.ThinkingBlock(ctx, user(probeItems()[0].Prompt)), opened.block, chat.block); a.block != "" {
-			if opened = a.probe(ctx, schema.WayOpened); opened.works() {
+		}
+		thinking = thinking || 2*opened.thought > opened.answered
+		if a.block = cmp.Or(a.env.ThinkingBlock(ctx, user(easyItem().Prompt)), opened.block, chat.block); a.block != "" {
+			opened = a.probe(ctx, schema.WayOpened, 2)
+			if opened.works() {
 				t.Way, t.Block, t.Latency = schema.WayOpened, a.block, opened.latency()
 				return t
 			}
+			thinking = thinking || 2*opened.thought > opened.answered
 			a.block = ""
 		}
 	}
@@ -341,52 +424,81 @@ func (a *asker) try(ctx context.Context) runner.Trial {
 	return t
 }
 
-// thinkingTokens asks one question with room to think, to see how much this model writes before a short answer. The other phases send their
-// requests again with the same room.
-func (a *asker) thinkingTokens(ctx context.Context) int {
-	it := probeItems()[0]
+// askLonger asks one question with room to think. It returns how many tokens the reply took, whether the model thought, and whether that thinking is in
+// the text with only its closing tag: some templates put the opening tag into the prompt, and then the start of the reply looks like any text.
+// blank: the short replies were empty. Then thinking that the engine keeps back shows as an answer after more tokens than it has characters.
+func (a *asker) askLonger(ctx context.Context, blank bool) (tokens int, thinks, inText bool) {
+	it := easyItem()
 	limit := it.MaxTokens + reasoningAllowance
-	r, _, err := a.ask(ctx, schema.WayChat, user(it.Prompt), limit, true, attemptTimeout(limit))
+	r, how, err := a.ask(ctx, schema.WayChat, user(it.Prompt), limit, true, attemptTimeout(limit))
 	if err != nil {
-		return 0
+		return 0, false, false
 	}
-	return max(r.CompletionTokens, r.ReasoningTokens)
+	hidden := blank && strings.TrimSpace(r.Text) != "" && len(r.Text) < r.CompletionTokens
+	return max(r.CompletionTokens, r.ReasoningTokens), how.thought || hidden, how.closed && !how.tag && !how.separate
 }
 
-// probeItems are the first questions of the first four kinds, in both forms.
-func probeItems() (out []tasks.Item) {
-	for _, kind := range tasks.Names(suiteMajor())[:4] {
-		for _, form := range []int{0, tasks.QuickTotal / 2 / len(tasks.Names(suiteMajor()))} {
-			it, _ := tasks.ItemAt(suiteMajor(), kind, form)
-			out = append(out, it)
+// trialStarts are where the three sets of trial questions begin in the two forms. A set takes every 75th question from there, so it has all levels and
+// 8 of the 12 kinds. In 31 stored runs of 3 models the mean prompt and reply of each set are within 4% of those of all 600 questions.
+// No question is in two sets: an engine answers one that it has just seen faster, whatever the request says about caches.
+var trialStarts = [3][2]int{{27, 66}, {68, 13}, {73, 35}}
+
+const (
+	trialQuestions = 8
+	trialStep      = tasks.QuickTotal / trialQuestions
+)
+
+func trialItems(set int) (out []tasks.Item) {
+	all := tasks.QuickItems()
+	for form, start := range trialStarts[set] {
+		for i := form*tasks.QuickTotal/2 + start; i < (form+1)*tasks.QuickTotal/2; i += trialStep {
+			out = append(out, all[i])
 		}
 	}
 	return out
 }
 
-func (a *asker) probe(ctx context.Context, way string) (p probed) {
-	items := probeItems()
+// easyItem is a question that needs no thinking.
+func easyItem() tasks.Item { return tasks.QuickItems()[0] }
+
+// probe asks one set of trial questions.
+func (a *asker) probe(ctx context.Context, way string, set int) (p probed) {
+	items := trialItems(set)
 	var mu sync.Mutex
 	a.each(ctx, len(items), func(i int) {
-		r, how, err := a.ask(ctx, way, user(items[i].Prompt), items[i].MaxTokens, true, quickTimeout)
-		if err != nil {
-			return
-		}
-		cut := r.FinishReason == "length"
-		_, bad := tasks.GradeQuick(items[i], r.Text, cut)
+		it := items[i]
+		r, how, err := a.ask(ctx, way, user(it.Prompt), it.MaxTokens, true, quickTimeout)
 		mu.Lock()
 		defer mu.Unlock()
+		if err != nil {
+			if ctx.Err() == nil && classifyErr(err) == errKindTimeout {
+				p.late++
+				p.times = append(p.times, how.took)
+			}
+			return
+		}
 		p.answered++
 		p.times = append(p.times, how.took)
-		if !bad {
+		if !r.TFirst.IsZero() {
+			p.pp.add(r.PromptTokens, r.TFirst.Sub(r.T0))
+			p.tg.add(r.CompletionTokens-1, r.TLast.Sub(r.TFirst))
+		}
+		if _, bad := tasks.GradeQuick(it, r.Text, r.FinishReason == "length"); !bad {
 			return
 		}
 		p.bad++
-		p.block = cmp.Or(p.block, adapters.EmptyThinking(r.Text))
-		if strings.TrimSpace(r.Reasoning) != "" || r.ReasoningTokens > 0 || strings.Contains(r.Text, "<think") || cut && strings.TrimSpace(r.Text) == "" {
+		p.block = cmp.Or(p.block, how.block)
+		if how.thought {
 			p.thought++
 		}
+		if strings.TrimSpace(r.Text) == "" {
+			p.blank++
+		}
 	})
+	if p.answered == 0 && p.late > 0 { // no speed was seen, but it is lower than this
+		p.pp.add(templatePromptTokens, quickTimeout)
+		p.tg.add(items[0].MaxTokens, quickTimeout)
+	}
 	return p
 }
 

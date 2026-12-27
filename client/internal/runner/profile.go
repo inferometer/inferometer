@@ -79,7 +79,7 @@ func Profiles(p schema.Profile) ProfileDef {
 			Name: p, Target: 12 * time.Minute, Cap: 16 * time.Minute,
 			Phases:  []string{P0, P1, P2, P3, P5, P7},
 			Budgets: secs(map[string]int{P0: 45, P1: 30, P2: 10, P3: 180, P5: 90}),
-			Depths:  []int{4096}, RequiredDepths: []int{4096}, LaunchCtx: 8192,
+			Depths:  []int{4096}, RequiredDepths: []int{4096}, LaunchCtx: 16384, // the long tasks with thinking need about 12,000
 			Reps:         map[string]int{"base": 2, "depth": 1},
 			MaxGenTokens: 256,
 		}

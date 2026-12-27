@@ -35,15 +35,17 @@ func askLong(ctx context.Context, a *asker) *schema.LongTasks {
 		return &schema.LongTasks{Tasks: []schema.LongTask{}, Skipped: &reason}
 	}
 	thinking := a.way == schema.WayThinking
-	predicted := longTime(env, thinking)
-	if env.Planner != nil && env.Planner.Measured() && predicted > longLimit {
+	predicted, known := longTime(env, thinking)
+	if known && predicted > longLimit {
 		out := skip(schema.SkipTooSlow)
 		out.PredictedS = math.Round(predicted.Seconds())
 		return out
 	}
 	most := longNeed(ctx, a)
 	if env.NCtx > 0 && most > env.NCtx {
-		return skip(schema.SkipCtx)
+		out := skip(schema.SkipCtx)
+		out.NeedsCtx = most
+		return out
 	}
 	pool := env.NCtx
 	if pool <= 0 {
@@ -106,6 +108,7 @@ func (a *asker) round(ctx context.Context, gate *contextGate, id string, round i
 	if err != nil {
 		return rd, false
 	}
+	release = sync.OnceFunc(release)
 	defer release()
 	r, how, err := a.ask(ctx, a.way, msgs, limit, false, attemptTimeout(limit+thinkingAllowance))
 	switch {
@@ -115,11 +118,42 @@ func (a *asker) round(ctx context.Context, gate *contextGate, id string, round i
 		return schema.LongRound{Error: schema.LongErrContext}, true
 	case err != nil:
 		return schema.LongRound{Error: classifyErr(err)}, true
+	case a.way == schema.WayThinking && r.FinishReason == "length" && !how.separate && strings.TrimSpace(r.Text) != "":
+		release()
+		if a.thinksInText(ctx, gate) {
+			r.Text = "" // it never came to an answer
+		}
+		if ctx.Err() != nil {
+			return rd, false
+		}
 	}
 	rd = schema.LongRound{Cut: r.FinishReason == "length", PromptTokens: r.PromptTokens, GenTokens: r.CompletionTokens, ReasoningTokens: r.ReasoningTokens,
 		Timing: runner.TimeReply(r, how.together)}
+	if how.thought && !how.separate || r.Text == "" {
+		rd.Timing = nil // the counted tokens are not only those of the answer
+	}
 	rd.Reply, rd.Clipped = schema.CapLongReply(r.Text)
 	return rd, true
+}
+
+// thinksInText reports whether this engine leaves the thinking in the text without its opening tag, because the tag is in the prompt. A long reply
+// that was cut off is then thinking and no answer. When the trial did not show it, one short question is asked with thinking on.
+func (a *asker) thinksInText(ctx context.Context, gate *contextGate) bool {
+	if t := a.env.Trial; t != nil && t.InText {
+		return true
+	}
+	a.inText.Do(func() {
+		it := easyItem()
+		release, err := gate.acquire(ctx, a.need(ctx, user(it.Prompt), it.MaxTokens))
+		if err != nil {
+			return
+		}
+		defer release()
+		r, how, err := a.ask(ctx, schema.WayThinking, user(it.Prompt), it.MaxTokens, true, attemptTimeout(it.MaxTokens+thinkingAllowance))
+		// Thousands of tokens for a question that needs one word are no answer either.
+		a.inTextIs = err != nil || !how.separate && (how.closed || r.FinishReason == "length")
+	})
+	return a.inTextIs
 }
 
 func longMessages(id string, round int, previous string) []adapters.Message {
@@ -186,7 +220,8 @@ func samePrefix(a, b string) (n int) {
 	return n
 }
 
-func longTime(env *runner.Env, thinking bool) time.Duration {
+// longTime predicts the time of the long tasks. known is false when no speed was measured at all.
+func longTime(env *runner.Env, thinking bool) (d time.Duration, known bool) {
 	l := longLoad()
 	if thinking {
 		n := usualThinking
@@ -196,5 +231,8 @@ func longTime(env *runner.Env, thinking bool) time.Duration {
 		l.Gen += n
 	}
 	l.Parallel = min(max(1, env.Slots), len(longtasks.IDs))
-	return loadTime(env, l)
+	if env.Planner == nil {
+		return 0, false
+	}
+	return env.LoadTime(l)
 }

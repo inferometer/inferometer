@@ -53,11 +53,16 @@ type Preparer interface {
 type Trial struct {
 	Way   string // how to ask the model: schema.Way*
 	Block string // the empty thinking block that an opened reply starts with; "" = none
-	// Latency is the usual time of one short question while Together of them run at once; 0 = no question was answered.
+	// Latency is the usual time of one short question while Together of them run at once, at least the time limit when most of them ran into it;
+	// 0 = no question was answered.
 	Latency  time.Duration
 	Together int
 	// Thinking is how many tokens one short reply in a normal chat takes when the model thinks although the request says no; 0 = it does not.
 	Thinking int
+	// InText: the engine leaves that thinking in the text of the reply, and its opening tag is in the prompt, so only the closing tag shows it.
+	InText bool
+	// PP and TG are rough speeds of one request in tokens per second, for when the speed tests were left out; 0 = not known.
+	PP, TG float64
 }
 
 // Env is the shared state handed to phases.

@@ -23,8 +23,11 @@ import (
 type Config struct {
 	Step    time.Duration // time of one step when a single request runs
 	Prefill time.Duration // time to the first token
-	Slots   int           // requests served at once; the others wait
-	NCtx    int
+	// PerToken is added to Prefill for every prompt token. Warm: a prompt that came before is read at once, whatever the request says.
+	PerToken time.Duration
+	Warm     bool
+	Slots    int // requests served at once; the others wait
+	NCtx     int
 
 	DraftMax int                // most tokens drafted per step; 0 = no drafting
 	Accept   map[string]float64 // chance that a drafted token is accepted, by kind of text
@@ -40,6 +43,17 @@ type Config struct {
 	// Reply writes every reply.
 	Reply func(kind, prompt string, limit int) string // nil = the right reply to a question of the suite, else filler
 	Think int                                         // tokens of reasoning before every reply
+	// InText: the reasoning is in the text of the reply. Its opening tag is in the prompt (DeepSeek R1's template), so only the closing one shows.
+	InText bool
+	// Hidden: the engine sends nothing of the reasoning and does not say that there was any.
+	Hidden bool
+	// ThinkRaw is Think for raw prompts only. ThinkFor, when set, gives it for a token limit.
+	ThinkRaw int
+	ThinkFor func(limit int) int
+	// Hang: the reply to the n-th request, counted from 1, never comes.
+	Hang func(n int) bool
+	// SaysStop: the finish reason is "stop" also at the token limit.
+	SaysStop bool
 	// Opens serves /apply-template. A raw prompt that ends with an opened reply is then answered without the reasoning.
 	Opens bool
 	// Stubborn: it thinks even then.
@@ -233,6 +247,12 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 			}
 		}
 	}
+	if !chat && e.cfg.ThinkRaw > 0 {
+		think = e.cfg.ThinkRaw
+	}
+	if e.cfg.ThinkFor != nil {
+		think = e.cfg.ThinkFor(req.MaxTokens)
+	}
 	if opened && !e.cfg.Stubborn && (blocked || !e.cfg.NeedsBlock) {
 		think = 0
 	}
@@ -252,6 +272,10 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		http.Error(w, `{"error":{"message":"the fake engine fails on purpose"}}`, status)
 		return
 	}
+	if e.cfg.Hang != nil && e.cfg.Hang(number) {
+		<-r.Context().Done()
+		return
+	}
 	limit := max(1, req.MaxTokens)
 	q, isKnown := e.lookup(users)
 	kind := q.kind
@@ -269,6 +293,9 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		text = filler(limit + 50)
 	}
 	pieces := split(text, 4)
+	if think > 0 && (e.cfg.InText || !chat) {
+		pieces = append([]string{"</think>\n\n"}, pieces...)
+	}
 	for i := 0; i < think; i++ {
 		pieces = append([]string{"hmm "}, pieces...)
 	}
@@ -282,6 +309,9 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	if len(pieces) > limit {
 		pieces, finish = pieces[:limit], "length"
 	}
+	if e.cfg.SaysStop {
+		finish = "stop"
+	}
 
 	e.slots <- struct{}{}
 	defer func() { <-e.slots }()
@@ -294,7 +324,7 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl := w.(http.Flusher)
 	field := func(i int) string {
-		if i < think {
+		if i < think && !e.cfg.InText && !e.cfg.Hidden {
 			return "reasoning_content"
 		}
 		return "content"
@@ -303,6 +333,9 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		ch := map[string]any{}
 		if from < to {
 			s := strings.Join(pieces[from:to], "")
+			if e.cfg.Hidden && from < think {
+				s = ""
+			}
 			if chat {
 				ch["delta"] = map[string]string{field(from): s}
 			} else {
@@ -325,7 +358,10 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	if status == http.StatusOK {
 		breakAt = len(pieces) / 2
 	}
-	next := time.Now().Add(e.cfg.Prefill)
+	next := time.Now()
+	if !e.cfg.Warm || times == 1 {
+		next = next.Add(e.cfg.Prefill + time.Duration(len(split(prompt, 4)))*e.cfg.PerToken)
+	}
 	var firstAt, lastAt time.Time
 	pos, offered, accepted, steps, after, together := 0, 0, 0, 0, 0, 1
 	for first := true; pos < len(pieces); first = false {

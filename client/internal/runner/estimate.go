@@ -52,6 +52,24 @@ func (p *Planner) LoadTime(l Load) time.Duration {
 	return time.Duration(float64(l.N) * (one + dec) * float64(time.Second))
 }
 
+// LoadTime predicts how long a load takes. A speed that the speed tests did not measure, because they were too slow for the time budget, is taken
+// from the trial questions. known is false when it is not known from there either; the time is then a guess.
+func (e *Env) LoadTime(l Load) (d time.Duration, known bool) {
+	p := *e.Planner
+	if t := e.Trial; t != nil {
+		if !p.ppSeen {
+			p.ObservePP(0, t.PP)
+		}
+		if !p.tgSeen {
+			p.ObserveTG(0, t.TG)
+		}
+	}
+	return p.LoadTime(l), p.Measured()
+}
+
+// OneOf turns the decode speed of one of c requests at once into that of a request alone, by the model of LoadTime.
+func OneOf(c int, rate float64) float64 { return rate * pow07(float64(c)) }
+
 // RetryAllowance is the room that a chat request gets on its second try, after the model spent the whole limit on thinking.
 const RetryAllowance = 1024
 

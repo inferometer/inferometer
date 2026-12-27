@@ -63,7 +63,7 @@ func TestTaskLines(t *testing.T) {
 	if len(TaskLines(&schema.Run{})) != 0 {
 		t.Fatal("no tasks, no lines")
 	}
-	slow, thinks, score := schema.SkipTooSlow, schema.SkipThinking, 62.4
+	slow, thinks, ctx, score := schema.SkipTooSlow, schema.SkipThinking, schema.SkipCtx, 62.4
 	checks := []schema.TemplateCheck{{Structure: "system", N: 2, StructuredPass: 1, PlainPass: 2, StructuredLeaks: 1}, {Structure: "tool_call"}}
 	asked := &schema.Tasks{Way: schema.WayOpened, TemplateChecks: checks, Summary: map[string]schema.TaskSummary{}}
 	for i, it := range tasks.QuickItems() {
@@ -80,10 +80,12 @@ func TestTaskLines(t *testing.T) {
 	}{
 		{&schema.Run{SuiteVersion: "2.0", Tasks: asked, LongTasks: &schema.LongTasks{Way: schema.WayOpened, ClientScore: &score, Tasks: []schema.LongTask{{ID: "faults", ClientScore: &score}}}},
 			[]string{"quick questions: 449 of 599 right, 75 not in the asked form\n", "the request failed: 1 (not counted as wrong)", "right per level: 1: 89/119, 2: 90/120", "right per kind: pick ",
-				"reply already opened", "long tasks: 62.4 of 100 (faults 62)", "system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"}},
+				"asked with the reply already opened, because in a normal chat it did not answer", "long tasks: 62.4 of 100 (faults 62)", "system 1/2 (plain 2/2, leaks 1)", "tool_call skipped"}},
 		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Skipped: &thinks}, LongTasks: &schema.LongTasks{Skipped: &slow}},
-			[]string{"quick questions: not run, this model always thinks", "long tasks: not run, they would take more than half an hour"}},
-		{&schema.Run{SuiteVersion: "2.0", LongTasks: &schema.LongTasks{Skipped: &slow, PredictedS: 2700}}, []string{"long tasks: not run, they would take about 45 minutes at this speed, and the limit is 30"}},
+			[]string{"quick questions: not run, this model always thinks", "long tasks: not run, more than 30 minutes were predicted"}},
+		{&schema.Run{SuiteVersion: "2.0", LongTasks: &schema.LongTasks{Skipped: &slow, PredictedS: 2700}}, []string{"long tasks: not run, about 45 minutes were predicted at this speed, and they are left out above 30"}},
+		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Skipped: &slow, PredictedS: 5400}, LongTasks: &schema.LongTasks{Skipped: &ctx, NeedsCtx: 11963}},
+			[]string{"quick questions: not run, about 90 minutes were predicted at this speed, and they are left out above 60", "long tasks: not run, they need a context of 11963 tokens"}},
 		{&schema.Run{SuiteVersion: "2.0", Tasks: &schema.Tasks{Summary: map[string]schema.TaskSummary{"pick": {N: 30, Correct: 20, Errors: 20}}},
 			LongTasks: &schema.LongTasks{Way: schema.WayThinking, Tasks: []schema.LongTask{{ID: "boxes", Rounds: []schema.LongRound{{Error: "http"}, {Error: "timeout"}}}}}},
 			[]string{"no score, because more than 2%", "long tasks: no score, with the model's normal thinking (boxes no score)", "the request failed: 2 (not counted as wrong)"}},

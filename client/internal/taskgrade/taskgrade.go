@@ -97,7 +97,14 @@ func Summarize(items []schema.TaskItem) map[string]schema.TaskSummary {
 // QuickLines says the result of the quick questions in words, one fact per line.
 func QuickLines(t *schema.Tasks) []string {
 	if t.Skipped != nil {
-		return []string{"quick questions: not run, this model always thinks before it answers"}
+		why := *t.Skipped
+		switch why {
+		case schema.SkipThinking:
+			why = "this model always thinks before it answers"
+		case schema.SkipTooSlow:
+			why = tooSlow(t.PredictedS, 60)
+		}
+		return []string{"quick questions: not run, " + why}
 	}
 	var rs []tasks.Result
 	n, right, off, errs := 0, 0, 0, 0
@@ -144,9 +151,17 @@ func QuickLines(t *schema.Tasks) []string {
 		if t.OpenedWith != "" {
 			how += " and an empty thinking block at its start"
 		}
-		out = append(out, how+", because this model thinks first in a normal chat")
+		out = append(out, how+", because in a normal chat it did not answer the trial questions at once")
 	}
 	return out
+}
+
+// tooSlow says that a part was left out because it was predicted to take longer than limit minutes. A part that runs may take longer than that.
+func tooSlow(seconds float64, limit int) string {
+	if m := math.Round(seconds / 60); m > 0 {
+		return fmt.Sprintf("about %.0f minutes were predicted at this speed, and they are left out above %d", m, limit)
+	}
+	return fmt.Sprintf("more than %d minutes were predicted at this speed", limit)
 }
 
 // LongLines says the result of the long tasks in words.
@@ -155,12 +170,12 @@ func LongLines(l *schema.LongTasks) []string {
 		why := *l.Skipped
 		switch why {
 		case schema.SkipTooSlow:
-			why = "they would take more than half an hour at this speed"
-			if m := math.Round(l.PredictedS / 60); m > 0 {
-				why = fmt.Sprintf("they would take about %.0f minutes at this speed, and the limit is 30", m)
-			}
+			why = tooSlow(l.PredictedS, 30)
 		case schema.SkipCtx:
 			why = "they do not fit the served context"
+			if l.NeedsCtx > 0 {
+				why = fmt.Sprintf("they need a context of %d tokens, more than the engine serves", l.NeedsCtx)
+			}
 		}
 		return []string{"long tasks: not run, " + why}
 	}

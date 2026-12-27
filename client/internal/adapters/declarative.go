@@ -639,15 +639,12 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 const replyMark = "REPLY-STARTS-HERE"
 
 func (a *declarative) CanOpenReply() bool {
-	return a.api.Endpoints.ApplyTemplate != "" || len(a.api.Knobs.AssistantPrefill) > 0
+	return a.api.Endpoints.ApplyTemplate != ""
 }
 
-// OpenReply uses the chat template when the engine shows it, else a trailing assistant message that the engine continues.
+// OpenReply has the engine write the prompt up to the reply. A trailing assistant message (knobs.assistant_prefill) is not enough: SGLang writes
+// the prompt of a new reply and adds the message to it, so an empty one opens nothing.
 func (a *declarative) OpenReply(ctx context.Context, req *GenRequest, effort, block string) error {
-	if a.api.Endpoints.ApplyTemplate == "" {
-		req.OpenReply, req.AssistantPrefix = true, block
-		return nil
-	}
 	prompt, err := a.openedPrompt(ctx, req.Messages, effort)
 	if err != nil {
 		return err

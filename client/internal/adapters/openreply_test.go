@@ -105,9 +105,14 @@ func TestThinkingBlock(t *testing.T) {
 	}
 }
 
-// vLLM and SGLang go on writing a trailing assistant message.
+// vLLM goes on writing a trailing assistant message. SGLang writes the prompt of a new reply and adds the message to it (serving_chat.py,
+// _handle_last_assistant_message): an empty message opens nothing there.
 func TestContinueReply(t *testing.T) {
-	for _, name := range []string{"vllm", "sglang"} {
+	f, _ := Get("sglang")
+	if o, ok := f("http://x", "m", nil).(ReplyOpener); ok && o.CanOpenReply() {
+		t.Error("SGLang cannot open a reply")
+	}
+	for _, name := range []string{"vllm"} {
 		for _, block := range []string{"", "<think>\n\n</think>\n\n"} {
 			var b struct {
 				Messages []Message
