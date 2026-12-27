@@ -6,7 +6,7 @@ import (
 	"math"
 )
 
-// The published task score and the paired comparison (BENCHMARK_SPEC §8.3b). API, jobs and web share these
+// The scores and the paired comparison of suite 1 (BENCHMARK_SPEC §8.3, §8.3c). API, jobs and web share these
 // definitions; testdata/score_vectors.json holds input/output pairs for implementations in other languages.
 
 const (
@@ -15,7 +15,7 @@ const (
 	z95            = 1.959964
 	// scorePseudo is added to the right and to the wrong answers of each family, pairPseudo to each of the four
 	// cells of a family's paired table, for the interval only. Without them a family with no wrong answer, or two
-	// runs that never differ, would get a zero-width interval. Simulated coverage is 95-100% (spec §8.3b).
+	// runs that never differ, would get a zero-width interval. Simulated coverage is 95-100% (spec §8.3c).
 	scorePseudo = 0.25
 	pairPseudo  = 0.125
 )

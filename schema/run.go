@@ -955,7 +955,7 @@ type Tasks struct {
 	Retries int                    `json:"retries,omitempty"`
 	Items   []TaskItem             `json:"items"`
 	Summary map[string]TaskSummary `json:"summary"`
-	// ForbiddenTokens are the model's chat-template control tokens that every item forbids (BENCHMARK_SPEC §8.3),
+	// ForbiddenTokens are the model's chat-template control tokens that every item of suite 1 forbids (BENCHMARK_SPEC §8.3c),
 	// read from the engine's /props or the GGUF header. Absent = unknown.
 	ForbiddenTokens []string `json:"forbidden_tokens,omitempty"`
 	// TemplateChecks is the per-structure pass matrix of the chat-template pairs (§8.4); not part of the score.
@@ -970,7 +970,7 @@ type TaskItem struct {
 	ClientCorrect   bool   `json:"client_correct"`
 	ReasoningTokens int    `json:"reasoning_tokens,omitempty"`
 
-	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3). All optional. ----
+	// ---- Suite 1.3 (BENCHMARK_SPEC §8.3, §8.3c). All optional. ----
 
 	// Errored marks a harness error (HTTP error, timeout, truncated stream): the item is excluded from N and counted in
 	// TaskSummary.Errors, never scored as wrong. ErrorKind is a short class (http, timeout, truncated).
@@ -995,7 +995,7 @@ type TaskItem struct {
 	ForbiddenHit []string `json:"forbidden_hit,omitempty"`
 }
 
-// Task answer channels (suite 1.7, BENCHMARK_SPEC §8.3).
+// Task answer channels (suite 1.7, BENCHMARK_SPEC §8.3c).
 const (
 	AnswerChannelContent   = "content"
 	AnswerChannelReasoning = "reasoning"

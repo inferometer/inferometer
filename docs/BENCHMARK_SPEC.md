@@ -16,8 +16,8 @@ Terms used throughout:
 | Profile | Target wall time | Contents |
 |---|---|---|
 | `quick` | ~5 min | detect, RAM microbench, base perf (`pp2048` headline, `pp512`, `tg128`) and depth sweep at 4k, 1 chat over several turns, oracle greedy only |
-| `standard` (default) | **~15 min, hard cap 20, plus the depth sweep** | everything below at standard sizes; depth as far as the server's context goes, up to 256k |
-| `full` | 30–60 min timed, plus the depth sweep and untimed P8 | the same depths, concurrency to 32, long-context retrieval, and P8 qbench accuracy (§8.5, untimed) |
+| `standard` (default) | **~15 min, hard cap 20, plus the questions (P7) and the depth sweep** | everything below at standard sizes; depth as far as the server's context goes, up to 256k |
+| `full` | 30–60 min timed, plus the depth sweep, the questions (P7) and P8 | the same depths, concurrency to 32, long-context retrieval, and P8 qbench accuracy (§8.5, untimed) |
 
 Standard run outline (planned times on mid-range hardware; the budget planner in §10 adapts them):
 
@@ -30,7 +30,7 @@ Standard run outline (planned times on mid-range hardware; the budget planner in
 | P3c, P7b Speed by kind of text (only when the engine drafts or seems to) | own time, about 770 generated tokens | §6.7 |
 | P5 Engine checks | 2:00 | §6.5 |
 | P6 Fidelity (oracle + reference KLD) | 2:00 | §7 |
-| P7 Task suite | 3:30 | §8 |
+| P7 Quick questions and long tasks | own time: predicted 8 min at 40 tok/s with 4 slots, 11 min with one; longer when part of the model is in RAM | §8 |
 | P3b Deep-context sweep (`pp@dN`, `tg128@dN`) | own time, on top of the cap | §6.3 |
 | P4 Concurrency sweep | 1:30 | §6.4 |
 | Upload | 0:15 | |
@@ -439,13 +439,13 @@ levels. Both are recorded in `provenance.restrictions`; excluded levels are `ski
 ### 6.5 Engine checks (P5, suite 2.0)
 
 Three checks ask for things that need a feature of the engine: the chat template and the reuse of the conversation, the tool parser, and the
-JSON grammar. Every answer is graded. The cases are fixed and the same for everyone (`suite/checks`). They are not part of the task score.
+JSON grammar. Every answer is graded. The cases are fixed and the same for everyone (`suite/checks`). They are not part of the scores of §8.
 
 | Id | Shape | Graded answers |
 |---|---|---|
 | `dialog` | 4 chats of 11 turns. The user gives 8 notes and changes some of them; the replies are 16 tokens at most. Then come 3 questions: a changed fact, a sum, an unchanged fact | 12 |
 | `tool_calls` | 12 single requests with the same 4 tools and no `tool_choice`, so the engine uses its default, `auto`. For 3 of them no tool fits, and a call is wrong | 12 |
-| `json_schema` | 8 `json_fill` items (§8.1) of levels 1 and 2 with `response_format: json_schema` | 8 |
+| `json_schema` | 8 times: fill a JSON object from facts about two people, with `response_format: json_schema` | 8 |
 
 **Requests.** Chat template, `temperature` 0, thinking off in every profile. The chats start with a unique line and then reuse their own turns.
 The scenario `chat_multiturn` records the time to first token of each turn (median over the chats), which shows whether the engine reuses the
@@ -496,7 +496,7 @@ A drafting engine (speculative decoding) guesses the next tokens and keeps the r
 text is. JSON is easy to guess, a story is not. `tg128` continues real text (§5) and shows one point of that range. Two sources show the rest.
 
 **Fixed test (P3c, `text_speed`).** One prose, one code and one JSON request, each cut at 256 generated tokens, one at a time, right after P3.
-- Always in `full`. In `standard` only when the engine is known to draft (below), or when the task replies make drafting likely
+- Always in `full`. In `standard` only when the engine is known to draft (below), or when the long tasks make drafting likely
   (P7b). Never in `quick` or `reasoning`.
 - Same prompts for everyone (`suite/textspeed`), chat template, greedy, thinking off, cache prevented as in §5. The prompts ask for far more than 256 tokens.
   `ignore_eos` is not set: text written past the natural end repeats itself, which a drafter guesses too well.
@@ -507,13 +507,13 @@ text is. JSON is easy to guess, a story is not. `tg128` continues real text (§5
 - It runs on its own time, like the depth sweep (§10): about 78 s at 10 tok/s, 17 s at 50 and 9 s at 100, less when drafting helps.
 - The replies are not recorded.
 
-**Task replies (P7, `tasks.items[].timing`).** The task suite writes JSON, maths, code tracing and short texts anyway, so timing them costs nothing.
-Each reply records the engine's token count, the time from first to last token on the client's clock, the engine's draft counts if it sends them
-(llama.cpp's `draft_n` and `draft_n_accepted`), and `in_flight`: the most requests the client had open at once while it ran.
+**Long tasks (P7, `long_tasks.tasks[].rounds[].timing`).** `faults` and `cheaper` write program code, `boxes` writes lists of numbers, so timing their replies costs nothing.
+Quick answers are far too short to time. Each reply records the engine's token count, the time from first to last token on the client's clock, the engine's
+draft counts if it sends them (llama.cpp's `draft_n` and `draft_n_accepted`), and `in_flight`: the most requests the client had open at once while it ran.
 - Not timed: replies under 64 tokens, with reasoning, without a token count from the engine, or not streamed steadily.
-- Speed of a family = all its `gen_tokens - 1` over all its `decode_ms`, for the `in_flight` value most of its replies had, from 5 replies on.
-  `doc_qa` is left out: its prompts have thousands of tokens, which slows decoding whatever the text is.
-- P7 uses every slot of the engine. With `in_flight` above 1 the replies shared the engine: compare the families of that run with each other, not with `tg128`.
+- Speed of a task = all its `gen_tokens - 1` over all its `decode_ms`, for the `in_flight` value most of its replies had, from 5 replies on.
+- With `in_flight` above 1 the replies shared the engine: compare the tasks of that run with each other, not with `tg128`. The conversation of `boxes` grows to about
+  6,000 tokens, which can slow its later replies a little.
 
 **Is the engine drafting?** One rule (`suite/drafting`), used by the client and the server, so a run has one answer everywhere. The
 strongest evidence decides:
@@ -526,12 +526,12 @@ strongest evidence decides:
 
 "On" sets `engine.spec_decoding`. `engine.drafting` keeps the state, what settled it and the evidence. Speed never decides.
 
-**Suspected drafting (P7b).** After P7, for a run whose drafting the engine itself has not settled: when the fastest task family is at least 1.25
+**Suspected drafting (P7b).** After P7, for a run whose drafting the engine itself has not settled: when the fastest long task is at least 1.25
 times as fast as the slowest at the same `in_flight`, the fixed test runs too (unless P3c did). If JSON then is at least 1.25 times as
 fast as prose, `engine.drafting.suspected` records both gaps. The run stays without the drafting label.
 The limit comes from the 702 public runs of 2026-12-25, taking only engines that don't draft by themselves and commands without drafting:
-- Three single replies to the same request differed by 1% in the middle run and by 25% or more in 14 of 237 runs (5.9%). A family averages up to
-  40 replies, so the first condition should fail less often than that. That is inferred: no public run has timed task replies.
+- Three single replies to the same request differed by 1% in the middle run and by 25% or more in 14 of 237 runs (5.9%). A long task averages 5 to
+  16 replies, so the first condition should fail less often than that. That is inferred: no public run has timed long tasks.
 - JSON against book text (suite 1's `json_constrained` without grammar, `tg128`) was never 1.1 times as fast in 91 runs, so the second condition gave
   0 false alarms in 91 (95% confidence: under 4%).
 
@@ -699,53 +699,72 @@ disagree with honest volunteers. Moderation can see the full provenance and audi
 
 ---
 
-## 8. P7: Task suite (problem solving)
+## 8. P7: Questions and tasks
 
-Purpose: measure *how much this engine/quant/config degrades the model*, not rank models. Answers are short and
-machine-checkable, and nothing is ever executed.
+Purpose: a quick look at *how well this engine, quant and configuration lets the model answer*, not a ranking of models. Everything has one
+right result that a program can check, and nothing that a model writes is ever executed on the PC. P7 has three parts: the chat-template
+checks (§8.4), 600 quick questions (§8.1) and three long tasks (§8.2). The two scores stand side by side and are never mixed. A score is a number, not a
+verdict: there is no limit from which an engine counts as good or bad.
 
-### 8.1 Seeded generators (novel, hard to benchmaxx)
-Each family is a Go package in `suite/tasks/<family>` exposing
-`Generate(seed uint64, difficulty int) Item{Prompt, Answer, Grader}`. Item seeds come from `(suite_version, family, index)`,
-so everyone on suite v1 gets identical items and comparisons stay fair. The generators are open, but the item space is effectively unlimited, and the
-seed salt rotates with every major suite version. A suite 2 grader still regenerates and grades suite 1 items exactly as before.
-The table describes suite 2.0; each family has 40 fixed items, 10 per difficulty 1–4 (`doc_qa`: 4, 12, 12, 12).
+§8.1 to §8.3 describe suite 2.0. What suite 1 asked is in §8.3c.
 
-| Family | What is asked | Grader | `max_tokens` |
+### 8.1 Quick questions (`tasks`)
+300 fixed questions: 12 kinds, 5 levels, 5 questions each. They are short enough to answer without working, so a run needs a few minutes and the
+answers hardly vary in wording. `suite/tasks/quick.tsv` holds them; `suite/tasks/gen/quick.py` wrote it.
+
+| Kind | Asks for |
+|---|---|
+| `pick` | the k-th smallest of some numbers |
+| `arith` | a product plus a number |
+| `mod` | the remainder of a division |
+| `order` | one place in an order given by comparisons |
+| `moves` | what stands where after some moves in a row of things |
+| `weekday` | the day of the week some days before or after another |
+| `boolean` | the value of a logical expression |
+| `seq` | the next number |
+| `clock` | the time some minutes later |
+| `code` | the value of a Python expression |
+| `sets` | how many numbers two lists share |
+| `money` | the price of some tickets |
+
+**Two forms.** Every question is asked twice, in separate requests: first all 300 in the form `read`, then all 300 in the form `write`.
+
+| Form | Items of a kind | Text after the question | `max_tokens` |
 |---|---|---|---|
-| `trace` | What does a short Python program print? 1: a `for` loop with `break`, `if`, one list. 2: `while`, slices, negative indexes, `//` and `%` of negative numbers. 3: two names for one list, a function that changes its argument, a list changed while a loop goes over its copy, strings, a dict. 4: recursion with two calls, closures, stable sorting with a key, comprehensions with `enumerate`, rows shared in a nested list | every printed line | 2048 |
-| `arith_word` | Word problem. 1: forwards with packs that must be bought, percentages, a rate, a rest or a discount. 2: backwards or with one unknown: the start of a story, a relation, a price before a raise, an average, a tank. 3: several unknowns or conditions: three rests at once, the cheapest mix of packs, two possible gifts, three kinds of tickets, catching up after a break. 4: two ideas that depend on each other: a chase with a rest, a detour and a change of speed; three sizes of packs with a price limit and a minimum; tickets on two evenings; two people who give each other shares, compared with the start; two rests and a digit sum. Half of the items also state a number that does not matter | number | 2048 |
-| `doc_qa` | Ten questions on each of four documents of about 2k, 4k, 8k and 12k tokens: real prose with 48 numbered notes. Six notes correct an earlier one. 1 fact; 2 facts; 3 facts or a corrected one; 3 facts with a corrected one, or a sum | the right badge, number, person or place and no other one | 768 |
-| `constraints` | Write a short text that follows 2, 3, 4 or 4 rules, of which 1, 1, 2 or 3 need counting | rule checkers | 512 |
-| `json_fill` | Fill 4, 6, 8 or 10 JSON fields from facts about two people. Difficulty 1 asks for the age and the latest city, 2 adds a sorted list and a field that is null, 3 a sum and an object, 4 a birth year that follows from another one | JSON with equal fields | 1024 |
-| `strings` | Reverse, shift letters, count a letter, sort words, copy a line of mixed scripts; two of each per difficulty | exact text | 1024 |
-| `calendar` | A date after or before another, days between two dates, a date some working days ahead, the weekday of a date; two of each per difficulty. Spans of 2–30, 31–120, 121–400 or 401–2000 days; at most 60 working days, which cross the end of a year or February 29 at difficulty 3 and both at 4. The prompt states a weekday where one is needed | date, number or weekday | 2048 |
-| `logic_grid` | Puzzle about 3 or 4 houses with one solution. Difficulty 1 and 4 also state some positions directly | name or word | 2048 |
-| `minutes` | Summary of a meeting transcript in at most 50, 60, 70 or 80 words. It must state 3 to 6 final decisions. Some values were changed or rejected, or belong to another project | every final value is there, no other value is, word limit | 256 |
+| `read` | 0–24 | `Answer at once, with only the answer: no working and no other words.` | 16 |
+| `write` | 25–49, the same questions | `Reply with exactly one sentence and nothing else: "The answer is X." with the answer in place of X. No working.` | 24 |
 
-- **Hard in kind, not in length.** Models write every step down, so a longer program or story only costs tokens: a 4B model had 40 of 40 stories
-  of up to 14 steps and 38 of 40 programs right. So items are short, and difficulty 3 and 4 need an insight. These difficulties of `trace` and all of `arith_word` have five templates
-  with two items each (`traceTemplates` and `arithTemplates` in `suite/tasks`). In `arith_word` the levels were moved up by one, with a new hardest one, after a 4B
-  and a 35B model had 40 of 40.
-- **The usual slips change the answer.** A `trace` program is used only if its typical mistake (a slice that includes its end, a second name taken for a copy, equal
-  keys in another order) gives another output. An `arith_word` story is used only if the usual wrong ways, and applying all numbers in the order of the text, give another answer.
-- **One answer.** For each family a second solver that reads only the prompt text is checked against the key over thousands of items
-  (`trace`: python3 itself).
-- **`doc_qa` runs one question at a time and in order**, with the engine's prompt cache allowed, so an engine that keeps the last prompt
-  reads each document once. The world of facts has the same size in every document, so the results by document show the effect of length.
-- **`minutes` compares values, not wording**: "48,500", "48.5k" and "forty-eight thousand five hundred" are the same amount, "14 March" and
-  "03/14" the same date. A right value under a wrong label passes. Code cannot judge a free summary; this family does not claim to.
+In `read` the answer comes straight from the prompt; in `write` the model is already writing its own words.
 
-**Logic puzzles before 2.0.** The suite 1 prompt did not say which house holds which position, but its solver assumed it: 33 of the 40
-fixed items have more than one solution when only the prompt is used. Suite 2 tests check uniqueness with a second solver that reads
-only the prompt text.
+**Grading** (`tasks.GradeQuick`). The answer is the first time, number or word in the first line of the reply, after the words "The answer is" in the
+form `write`. Letter case, decoration and a comma instead of a decimal point do not matter. A reply that its token limit cut off, or that does not have the asked form, is wrong whatever it
+says, and is also counted as `off_form`.
+
+**Score.** Right answers of all answers, 0 to 100. The counts per kind and per level are shown next to it. It has no interval: the two forms of a question are
+not independent. Two runs are compared answer by answer: `tasks.QuickAnswer` gives what a reply says, and equal values are the same answer.
+
+**Requests.** One user message, `temperature` 0, `top_k` 1, seed 1234, thinking off, no prompt cache (as in §5, without the nonce), as many at once
+as the engine has slots. The limit is 2 minutes per request.
+
+### 8.1a Models that always think
+Some models think first although the request says no. The client asks 8 of the questions as a trial. When more than half of the replies are cut off, empty or not
+in the asked form, it tries another way, and it records the way in `tasks.way` and `long_tasks.way`:
+
+| `way` | How the model is asked |
+|---|---|
+| `chat` | a normal chat request with thinking off |
+| `opened_reply` | The engine writes the prompt with the model's own chat template, effort "none", and the client cuts it where the text of the reply begins. The model then goes on inside its answer. Needs an engine that shows its template (`endpoints.apply_template` in `data/engines`: llama.cpp and forks) |
+| `thinking` | a normal chat request with the model's usual thinking; long tasks only |
+
+When neither of the first two works and most of the bad replies were thinking, the quick questions are not run (`tasks.skipped: "thinking"`, no score) and the long tasks run
+with thinking. When the replies are bad for another reason, the questions run as a normal chat and the bad replies count. Runs made in different
+ways are not compared. A trailing assistant message is not used to open a reply, because some engines ignore it without saying so.
 
 ### 8.1b Challenge-seeded extras and canaries
-When a server challenge is held, the client adds `SeededCount` (8) task items per run, chosen from the challenge seed
-(`suite/tasks.SeededRefs`: family and an index >= 2^20, beyond the fixed range). In suite 1 they count in the family summaries; from suite 2.0 they are graded for
-plausibility only and are in no summary or score (§8.3b), because they differ between runs. The server
-regenerates exactly these items from the seed when grading, so answers cannot be copied between submissions. Unchallenged runs
-have none. The 24 oracle prompts and all existing task items are unchanged.
+When a server challenge is held, the client adds `QuickSeeded` (12) quick questions, chosen from the challenge seed (`suite/tasks.SeededRefs`: a kind and
+an index >= 2^20, beyond the fixed range). They are made in Go, of the kinds `pick`, `arith`, `mod` and `weekday`, in the form `read`. They are in no count and no
+score, because they differ between runs. The server makes exactly these questions again from the seed, so answers cannot be copied between
+submissions. Unchallenged runs have none. Suite 1 has `SeededCount` (8) extras from its own families, and they count in its family summaries.
 
 **Canaries (suite 1.2).** The seed also selects 4 of 300 canary prompts (`suite/oracle/canary.go`), run greedily in P6 and recorded
 in `fidelity.canaries` (never part of any score). Each prompt is generated from (canary generation, pool index; suites 1 and 2 share generation 1) around invented,
@@ -774,119 +793,69 @@ the gates, or when agreement is below 0.4 with a usable consensus.
 **Caveats.** This raises the cost of faking an upload (a faker must run the right model, or a very close one, on that run's prompts);
 it is not proof. Agreement is only available once a variant has enough independent runs. Quantization and sampler differences lower
 similarity among honest runs, so the threshold is deliberately low. Canary outputs are redacted from the public run view.
-Seeded items and canaries do not alter any existing item; `suite_version` moves to 1.2 only because the canary content changed.
+Canaries do not alter any existing item; `suite_version` moves to 1.2 only because the canary content changed.
 
-### 8.2 Off-the-shelf anchors (small fixed subsets)
-For sanity and comparison with published numbers only. They may be contaminated, so they are reported separately and
-never mixed into the novel score: MMLU-Pro (100 items), GSM8K (50), ARC-Challenge (50), IFEval (50). Check each license
-before bundling.
+### 8.2 Long tasks (`long_tasks`)
+Three tasks of many rounds with longer replies (`suite/longtasks`). They show what short answers can't: whether a model still works carefully after hundreds of its own tokens.
+
+| Id | Asks for | Rounds | `max_tokens` per round | Points of a round |
+|---|---|---|---|---|
+| `faults` | Three lines of a small program were changed. Find them and write them as they should be | 12 | 1333 | A third per fault found and repaired; minus a sixth for each wrong claim beyond three |
+| `boxes` | Play cards on four boxes and a lamp by written rules. The rules change on the way | 10 | 1600 | Mean over the cards. Each card is judged from the state that the reply itself gave before it, so a slip costs one card |
+| `cheaper` | Rewrite a slow program so that it costs less. 8 programs, two tries each; the second try sees what the first one did | 16 | 1000 | 0 for the cost of the slow program, 1 for the best known; the better of both tries |
+
+- **The programs** are in a made-up language of 14 instructions, explained in the prompt. They run only in a small simulator (`suite/longtasks/sim.go`) with a limit on steps, size and time.
+- **Every round stands alone.** Each task begins with one worked example, and every round carries the right state itself, so an early slip does not spoil the rest. Only the second try
+  of `cheaper` contains the model's own earlier reply.
+- **Score.** A task's score is the mean of its rounds, 0 to 100. The long-task score is the mean of the three.
+- **Order.** The rounds of a task follow each other; the three tasks run side by side when the engine has the slots. Requests in flight together never need more than one
+  `n_ctx`, because an engine may share it between its slots. The prompt cache is allowed.
+- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`). When the longest conversation does not fit the served
+  context (about 8,000 to 10,000 tokens with its reply), they are not run either (`skipped: "ctx"`).
+- **Stored.** Each round keeps the reply (up to 16 KiB; a longer one keeps its end and is marked `clipped`), whether the limit cut it, the token counts and its timing (§6.7).
+  With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored.
+
+### 8.2a Off-the-shelf anchors
+Public question sets may be contaminated, so they are reported separately and never mixed into the scores of this section. See P8 (§8.5).
 
 ### 8.3 Protocol
-- Chat completions, `temperature:0`. The prompt asks for a last line `Final answer: <answer>`, except in `constraints` and `minutes`, where the
-  whole reply is the answer. `max_tokens` per family: §8.1 (64–384 in suite 1). Reasoning/thinking disabled where controllable. Record `reasoning_tokens` if returned.
-- **Engine chat template (suite 1.7).** `chat_template_kwargs.enable_thinking=false` only reaches the model when the engine
-  uses the model's own template. KoboldCpp's built-in template ignores the kwargs, so the client adds `--jinja` to a compare
-  launch (and the manifest template carries it); without that flag the answer can stay in `reasoning_content` and task
-  `content` is empty.
-- **Whole reply (suite 2.0).** `items[].output` holds up to 16 KiB of the reply (2 KiB in suite 1). A longer reply keeps its *end*, where the
-  answer is, and is marked `clipped`. The client cuts and redacts first and grades the resulting text with `tasks.GradeReply`, the
-  function the server uses, so `client_correct` and the server grade are the same. In suite 1 the client graded text that was
-  cut or changed afterwards.
-- **One attempt (suite 2.0).** A reply that stops on the token limit is graded as it is. It is marked `truncated`, and counted per family, unless
-  its answer was finished: a line break follows the `Final answer:` line ("Final answer: 12" may be the start of 123), or the JSON object
-  is closed. Only a reply that spent its whole budget in the reasoning field, with empty content, is asked once more with
-  `max_tokens + 1024` and marked `truncated_retry`. If that request fails, the item is a harness error.
-- **Time limit (suite 2.0).** 5 min + 0.5 s per `max_tokens` for each request.
-- **Context (suite 2.0).** An item runs only if its prompt and `max_tokens` fit the served context (`n_ctx`; prompts are counted
-  with the engine's tokenizer when it has one). One that cannot fit is not sent and is recorded as `errored` with `error_kind: "unavailable"`,
-  counted in `summary.unavailable`; so is a reply that hits the end of the context. Requests in flight together never need more than one `n_ctx`,
-  because an engine may share it between its slots. `doc_qa` questions run one at a time, the others use every slot. A task
-  score needs about 16k of served context.
-- **Truncated task answer (suite 1.7 to 1.x only).** If a task reply stops with
-  `finish_reason: length`, has non-empty content and no `Final answer:` line, the client retries that item once with
-  `max_tokens + 1024` because the engine spent the answer budget on visible step-by-step work. The second result is
-  graded when it completes, and the item/family records `truncated_retry` so the retry is auditable. The retry is
-  task-only: perf, oracle, canary, fidelity and chat-template requests never retry.
-- Extraction: last `Final answer:` line, normalized (trim, case-fold for text, numeric parse for numbers).
-- **Tolerated forms (suite 2.0).** The value must be right; its decoration may vary: a unit after a number, a remark in brackets after the
-  answer, a Unicode minus, commas or "and" between sorted words, printed lines on lines of their own, a code fence around the answer, upper or lower case in
-  JSON strings, accents written as separate characters in a copied line. A word count in `constraints` is right if it fits by spaces or by
-  words of letters ("store-bought" is one or two), and "echo's" counts as "echo". A line without letters is no paragraph, and an end phrase may be followed by
-  punctuation or an emoji. The prompt says that a title counts as words and that other forms of a counted word ("echoes" for "echo") do not.
-- **Not accepted (suite 2.0).** Two candidates on the answer line, a denied marker ("not my final answer: 43"), an answer that a later line takes back
-  with another value ("Wait, it is 44"), a JSON object with the same key twice, a second and different JSON object, an end phrase inside a word
-  ("lathe end" for "the end"), a `constraints` text in a code fence (the prompt says "output only the text").
-- Items run in parallel up to the engine's slot count (they measure accuracy; how fast each reply was written is recorded too, §6.7; from 2.0 also limited by context, see above).
-- Score = accuracy per family plus the macro-average (§8.3b). Every profile that runs P7
-  (`standard`, `full`, `reasoning`) runs the full suite: 40 items per family, plus the challenge-seeded extras when
-  challenged. The task suite is accuracy work, not a timed measurement: it is not truncated by the phase budget or the
-  wall-clock cap, and its wall time is paused out of the planner clock so the reserved tail phases are not starved.
-  Only cancellation of the run itself (interrupt / outer timeout) stops it. The `quick` profile has no P7 phase. The CI
-  makes small-sample noise visible.
-- **Published task score (suite 1.8, one definition from suite 2.0).** The published score is the unweighted mean of the
-  server-graded accuracy of every suite family. The client's own `correct` is never published, for any suite version. The score
-  is withheld, with a reason, unless the suite is complete: the stored profile is `standard` or `full`, every suite family has a
-  server grade, and the suite is complete: at least 8 scored items per family in suite 1, the rule of §8.3b from suite 2.0. The reasons are `not_run` (no task results),
-  `partial_profile`, `incomplete` (a family did not run), `pending` (not graded yet), `ungraded` (the server could not verify a
-  family) and `too_few_items`. The run list, the run page, share cards, reports and the snapshot aggregates all use this rule.
-- **Uncertainty of a task score (suite 2.0).** A published score carries its number of scored items and a 95% interval (§8.3b).
-  Repeated runs answer the same items, so they do not narrow it.
-- **Item count bound.** `tasks.summary[family].n` and `.errors` are at most 10000; a larger value fails schema validation.
-- **Harness errors are not wrong answers (suite 1.3).** HTTP errors, timeouts and truncated streams are excluded from the
-  denominator and counted per family as `errors`. A family with no scorable item reports `accuracy: null` ("withheld"), never 0.
-- **Two-sided grading (suite 1.3).** An item can list forbidden strings next to the expected answer; it passes only when the
-  answer matches and none of them appears. Every item forbids the model's own chat-template control tokens (a fixed list of
-  common ones; reading them from the engine is not wired up yet; a leaked `<|im_end|>` means a broken template).
-- **Trace whitespace (suite 1.9).** The `trace` family's answer is a sequence of printed lines. From suite 1.9 the client and
-  server compare it with whitespace treated as insignificant (`5 | [1, 2, 3]` equals `5|[1,2, 3]`), while numbers and the
-  separators that keep `5 | [1, 23]` distinct from `5 | [12, 3]` are preserved. Suite 1.8 and earlier keep the strict
-  normalized comparison, so regrading a stored run never changes its score. `tasks.GradeAt`/`tasks.GradeTwoSidedAt` take the
-  run's suite version; the unversioned `tasks.Grade` keeps the 1.8 rule.
-- **Outputs are not redacted by pattern.** Task, oracle and canary outputs are stored and re-graded as the model wrote them. The
-  privacy rules (`schema/redact`) replace only exact known values in them: the engine API key, the user's home directory
-  and a distinctive host name. Before 2026-12-25 clients also rewrote paths and login names in outputs, so older stored outputs
-  can contain `<path>` or `<redacted>`.
-- **Server re-grading (suite 1.3).** The server regenerates each item and grades it two-sided itself, using the item's own forbidden
-  list, its own generic control-token list and a bounded subset of `tasks.forbidden_tokens` (at most 64 control-token-shaped strings
-  of 3-128 bytes; any that occurs in the expected answer is ignored). Errored items are not graded: a family is verified when its
-  non-errored items equal `n` and its errored items equal `errors`; an errored share above 25% of the items, or an errored item
-  that carries output, fails plausibility. From suite 2.0 all 40 fixed items must be listed and the 25% rule is replaced by §8.3b. A suite 1.3 family the server cannot verify is withheld (no score), never published
-  from the client's `correct`.
-- **Answer stuck in reasoning (suite 1.3; graded fallback in 1.7).** A reply whose reasoning field is non-empty but whose content is empty is counted as
-  `answer_in_reasoning` per family. Through suite 1.6 it was scored as wrong (the user got no answer) and reported separately, because it is an engine
-  or parser fact, not a model one. Suite 1.7 grades the reasoning text when content is empty and records the channel: the item gets
-  `answer_channel: "reasoning"` and the family gets `reasoning_channel` (a subset of `answer_in_reasoning`). The item's `output` is the graded
-  reasoning text, so the submission page can show it and the server can re-grade the same text. Content answers stay `answer_channel` absent
-  (the normal channel); a reasoning-channel score is never silently mixed with a content score. The engine profile should still prevent the case
-  at the source (e.g. KoboldCpp needs `--jinja` for `chat_template_kwargs.enable_thinking=false` to reach the model template).
+- **Not timed.** P7 is accuracy work: it is not cut off by the phase budget or the wall-clock cap, and its time is paused out of the planner clock, so the later phases don't
+  lose any. Only stopping the run ends it. `standard` and `full` run all of it; `quick` and `reasoning` have no P7.
+- **Failed requests are not wrong answers.** An HTTP error, a timeout or a stream that breaks off makes an answer missing. The client sends a request up to three times when the engine
+  fails or breaks off, but not after a timeout or a refusal (HTTP 4xx). `retries` counts the requests that were sent again.
+- **Missing answers.** The quick questions have a score when at most 12 of the 600 answers (2%) are missing. After the 13th the client stops asking. A long task has a score when at most
+  one of its rounds is missing; a second try without its first does not count either. The long-task score needs all three tasks.
+- **Same grade on both sides.** The client redacts and cuts first and grades the resulting text; the server grades the uploaded text again with the same functions. Replies are untrusted:
+  the graders bound time, memory and what they read.
+- **Replies are not redacted by pattern.** Task, oracle and canary outputs are stored and graded as the model wrote them. The privacy rules (`schema/redact`) replace only exact known
+  values in them: the engine API key, the user's home directory and a distinctive host name.
+- **Engine chat template.** `chat_template_kwargs.enable_thinking=false` only reaches the model when the engine uses the model's own template. KoboldCpp's built-in template ignores
+  it, so the client adds `--jinja` to a compare launch.
+- **Majors never mix.** Suite 1 and suite 2 ask different things. No score, median or difference uses both.
+- **Changing a question, a task, a limit or a grader** needs a new suite MAJOR. Tests pin all prompts by hash and compare the graders with stored replies of real models.
 
-### 8.3b Task score, completeness and comparison (suite 2.0)
+### 8.3c Suite 1
+The server still makes and grades the items of suite 1 exactly as before. Suite 1 has eight families of 40 generated items (`trace`, `arith_word`, `kv_retrieve`, `constraints`, `json_fill`,
+`strings`, `calendar`, `logic_grid`; 10 per difficulty 1–4), made from `(suite_version, family, index)`.
 
-`suite/tasks/score.go` in the public repo is the only implementation; the client, the API and the jobs call it.
-`suite/tasks/testdata/score_vectors.json` holds test vectors for ports to other languages.
+- The prompt asks for a last line `Final answer: <answer>`, except in `constraints`. The last such line counts, normalized (trim, case-fold for text, numeric parse for numbers).
+- **Two-sided grading (1.3).** An item passes only when the answer matches and none of the model's own chat-template control tokens appears: a fixed list, plus a bounded subset of
+  `tasks.forbidden_tokens` (at most 64 control-token-shaped strings of 3–128 bytes; any that occurs in the expected answer is ignored).
+- **Harness errors (1.3)** are excluded from the denominator and counted per family as `errors`. A family without a scorable item reports `accuracy: null`, never 0. More than 25% errored items fails plausibility.
+- **Answer in the reasoning field (1.3; graded from 1.7).** When the content is empty, the reasoning text is graded and the item gets `answer_channel: "reasoning"`; the family counts it in `reasoning_channel`.
+- **Cut answers (1.7).** A reply cut off without a `Final answer:` line was asked for once more with 1024 more tokens (`truncated_retry`).
+- **Trace whitespace (1.9).** From 1.9 whitespace in `trace` answers is insignificant (`5 | [1, 2, 3]` equals `5|[1,2, 3]`); 1.8 and earlier stay strict. `tasks.GradeAt` takes the suite version.
+- **Logic puzzles.** 33 of the 40 fixed `logic_grid` items have more than one solution when only the prompt is used, because it did not say which house holds which position.
+- **Score (1.8).** The unweighted mean of the server-graded accuracy of all families. It needs the profile `standard` or `full`, a server grade for every family and at least 8 scored items in each.
+- **Interval.** For family f with c correct of n: `p = (c + 1/4) / (n + 1/2)`, `v = p(1 - p) / (n + 1/2)`. The 95% interval is `mean(p) ± 1.96 * sqrt(sum(v)) / F`, widened to contain the
+  score and clipped to 0–1.
+- **Comparison of two runs** (or groups of runs) of the same model, quant and answer channel: `ComparePaired`. For each family, over the items scored on both sides, with differences
+  `d = a - b` (an item's value is its mean over the runs of the group): `m = sum(d) / (n + 1/2)`, `v = ((sum(d²) + 1/4) / (n + 1/2) - m²) / (n + 1/2)`. The 95% interval is
+  `mean(m) ± 1.96 * sqrt(sum(v)) / F`; the reported difference is the mean over families of `sum(d) / n`. The result is `a_higher` or `b_higher` when the interval excludes 0, else
+  `no_difference_shown`, and `not_enough_items` with fewer than 8 shared items in any family.
 
-- **What counts.** The 40 fixed items of each of the 9 families (`tasks.Names(2)`; suite 1 has 8, with `kv_retrieve` and without `doc_qa` and `minutes`). Challenge-seeded extras do not count.
-- **Completeness.** A score is published only when every family has at least 38 scored items and at most 4 of all 360 are missing. Missing
-  means harness errors and unavailable items. The limit keeps the possible bias small: 4 missing items can move the score by 1.1 points.
-  Wrong and truncated answers are scored items. The profile must be `standard` or `full` (thinking runs are a different measurement).
-- **Score.** The mean over families of `correct / scored`.
-- **Interval.** For family f with c correct of n: `p = (c + 1/4) / (n + 1/2)`, `v = p(1 - p) / (n + 1/2)`. The 95% interval is
-  `mean(p) ± 1.96 * sqrt(sum(v)) / F`, widened to contain the score and clipped to 0–1. It says how much the score depends on the choice of items.
-  It replaces the average of the per-family Wilson bounds, which was about 2.6 times too wide. In simulations the new interval covers the
-  true value in 95–96% of cases.
-- **Comparison of two runs** (or two groups of runs) of the same model, quant and answer channel: use `ComparePaired`, not two score intervals.
-  Both sides answered the same items, so item difficulty cancels out. For each family, over the items scored on both sides,
-  with differences `d = a - b` (an item's value is its mean over the runs of the group):
-  `m = sum(d) / (n + 1/2)`, `v = ((sum(d²) + 1/4) / (n + 1/2) - m²) / (n + 1/2)`. The 95% interval is `mean(m) ± 1.96 * sqrt(sum(v)) / F`; the reported
-  difference is the mean over families of `sum(d) / n`. Two identical runs give 0 ± 0.8 points.
-- **Verdict.** `a_higher` or `b_higher` when the interval excludes 0, else `no_difference_shown`, which does not prove equality. With fewer than 36 shared
-  items in any family (8 in suite 1) the verdict is `not_enough_items`. Many pairs tested together give some false differences: about 1 in 20.
-- **Majors never mix.** Suite 1 and suite 2 have different items. No score, median, interval or difference uses both; `ComparePaired` returns an error.
-- **Difficulty is not calibrated yet.** An item is useful when some models get it right and others do not. `trace` and `arith_word` were rebuilt after a first
-  run of this set (gemma-4-E4B Q4: 38 and 40 of 40) and have not been measured since. Before the release, run `client/tools/taskcal`, which asks exactly
-  this set, on models of about 4B, 9B and 30B. A change to an item after the release needs a new major.
-- **What a difference needs.** Between two quants or engines of one model, 9–19% of the suite 1 items had a different result (0–1% when the same engine ran
-  twice). With 320 shared items of suite 1 a true difference of about 5–7 points is found in 80% of cases; 4 points need about 450–930 items.
+`suite/tasks/score.go` is the only implementation of these formulas; `suite/tasks/testdata/score_vectors.json` holds test vectors for ports to other languages.
+`tasks.summary[family].n` and `.errors` are at most 10000 in every suite; a larger value fails schema validation.
 
 ### 8.4 Chat-template checks (suite 1.3)
 The engine checks of §6.5 use the same idea with fixed cases; these pairs are seeded and test one structure each.
@@ -894,22 +863,21 @@ The engine checks of §6.5 use the same idea with fixed cases; these pairs are s
 Pairs of seeded items isolate template bugs from model weakness. Each pair carries the same meaningless code (generated from the
 run seed) that the model must repeat: the **structured** item delivers it through real chat structure (a system prompt, a prior
 assistant turn, a tool call and tool result), the **plain twin** puts the same data in one user message. Plain passes and structured
-fails means the engine's chat template or tool parser mishandles that structure. Template-token leaks (§8.3) are checked on both. The
+fails means the engine's chat template or tool parser mishandles that structure. Leaked control tokens of the template are checked on both. The
 result is a per-structure pass matrix (`template_checks`), shown on the submission page and aggregated per engine and version; it is
-not part of the task score. Cases are written for Inferometer and generated from the seed, like §8.1.
+not part of any score. Cases are written for Inferometer and generated from the seed.
 
 **Structures and protocol.** `system` (the code is in a system prompt), `assistant_turn` (the code is in an earlier assistant reply),
 `tool_call` (the code is in the result of a prior assistant tool call; the engine is sent the tool definition with `tool_choice: none`).
 Standard runs 2 pairs per structure, full runs 4; each pair is two short requests (`max_tokens` 48, `temperature` 0, thinking disabled).
 The pair seed is the server challenge seed when one is held, else derived from the run id. A pair passes when the reply contains the
-code exactly once as a whole token and none of the control tokens of §8.3. The checks run at the start of P7, before the task families,
-so the families get the rest of the phase budget (§10 step 4); if the hard cap is reached they are not run. A harness error (timeout,
+code exactly once as a whole token and none of the template's control tokens. The checks run at the start of P7, before the questions; if the hard cap is reached they are not run. A harness error (timeout,
 truncation, any failure of the plain twin) excludes the pair (`errors`). An HTTP error status on the *structured* request counts as a
 structured failure (rejecting a well-formed structure is the bug being looked for), except for `tool_call`, where it means the engine
 was not set up for tools (e.g. llama-server without `--jinja`): the structure is then skipped (`n: 0`, a `skips` entry with reason
 `unsupported` and a `detection_warnings` line with the detail). `tool_call` is also skipped when the engine profile declares no tool
 support (`caps.tools`). Control tokens come from the engine when it exposes the chat template or stop tokens (llama.cpp `/props`,
-Ollama `/api/show`), else the generic list; either way the list is recorded in `tasks.forbidden_tokens`.
+Ollama `/api/show`), else the generic list. Suite 1 records the list in `tasks.forbidden_tokens`.
 
 ### 8.5 P8: the exam (QBench question set, `full` profile, suite 1.10)
 
@@ -948,7 +916,7 @@ humaneval 600, cruxeval 200, hellaswag 24, winogrande 16, truthfulqa 24, custom 
 thinking off (`reasoning_effort: "off"`, `chat_template_kwargs.enable_thinking: false`); AIME keeps thinking on
 (`reasoning_effort: "high"`, `enable_thinking: true`) in every profile via the request-level `ForceThinking`
 override, independent of the profile thinking wrapper. Per-request timeouts are 600 s (AIME 1800 s). Requests run at
-the engine's reported slot count (`slots`, at least 1) and, from suite 2.0, within the served context like P7 (§8.3); no transport retry is attempted (unlike qbench.py's API
+the engine's reported slot count (`slots`, at least 1) and, from suite 2.0, within the served context like the long tasks (§8.2); no transport retry is attempted (unlike qbench.py's API
 retry loop). Training/bench contamination, item difficulty sampling (`--n`) and resume-by-JSONL are local qbench
 harness concerns and are not part of the client run; P8 always runs the fixed full item set.
 
@@ -1014,9 +982,8 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    Optional items run in priority order while there is budget left. Leftover budget rolls into the next phase.
    If a Required headline test still ends as an `error` skip, the run remains uploadable but is marked
    `complete:false` with a warning: the comparison's backbone did not run.
-4. The task phase is untimed accuracy work: it runs the full 40 items per family for every profile that includes P7
-   (`standard`, `full`, `reasoning`), never truncates on the phase budget or hard cap, and pauses the planner clock
-   while it runs. A task suite never ends in a cap-reached skip or warning. P8 (`full` only, §8.5) has the same
+4. P7 is untimed accuracy work: `standard` and `full` ask all its questions, whatever the phase budget or hard cap, and the planner clock
+   is paused meanwhile. Only the long tasks can be left out as a whole, when they are predicted to take more than 30 minutes (§8.2). P8 (`full` only, §8.5) has the same
    untimed treatment: it pauses the planner clock and runs all 1550 qbench items without cap truncation.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
    P7 and P8 are exempt (see step 4).
@@ -1025,12 +992,13 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
 6. Every skip is recorded so the server only compares tests that ran.
 7. The risky tail runs last. P4's budget is reserved up front: earlier phases plan against `cap − P4 budget`. The depth sweep (P3b) runs
    on its own time (suite 2.0): while it runs neither the cap nor a phase budget applies, only the per-request
-   hang ceiling of §6.3, and afterwards the cap is extended by the time it used. Paused time (the untimed task phase, pack downloads) is
+   hang ceiling of §6.3, and afterwards the cap is extended by the time it used. Paused time (the untimed P7, pack downloads) is
    charged to no phase. Within P3b/P4 the staircase rules
    of §6.3/§6.4 replace the 3-consecutive-failure abort: the first failed level/depth ends that sweep
    with `engine_limit` skips, and the run keeps the earlier data. A run that reaches its cap earlier still runs P3b, and nothing else.
 8. **Time left (suite 2.0).** Once P3 has measured both prefill and decode, the client predicts the rest of the run: remaining perf items, engine checks,
-   fidelity, tasks (from the real item count, their prompt lengths and the usual reply length), every depth the context allows, and concurrency. Before that it says that the
+   fidelity, questions and long tasks (from their number, prompt lengths and the reply lengths measured with several models; short prompts take longer than predicted when part of the
+   model is in RAM, which the pace of the first questions corrects), every depth the context allows, and concurrency. Before that it says that the
    time is not known; an assumed rate is never shown. The prediction follows the pace of the finished steps within a phase and is refined after each
    phase and depth. Reference scoring is not counted until its pack is loaded. During long steps a terminal shows the time left
    continuously; other output gets a line every 2 minutes.
@@ -1178,7 +1146,7 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
   `schema_version` is bumped.
 - **Suite 2.0, decode and corpus (§5, §6.3)**: `tg128` and `tg128@dN` continue real passages, and long prompts are real text. Before 2.0, `tg128` had only a nonce line as its
   prompt, so models fell into loops, which a drafter guesses far too well. A drafting engine runs `tg128` with six passages instead of three. MAJOR, because the prompts change.
-- **Suite 2.0, kinds of text (§6.7)**: the optional `text_speed` section and `tasks.items[].timing`. Additive: no other number changes. A server that
+- **Suite 2.0, kinds of text (§6.7)**: the optional `text_speed` section and the timing of the long tasks. Additive: no other number changes. A server that
   does not know the fields rejects the document, so the server is deployed before the client.
 - **Suite 2.0, engine checks (§6.5)**: graded chats, tool calls and JSON output replace the scenarios of suite 1. `rag_long` and `summarize` are gone: the
   depth sweep measures long prompts. `chat_multiturn` now has 11 short turns, so its times are not comparable with suite 1. The replies are in the new
@@ -1223,14 +1191,14 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
   This is MINOR: prompts, item ids and answers are unchanged; it changes which
   engine field is graded or how often one item is requested only in the previously empty/truncated case, and the mode
   is recorded so the channels and retries can be compared separately within MAJOR 1.
-- **Suite 1.8** withholds task scores from partial task suites (§8.3). A score is published only when the stored profile
+- **Suite 1.8** withholds task scores from partial task suites (§8.3c). A score is published only when the stored profile
   is `standard`/`full`, all eight suite families have a publishable score, and every family has at least 8 items. Runs
   stopped by the hard cap, quick runs with an old task score, and runs with a withheld family keep their score on the
   submission page but no longer enter task-score aggregates or Pareto task-error points. This is MINOR (§12): no prompt,
   item, answer, id or formula changes, and a full suite's number is unchanged; only which runs are aggregated changes, under
   the same rule as the suite 1.3 validity flags and the suite 1.7 suite-minor/jinja split. Like those flags, the raw run
   keeps its score — the gate only decides whether that score enters cross-run comparisons.
-- **Suite 1.9** makes trace grading whitespace-insensitive (§8.3) for new runs. The `trace` answer is a printed-line
+- **Suite 1.9** makes trace grading whitespace-insensitive (§8.3c) for new runs. The `trace` answer is a printed-line
   sequence, and a correct reply that differs only in spaces around the ` | ` and `, ` separators is the same output; the
   old comparison scored it wrong. Numbers and separators are still compared, so different outputs stay distinct. The
   grader takes the run's suite version and applies the whitespace-insensitive rule only at 1.9 or later; 1.8 and earlier
@@ -1243,11 +1211,10 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
   item, answer, id or formula changes; `quick`, `standard` and `reasoning` runs are untouched, and P8 results are
   a separate accuracy section not mixed into the P7 task score. Third-party benchmark data keeps its own upstream
   licenses (see `THIRD_PARTY_NOTICES.md`).
-- **Suite 2.0** makes the task score usable as a headline and for paired comparison (§8.1, §8.3, §8.3b): new fixed items, nine
-  families (`doc_qa` replaces `kv_retrieve`, `minutes` is new), a solvable `logic_grid`, one attempt per item with new token limits, the whole reply graded, context-aware scheduling, harness errors kept apart from wrong answers, a complete fixed set for
-  a published score, and qbench 1.1. This is MAJOR because the task items change: task scores of 1.x and 2.x are never compared, and
-  1.x runs keep their grades. Test ids, perf prompts, oracle prompts and canaries do not change with the task suite, so speed and
-  fidelity results of 1.x and 2.x stay comparable unless another 2.0 entry says otherwise.
+- **Suite 2.0, questions and tasks (§8)**: 300 quick questions in two forms and three long tasks replace the eight task families of suite 1. Each has its own score; what counts as
+  complete is new; two runs are compared answer by answer. Models that always think are recognized. `reasoning` runs have no P7, because all of it is asked with thinking off. The replies
+  of the long tasks are in the new optional section `long_tasks`. MAJOR, because the items change: the scores of 1.x and 2.x are never compared, and 1.x runs keep their grades. The perf prompts,
+  oracle prompts and canaries do not change with the questions, so speed and fidelity results of 1.x and 2.x stay comparable unless another 2.0 entry says otherwise. P8 uses qbench 1.1.
 
 **Acknowledgements.** Several suite 1.3 practices (percentile tail validity, block bootstrap for ITL, the CV repeatability
 bands, foreign-traffic detection from engine counters, cache-hit verification, `skip_special_tokens` on vLLM, peak in-flight,

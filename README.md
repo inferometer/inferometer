@@ -16,8 +16,8 @@ Each part answers a different question. The data is most useful when the same ma
 
 | # | Command | Time | Needs | What it gives everyone |
 |---|---|---|---|---|
-| 1 | `inferometer run --endpoint http://127.0.0.1:8080` | ~15 min; long prompts can add minutes to hours (shown first) | Your engine, already running | Speed and quality of *your* setup, compared with everyone on similar hardware |
-| 2 | `inferometer compare --model ./model.gguf` | ~15 min per engine | The model file on disk | **The cleanest engine-vs-engine data there is**: same machine, same file, every engine. This drives the engine rankings. |
+| 1 | `inferometer run --endpoint http://127.0.0.1:8080` | ~15 min of speed tests and about 10 min of questions; long prompts can add minutes to hours (the time is shown first) | Your engine, already running | Speed and quality of *your* setup, compared with everyone on similar hardware |
+| 2 | `inferometer compare --model ./model.gguf` | ~25 min per engine | The model file on disk | **The cleanest engine-vs-engine data there is**: same machine, same file, every engine. This drives the engine rankings. |
 | 3 | `inferometer refpack build --model ./model.gguf --compare` | minutes (quants) to hours (big full-precision models) | The model file and enough RAM, VRAM or disk (checked before it starts) | **Reference data for accuracy.** It lets everyone measure how much accuracy their engine and quant lose, and your own compare runs are scored right away. |
 
 **If you only have time for one, run part 1. If you can, run part 2. If you have a beefy machine and an evening, run part 3.**

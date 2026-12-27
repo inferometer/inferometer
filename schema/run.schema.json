@@ -916,7 +916,14 @@
           "type": "array"
         },
         "client_score": {
-          "type": "number"
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -939,7 +946,14 @@
           "type": "array"
         },
         "client_score": {
-          "type": "number"
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "retries": {
           "type": "integer"

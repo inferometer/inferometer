@@ -110,8 +110,8 @@ func TestTasksRun(t *testing.T) {
 	all, chat, opened, thinking := allRounds(), schema.WayChat, schema.WayOpened, schema.WayThinking
 	good := outcome{way: chat, items: 600, right: 600, score: true, longWay: chat, rounds: all, long: 100}
 	with := func(edit func(*outcome)) outcome { o := good; edit(&o); return o }
-	between := func(from, to, status int) func(int) int {
-		return func(n int) int {
+	between := func(from, to, status int) func(int, int) int {
+		return func(n, _ int) int {
 			if n >= from && n < to {
 				return status
 			}
@@ -136,9 +136,10 @@ func TestTasksRun(t *testing.T) {
 		{"thinks a little, but answers", fakeengine.Config{Slots: 1, Think: 1}, nil, good},
 		{"writes something else", fakeengine.Config{Slots: 2, Reply: func(_, _ string, limit int) string { return strings.Repeat("word", 40) }}, nil,
 			with(func(o *outcome) { o.right, o.off, o.long = 0, 600, 0 })},
-		{"fails now and then", fakeengine.Config{Slots: 4, Fail: func(n int) int {
+		{"fails now and then", fakeengine.Config{Slots: 4, Fail: func(n, times int) int {
 			switch {
-			case n%31 == 0:
+			case times > 2: // a third try always works
+			case n%9 == 0:
 				return http.StatusInternalServerError
 			case n%50 == 0:
 				return http.StatusOK // breaks the reply off

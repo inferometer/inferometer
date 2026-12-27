@@ -44,9 +44,9 @@ type Config struct {
 	Opens bool
 	// Stubborn: it thinks even then.
 	Stubborn bool
-	// Fail is asked for every generation, numbered from 1. An HTTP status other than 0 is sent instead of a reply; 200 breaks the reply
-	// off in the middle.
-	Fail func(n int) int
+	// Fail is asked for every generation. n is its number, times how often this prompt has come so far, both from 1. An HTTP status other
+	// than 0 is sent instead of a reply; 200 breaks the reply off in the middle.
+	Fail func(n, times int) int
 }
 
 // Truth is what the engine really did for one request.
@@ -67,6 +67,7 @@ type Engine struct {
 	mu     sync.Mutex
 	active int
 	asked  int
+	times  map[string]int // by prompt
 	done   []Truth
 	right  map[string]known // by the text of a question
 }
@@ -79,7 +80,7 @@ func New(cfg Config) *Engine {
 	if cfg.NCtx == 0 {
 		cfg.NCtx = 32768
 	}
-	e := &Engine{cfg: cfg, slots: make(chan struct{}, cfg.Slots), right: map[string]known{}}
+	e := &Engine{cfg: cfg, slots: make(chan struct{}, cfg.Slots), right: map[string]known{}, times: map[string]int{}}
 	for _, it := range tasks.QuickItems() {
 		e.right[it.Prompt] = known{schema.TextProse, tasks.QuickReply(it)}
 	}
@@ -199,18 +200,6 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	e.mu.Lock()
-	e.asked++
-	number := e.asked
-	e.mu.Unlock()
-	status := 0
-	if e.cfg.Fail != nil {
-		status = e.cfg.Fail(number)
-	}
-	if status != 0 && status != http.StatusOK {
-		http.Error(w, `{"error":{"message":"the fake engine fails on purpose"}}`, status)
-		return
-	}
 	prompt, think := req.Prompt, e.cfg.Think
 	var users []string
 	if chat {
@@ -231,6 +220,19 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	}
 	if len(users) > 0 {
 		prompt = users[len(users)-1]
+	}
+	e.mu.Lock()
+	e.asked++
+	e.times[prompt]++
+	number, times := e.asked, e.times[prompt]
+	e.mu.Unlock()
+	status := 0
+	if e.cfg.Fail != nil {
+		status = e.cfg.Fail(number, times)
+	}
+	if status != 0 && status != http.StatusOK {
+		http.Error(w, `{"error":{"message":"the fake engine fails on purpose"}}`, status)
+		return
 	}
 	limit := max(1, req.MaxTokens)
 	q, isKnown := e.lookup(users)
