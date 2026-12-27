@@ -949,6 +949,9 @@ type ReferenceKLD struct {
 type Tasks struct {
 	// Way is how the quick questions were asked (suite 2.0): "chat" or "opened_reply". Runs made in different ways are not compared.
 	Way string `json:"way,omitempty"`
+	// OpenedWith is the empty thinking block that every opened reply started with (way "opened_reply"); absent = none. It is part of the way:
+	// runs with different values are not compared.
+	OpenedWith string `json:"opened_with,omitempty"`
 	// Skipped is why the quick questions were not asked: "thinking" for a model that always thinks first.
 	Skipped *string `json:"skipped,omitempty"`
 	// Retries is how many requests had to be sent again after an error (suite 2.0).
@@ -1091,8 +1094,9 @@ type TemplateCheck struct {
 
 // LongTasks are the replies to the three long tasks, or why they did not run.
 type LongTasks struct {
-	Way   string     `json:"way,omitempty"` // chat | opened_reply | thinking
-	Tasks []LongTask `json:"tasks"`
+	Way        string     `json:"way,omitempty"`         // chat | opened_reply | thinking
+	OpenedWith string     `json:"opened_with,omitempty"` // as in Tasks
+	Tasks      []LongTask `json:"tasks"`
 	// ClientScore is the mean of the three tasks, 0 to 100; null when one of them has no score. The server grades the replies itself.
 	ClientScore *float64 `json:"client_score" jsonschema:"oneof_type=number;null"`
 	Retries     int      `json:"retries,omitempty"` // requests that were sent again after an error

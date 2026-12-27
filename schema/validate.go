@@ -37,6 +37,7 @@ const (
 	maxTaskItems    = 10000 // per family; far above any suite, and the server stores the count as int32
 	maxForbidden    = 64
 	maxForbiddenLen = 128
+	maxOpenedWith   = 128
 	maxCheckItems   = 64 // per engine check; the suite has at most 12
 	maxCheckName    = 128
 	maxLongRounds   = 64      // per long task; the suite has at most 16
@@ -285,6 +286,15 @@ func (v *validator) longScore(f string, s *float64) {
 	}
 }
 
+func (v *validator) openedWith(field, way, block string) {
+	if block != "" && way != WayOpened {
+		v.add(field, "only with way opened_reply")
+	}
+	if len(block) > maxOpenedWith {
+		v.add(field, "must be <= %d bytes", maxOpenedWith)
+	}
+}
+
 func (v *validator) longTasks(l *LongTasks) {
 	if l == nil {
 		return
@@ -296,6 +306,7 @@ func (v *validator) longTasks(l *LongTasks) {
 	if l.Skipped == nil && l.Way != WayChat && l.Way != WayOpened && l.Way != WayThinking {
 		v.add("long_tasks.way", "must be chat, opened_reply or thinking")
 	}
+	v.openedWith("long_tasks.opened_with", l.Way, l.OpenedWith)
 	v.nonNeg("long_tasks.retries", l.Retries, 0)
 	v.longScore("long_tasks.client_score", l.ClientScore)
 	seen := map[string]bool{}
@@ -791,6 +802,7 @@ func (r *Run) Validate() error {
 		if t.Way != "" && t.Way != WayChat && t.Way != WayOpened {
 			v.add("tasks.way", "must be chat or opened_reply")
 		}
+		v.openedWith("tasks.opened_with", t.Way, t.OpenedWith)
 		v.nonNeg("tasks.retries", t.Retries, 0)
 		v.skip("tasks.skipped", t.Skipped)
 		if t.Skipped != nil && len(t.Items) > 0 {

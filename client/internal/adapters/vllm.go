@@ -224,6 +224,9 @@ func (a *vllm) Complete(ctx context.Context, req GenRequest) (GenResult, error) 
 
 func (a *vllm) completeOAI(ctx context.Context, req GenRequest) (GenResult, error) {
 	return a.oaiComplete(ctx, req, oaiConfig{Mutate: func(b map[string]any, r GenRequest, chat bool) {
+		if r.OpenReply {
+			b["continue_final_message"], b["add_generation_prompt"] = true, false
+		}
 		if r.IgnoreEOS {
 			b["ignore_eos"] = true
 		}
@@ -243,6 +246,16 @@ func (a *vllm) completeOAI(ctx context.Context, req GenRequest) (GenResult, erro
 		}
 	}})
 }
+
+// CanOpenReply: vLLM documents continue_final_message. The final message is left open-ended, and the model continues it.
+func (a *vllm) CanOpenReply() bool { return true }
+
+func (a *vllm) OpenReply(_ context.Context, req *GenRequest, _, block string) error {
+	req.OpenReply, req.AssistantPrefix = true, block
+	return nil
+}
+
+func (a *vllm) ThinkingBlock(context.Context, []Message, string) string { return "" } // it shows no template; the replies may
 
 func (a *vllm) Capabilities() Caps {
 	return Caps{RawCompletions: true, Tokenize: true, Logprobs: true, PromptLogprobs: true, Echo: true,

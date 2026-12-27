@@ -19,8 +19,9 @@ func main() {
 	slots := flag.Int("slots", 1, "requests served at once")
 	think := flag.Int("think", 0, "tokens of reasoning before every reply, although the request says no")
 	opens := flag.Bool("opens", false, "serve /apply-template, and don't think when the reply is already opened")
+	block := flag.Bool("block", false, "with -opens: stop thinking only after an empty thinking block")
 	flag.Parse()
-	e := fakeengine.New(fakeengine.Config{Step: time.Duration(float64(time.Second) / *tps), Prefill: 20 * time.Millisecond, Slots: *slots, DraftMax: *draft, Think: *think, Opens: *opens,
+	e := fakeengine.New(fakeengine.Config{Step: time.Duration(float64(time.Second) / *tps), Prefill: 20 * time.Millisecond, Slots: *slots, DraftMax: *draft, Think: *think, Opens: *opens, NeedsBlock: *block,
 		Accept: map[string]float64{schema.TextProse: 0.35, schema.TextCode: 0.65, schema.TextJSON: 0.85}})
 	log.Printf("fake engine on http://%s", *addr)
 	log.Fatal(http.ListenAndServe(*addr, e))

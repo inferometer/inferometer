@@ -51,7 +51,8 @@ type Preparer interface {
 
 // Trial is what a few short questions showed about this model and engine.
 type Trial struct {
-	Way string // how to ask the model: schema.Way*
+	Way   string // how to ask the model: schema.Way*
+	Block string // the empty thinking block that an opened reply starts with; "" = none
 	// Latency is the usual time of one short question while Together of them run at once; 0 = no question was answered.
 	Latency  time.Duration
 	Together int
@@ -141,17 +142,29 @@ func (e *Env) replyOpener() adapters.ReplyOpener {
 // CanOpenReply reports whether OpenReply works with this engine.
 func (e *Env) CanOpenReply() bool { return e.replyOpener() != nil }
 
-// OpenReply returns the raw prompt that asks messages with thinking off and the reply already opened (adapters.ReplyOpener).
-func (e *Env) OpenReply(ctx context.Context, messages []adapters.Message) (string, error) {
+// OpenReply changes a chat request into one with thinking off and the reply already opened (adapters.ReplyOpener).
+func (e *Env) OpenReply(ctx context.Context, req *adapters.GenRequest, block string) error {
 	o := e.replyOpener()
 	if o == nil {
-		return "", errors.New("this engine cannot apply its chat template on request")
+		return errors.New("this engine cannot open a reply")
 	}
-	effort := adapters.ThinkingEffortForModel(e.Run.Model)
-	if effort == "" {
-		effort = "none"
+	return o.OpenReply(ctx, req, e.noEffort(), block)
+}
+
+// ThinkingBlock returns the empty thinking block that the model's chat template shows; "" = none seen.
+func (e *Env) ThinkingBlock(ctx context.Context, messages []adapters.Message) string {
+	if o := e.replyOpener(); o != nil {
+		return o.ThinkingBlock(ctx, messages, e.noEffort())
 	}
-	return o.OpenReply(ctx, messages, effort)
+	return ""
+}
+
+// noEffort is the chat template's word for no thinking.
+func (e *Env) noEffort() string {
+	if effort := adapters.ThinkingEffortForModel(e.Run.Model); effort != "" {
+		return effort
+	}
+	return "none"
 }
 
 // CurrentPhase is the id of the running phase.

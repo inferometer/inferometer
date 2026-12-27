@@ -66,6 +66,7 @@ Fields: `engine_name, version, commit, backend, n_ctx, slots, spec_decoding, mod
     tokenize: {path: /tokenize, body: {content: "$text", add_special: false}, count_paths: [tokens]}
     apply_template: /apply-template   # optional: POST {messages, chat_template_kwargs} -> {prompt}; needs raw_completions
 ```
+`apply_template` or `knobs.assistant_prefill` lets the client open the reply of a model that always thinks (SPEC §8.1a).
 Tokenize body is a template (`$text`, `$model`; a key with an empty variable is dropped). `count_paths`: first path that is a
 number > 0 or an array (its length).
 

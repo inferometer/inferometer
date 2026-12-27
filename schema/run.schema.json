@@ -939,6 +939,9 @@
         "way": {
           "type": "string"
         },
+        "opened_with": {
+          "type": "string"
+        },
         "tasks": {
           "items": {
             "$ref": "#/$defs/LongTask"
@@ -2253,6 +2256,9 @@
     "Tasks": {
       "properties": {
         "way": {
+          "type": "string"
+        },
+        "opened_with": {
           "type": "string"
         },
         "skipped": {

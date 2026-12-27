@@ -22,6 +22,7 @@ import (
 
 // outcome is what a run of the phase left behind, in numbers.
 type outcome struct {
+	block                  string // of the questions and of the long tasks
 	way, skipped           string
 	items, right, off, bad int // answers: all, right, off form, failed requests
 	retried                bool
@@ -43,6 +44,7 @@ func outcomeOf(run *schema.Run) (o outcome) {
 	if t == nil {
 		t = &schema.Tasks{}
 	}
+	o.block = t.OpenedWith
 	o.way, o.skipped, o.items, o.retried, o.long = t.Way, str(t.Skipped), len(t.Items), t.Retries > 0, -1
 	var rs []tasks.Result
 	for kind, s := range t.Summary {
@@ -51,6 +53,9 @@ func outcomeOf(run *schema.Run) (o outcome) {
 	}
 	_, o.score = tasks.QuickScore(rs)
 	if l := run.LongTasks; l != nil {
+		if l.OpenedWith != t.OpenedWith {
+			o.block += " and " + l.OpenedWith
+		}
 		o.longWay, o.longSkipped, o.retried = l.Way, str(l.Skipped), o.retried || l.Retries > 0
 		if l.ClientScore != nil {
 			o.long = math.Round(*l.ClientScore)
@@ -137,6 +142,12 @@ func TestTasksRun(t *testing.T) {
 			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
 		{"needs the opened reply", fakeengine.Config{Slots: 4, Think: 300, Opens: true}, nil,
 			with(func(o *outcome) { o.way, o.longWay = opened, opened })},
+		{"needs an empty block, which its template shows", fakeengine.Config{Slots: 4, Think: 300, Opens: true, NeedsBlock: true, ShowsBlock: true}, nil,
+			with(func(o *outcome) { o.way, o.longWay, o.block = opened, opened, fakeengine.EmptyBlock })},
+		{"needs an empty block, which its replies show", fakeengine.Config{Slots: 4, Think: 300, Opens: true, NeedsBlock: true}, nil,
+			with(func(o *outcome) { o.way, o.longWay, o.block = opened, opened, fakeengine.EmptyBlock })},
+		{"always thinks, also after an empty block", fakeengine.Config{Slots: 4, Think: 300, Opens: true, Stubborn: true, ShowsBlock: true}, nil,
+			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
 		{"thinks a little, but answers", fakeengine.Config{Slots: 1, Think: 1}, nil, good},
 		{"writes something else", fakeengine.Config{Slots: 2, Reply: func(_, _ string, limit int) string { return strings.Repeat("word", 40) }}, nil,
 			with(func(o *outcome) { o.right, o.off, o.long = 0, 600, 0 })},
@@ -448,4 +459,22 @@ func TestTasksEstimate(t *testing.T) {
 			t.Errorf("questions that will not be asked are announced: %s", est.Time)
 		}
 	}
+}
+
+// An engine without a route for its template can go on writing an assistant message.
+func TestOpenReplyInChat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, name := range []string{"vllm", "sglang"} {
+			eng := fakeengine.New(fakeengine.Config{Step: time.Millisecond, Slots: 4, Think: 300})
+			f, _ := adapters.Get(name)
+			env := &runner.Env{Adapter: f("http://fake", "m", eng.Client()), Clock: runner.RealClock, RunID: "t", Slots: 4, NCtx: 32768, Run: &schema.Run{}}
+			if got := (&asker{env: env, slots: 4}).try(t.Context()); got.Way != schema.WayOpened || got.Block != "" || got.Latency <= 0 {
+				t.Errorf("%s: %+v", name, got)
+			}
+			a := &asker{env: env, slots: 4, block: fakeengine.EmptyBlock}
+			if p := a.probe(t.Context(), schema.WayOpened); !p.works() {
+				t.Errorf("%s with a block: %+v", name, p)
+			}
+		}
+	})
 }

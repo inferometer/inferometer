@@ -30,4 +30,5 @@ implies: {mtp: "spec_decoding", draft_max: "spec_decoding"}
 # As in Basalt, a drafter is on by default for most models, so no flag means "not known".
 drafting: {default: "depends", source: "tegel 76c179885 README.md, serve/prometheus.py"}
 
+# /health answers "basalt", so a Tegel server is measured with the api profile of basalt.yaml.
 # No `api:` profile yet: nothing here was checked against a running Tegel server, and a guessed one would change how it is measured.

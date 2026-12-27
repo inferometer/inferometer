@@ -52,7 +52,7 @@ func askLong(ctx context.Context, a *asker) *schema.LongTasks {
 		total += longtasks.Rounds(id)
 	}
 	meter := env.Meter(total, predicted, min(a.slots, len(longtasks.IDs)))
-	out := &schema.LongTasks{Way: a.way}
+	out := &schema.LongTasks{Way: a.way, OpenedWith: a.block}
 	var mu sync.Mutex
 	done := 0
 	results := make([]schema.LongTask, len(longtasks.IDs))

@@ -51,14 +51,86 @@ func TestOpenReply(t *testing.T) {
 		}))
 		f, _ := Get("llama.cpp")
 		o := f(srv.URL, "", nil).(ReplyOpener)
-		got, err := o.OpenReply(context.Background(), []Message{{Role: "user", Content: "2+2?"}}, "none")
+		req := GenRequest{Messages: []Message{{Role: "user", Content: "2+2?"}}}
+		err := o.OpenReply(context.Background(), &req, "none", "")
+		got := req.Prompt
 		if !o.CanOpenReply() || got != c.want || (err == nil) != (c.want != "") || strings.Contains(got, replyMark) {
 			t.Errorf("%s: %q, %v", c.name, got, err)
 		}
 		srv.Close()
 	}
-	f, _ := Get("vllm")
+	f, _ := Get("polystrata")
 	if o, ok := f("http://x", "", nil).(ReplyOpener); ok && o.CanOpenReply() {
-		t.Error("vLLM has no route for its chat template")
+		t.Error("PolyStrata can neither show its template nor continue a reply")
+	}
+}
+
+// The empty block comes from what the template puts at the start of a new reply.
+func TestThinkingBlock(t *testing.T) {
+	for _, c := range []struct{ start, want string }{
+		{"<think>\n", "<think>\n\n</think>\n\n"},
+		{"<think>\n\n</think>\n\n", "<think>\n\n</think>\n\n"},
+		{"<think></think>", "<think></think>"},
+		{"<seed:think>", "<seed:think>\n\n</seed:think>\n\n"},
+		{"[THINK]", "[THINK][/THINK]"},
+		{"", ""},
+		{"<|channel|>", ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var b struct{ Messages []Message }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			s := ""
+			for _, m := range b.Messages {
+				s += "[" + m.Role + "]" + m.Content
+			}
+			if b.Messages[len(b.Messages)-1].Role == "user" {
+				s += "[assistant]" + c.start
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"prompt": s})
+		}))
+		f, _ := Get("llama.cpp")
+		o := f(srv.URL, "", nil).(ReplyOpener)
+		msgs := []Message{{Role: "user", Content: "2+2?"}}
+		if got := o.ThinkingBlock(context.Background(), msgs, "none"); got != c.want {
+			t.Errorf("%q: %q, want %q", c.start, got, c.want)
+		}
+		req := GenRequest{Messages: msgs}
+		if err := o.OpenReply(context.Background(), &req, "none", c.want); err != nil || !req.Raw || req.Prompt != "[user]2+2?[assistant]"+c.want {
+			t.Errorf("%v, %+v", err, req)
+		}
+		srv.Close()
+	}
+	if got := EmptyThinking("The answer is 4, not <think>"); got != "" {
+		t.Errorf("a tag inside the text: %q", got)
+	}
+}
+
+// vLLM and SGLang go on writing a trailing assistant message.
+func TestContinueReply(t *testing.T) {
+	for _, name := range []string{"vllm", "sglang"} {
+		for _, block := range []string{"", "<think>\n\n</think>\n\n"} {
+			var b struct {
+				Messages []Message
+				Continue bool  `json:"continue_final_message"`
+				Add      *bool `json:"add_generation_prompt"`
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/chat/completions" {
+					_ = json.NewDecoder(r.Body).Decode(&b)
+				}
+				http.Error(w, "no", http.StatusBadRequest)
+			}))
+			f, _ := Get(name)
+			a := f(srv.URL, "m", srv.Client())
+			req := GenRequest{Messages: []Message{{Role: "user", Content: "2+2?"}}, MaxTokens: 5, DisableThinking: true}
+			if err := a.(ReplyOpener).OpenReply(context.Background(), &req, "none", block); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = a.Complete(context.Background(), req)
+			srv.Close()
+			if len(b.Messages) != 2 || b.Messages[1].Role != "assistant" || b.Messages[1].Content != block || !b.Continue || b.Add == nil || *b.Add {
+				t.Errorf("%s: %+v", name, b)
+			}
+		}
 	}
 }

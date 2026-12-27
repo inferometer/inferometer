@@ -96,7 +96,7 @@ func buildOAIBody(req GenRequest, model string, chat bool) map[string]any {
 		if len(req.Tools) > 0 {
 			b["tools"] = req.Tools
 		}
-		if req.AssistantPrefix != "" {
+		if req.AssistantPrefix != "" || req.OpenReply {
 			b["messages"] = append(append([]Message(nil), req.Messages...), Message{Role: "assistant", Content: req.AssistantPrefix})
 		}
 		if req.Logprobs {

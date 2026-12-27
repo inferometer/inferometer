@@ -61,6 +61,8 @@ type GenRequest struct {
 	// assistant message so the engine continues that text (assistant prefill). The profile knob
 	// knobs.assistant_prefill adds the engine-specific body fields (e.g. continue_final_message).
 	AssistantPrefix string
+	// OpenReply sends the trailing assistant message even when AssistantPrefix is empty (ReplyOpener).
+	OpenReply bool
 
 	NoCache   bool   // disable prompt caching where the engine supports a toggle
 	CacheSalt string // per-request prefix-cache salt where supported (vLLM cache_salt); "" = unset
@@ -253,12 +255,16 @@ type DraftingReporter interface {
 	ReportsDrafting(ctx context.Context) *bool
 }
 
-// ReplyOpener is optionally implemented by adapters whose engine can show the prompt that its chat template makes. A model that thinks
-// first whatever the request says can then be asked with its reply already opened: the prompt ends where the reply's text begins.
+// ReplyOpener is optionally implemented by adapters whose engine can show the prompt that its chat template makes, or can go on writing an
+// assistant message. A model that thinks first whatever the request says can then be asked with its reply already opened: the prompt ends
+// where the reply's text begins, or after an empty thinking block.
 type ReplyOpener interface {
 	CanOpenReply() bool
-	// OpenReply returns the raw prompt for messages, for GenRequest.Raw. effort is the template's word for no thinking.
-	OpenReply(ctx context.Context, messages []Message, effort string) (prompt string, err error)
+	// OpenReply changes a chat request into one whose reply is already opened and starts with block ("" = with nothing). effort is the
+	// template's word for no thinking.
+	OpenReply(ctx context.Context, req *GenRequest, effort, block string) error
+	// ThinkingBlock returns the empty thinking block that the chat template puts, or would put, at the start of a reply; "" = none seen.
+	ThinkingBlock(ctx context.Context, messages []Message, effort string) string
 }
 
 // Factory builds an adapter for baseURL (e.g. "http://127.0.0.1:8080") and optional model id.

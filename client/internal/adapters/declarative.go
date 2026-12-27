@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -637,28 +638,87 @@ func (a *declarative) Complete(ctx context.Context, req GenRequest) (GenResult, 
 // replyMark stands for the reply while the chat template is applied.
 const replyMark = "REPLY-STARTS-HERE"
 
-func (a *declarative) CanOpenReply() bool { return a.api.Endpoints.ApplyTemplate != "" }
+func (a *declarative) CanOpenReply() bool {
+	return a.api.Endpoints.ApplyTemplate != "" || len(a.api.Knobs.AssistantPrefill) > 0
+}
 
-// OpenReply has the engine write the conversation with a finished reply and one more turn, and cuts the text where the reply's own words
+// OpenReply uses the chat template when the engine shows it, else a trailing assistant message that the engine continues.
+func (a *declarative) OpenReply(ctx context.Context, req *GenRequest, effort, block string) error {
+	if a.api.Endpoints.ApplyTemplate == "" {
+		req.OpenReply, req.AssistantPrefix = true, block
+		return nil
+	}
+	prompt, err := a.openedPrompt(ctx, req.Messages, effort)
+	if err != nil {
+		return err
+	}
+	req.Raw, req.Prompt, req.Messages = true, prompt+block, nil
+	return nil
+}
+
+// openedPrompt has the engine write the conversation with a finished reply and one more turn, and cuts the text where the reply's own words
 // begin. So the template itself says how a reply without thinking starts, for any model.
-func (a *declarative) OpenReply(ctx context.Context, messages []Message, effort string) (string, error) {
-	messages = append(slices.Clone(messages), Message{Role: "assistant", Content: replyMark}, Message{Role: "user", Content: "Thank you."})
+func (a *declarative) openedPrompt(ctx context.Context, messages []Message, effort string) (string, error) {
+	text, err := a.applyTemplate(ctx, append(slices.Clone(messages), Message{Role: "assistant", Content: replyMark}, Message{Role: "user", Content: "Thank you."}), effort)
+	if err != nil {
+		return "", err
+	}
+	prompt, _, found := strings.Cut(text, replyMark)
+	if !found {
+		return "", errors.New("the chat template does not show the reply")
+	}
+	return prompt, nil
+}
+
+// ThinkingBlock compares the prompt for a new reply with the one that ends where a finished reply's words begin. What the template adds is
+// the start of the thinking, or a whole empty block.
+func (a *declarative) ThinkingBlock(ctx context.Context, messages []Message, effort string) string {
+	if a.api.Endpoints.ApplyTemplate == "" {
+		return ""
+	}
+	opened, err := a.openedPrompt(ctx, messages, effort)
+	if err != nil {
+		return ""
+	}
+	fresh, err := a.applyTemplate(ctx, messages, effort)
+	if err != nil {
+		return ""
+	}
+	added, _ := strings.CutPrefix(fresh, opened) // unchanged when the two differ earlier; then no tag is at its start
+	return EmptyThinking(added)
+}
+
+func (a *declarative) applyTemplate(ctx context.Context, messages []Message, effort string) (string, error) {
 	render := func(kwargs map[string]any) (string, error) {
 		var out struct{ Prompt string }
-		if err := a.postJSON(ctx, a.api.Endpoints.ApplyTemplate, map[string]any{"messages": messages, "chat_template_kwargs": kwargs}, &out); err != nil {
-			return "", err
-		}
-		prompt, _, found := strings.Cut(out.Prompt, replyMark)
-		if !found {
-			return "", errors.New("the chat template does not show the reply")
-		}
-		return prompt, nil
+		err := a.postJSON(ctx, a.api.Endpoints.ApplyTemplate, map[string]any{"messages": messages, "chat_template_kwargs": kwargs}, &out)
+		return out.Prompt, err
 	}
-	prompt, err := render(map[string]any{"enable_thinking": false, "reasoning_effort": effort})
+	text, err := render(map[string]any{"enable_thinking": false, "reasoning_effort": effort})
 	if err != nil && ctx.Err() == nil { // some templates refuse a word they do not know
-		prompt, err = render(map[string]any{"enable_thinking": false})
+		text, err = render(map[string]any{"enable_thinking": false})
 	}
-	return prompt, err
+	return text, err
+}
+
+var thinkTag = regexp.MustCompile(`^(?:<([a-zA-Z:_]*think[a-zA-Z_]*)>|\[(THINK)\])`)
+
+// EmptyThinking returns the empty, closed form of the thinking block that text starts with; "" when it starts with none. A block that is
+// already empty and closed is returned as it is.
+func EmptyThinking(text string) string {
+	text = strings.TrimLeft(text, " \n")
+	m := thinkTag.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	end, gap := "</"+m[1]+">", "\n\n"
+	if m[2] != "" {
+		end, gap = "[/THINK]", ""
+	}
+	if inside, after, closed := strings.Cut(text[len(m[0]):], end); closed && strings.TrimSpace(inside) == "" {
+		return m[0] + inside + end + after[:len(after)-len(strings.TrimLeft(after, " \n"))]
+	}
+	return m[0] + gap + end + gap
 }
 
 // applyKnobs merges the profile's request templates for the features the request asks for.
@@ -694,7 +754,7 @@ func (a *declarative) applyKnobs(b map[string]any, r GenRequest) {
 	if r.PromptLogprobs > 0 {
 		merge(k.PromptLogprobs)
 	}
-	if r.AssistantPrefix != "" {
+	if r.AssistantPrefix != "" || r.OpenReply {
 		merge(k.AssistantPrefill)
 	}
 	if r.KeepSpecialTokens {

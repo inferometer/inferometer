@@ -478,7 +478,7 @@ type APIEndpoints struct {
 	RawCompletions bool         `yaml:"raw_completions"` // false: raw prompts are sent as one user chat turn
 	Tokenize       *APITokenize `yaml:"tokenize"`
 	// ApplyTemplate is a POST route that returns {"prompt": ...}: the text that the model's chat template makes of {"messages": ...}.
-	// With it and raw_completions the client can open the reply of a model that always thinks first (BENCHMARK_SPEC §8.1).
+	// With it and raw_completions the client can open the reply of a model that always thinks first (BENCHMARK_SPEC §8.1a).
 	ApplyTemplate string `yaml:"apply_template"`
 }
 

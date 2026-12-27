@@ -139,7 +139,11 @@ func QuickLines(t *schema.Tasks) []string {
 	}
 	out = append(out, "right per level: "+strings.Join(levels, ", "), "right per kind: "+strings.Join(kinds, ", "))
 	if t.Way == schema.WayOpened {
-		out = append(out, "asked with the reply already opened, because this model thinks first in a normal chat")
+		how := "asked with the reply already opened"
+		if t.OpenedWith != "" {
+			how += " and an empty thinking block at its start"
+		}
+		out = append(out, how+", because this model thinks first in a normal chat")
 	}
 	return out
 }

@@ -428,6 +428,9 @@ func TestQuickQuestionFields(t *testing.T) {
 		ok    bool
 	}{
 		{"asked", &Tasks{Way: WayOpened, Retries: 2, Items: []TaskItem{{Family: "pick", Truncated: true, OffForm: true}}, Summary: map[string]TaskSummary{"pick": in}}, true},
+		{"opened with a block", &Tasks{Way: WayOpened, OpenedWith: "<think>\n\n</think>\n\n"}, true},
+		{"a block in a normal chat", &Tasks{Way: WayChat, OpenedWith: "<think></think>"}, false},
+		{"a very long block", &Tasks{Way: WayOpened, OpenedWith: strings.Repeat("x", 129)}, false},
 		{"skipped", &Tasks{Skipped: &thinking}, true},
 		{"2,048 bytes", item(TaskItem{Output: strings.Repeat("x", 2048)}), true},
 		{"2,049 bytes", item(TaskItem{Output: strings.Repeat("x", 2049)}), false},

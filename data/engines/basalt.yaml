@@ -51,6 +51,7 @@ api:
   endpoints:
     chat_prefix: /v1
     raw_completions: true
+    apply_template: /apply-template   # from the source (basalt 52948855 and its fork Tegel, serve/handler_raw.py), not checked on a running server
   knobs:
     disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
     thinking_always_on: possible

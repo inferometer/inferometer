@@ -748,17 +748,19 @@ as the engine has slots. The limit is 2 minutes per request.
 
 ### 8.1a Models that always think
 Some models think first although the request says no. Right after the speed tests of P3 the client asks 8 of the questions as a trial; it also times them (§10). When more than half of the replies are cut off, empty or not
-in the asked form, it tries another way, and it records the way in `tasks.way` and `long_tasks.way`:
+in the asked form, it tries the other ways in this order, and it records the way in `tasks.way` and `long_tasks.way`:
 
 | `way` | How the model is asked |
 |---|---|
 | `chat` | a normal chat request with thinking off |
-| `opened_reply` | The engine writes the prompt with the model's own chat template, effort "none", and the client cuts it where the text of the reply begins. The model then goes on inside its answer. Needs an engine that shows its template (`endpoints.apply_template` in `data/engines`: llama.cpp and forks) |
+| `opened_reply` | The engine writes the prompt with the model's own chat template, effort "none", and the client cuts it where the text of the reply begins. The model then goes on inside its answer. Needs an engine that shows its template (`endpoints.apply_template` in `data/engines`: llama.cpp, two of its forks, Basalt and Tegel). vLLM and SGLang get the opened reply as a last assistant message with `continue_final_message` |
+| `opened_reply` with `opened_with` | The same, and the reply starts with an empty, closed thinking block, for example `<think>\n\n</think>\n\n`. Its form comes from what the chat template puts at the start of a new reply, else from the tag that the trial replies start with. When neither shows one, this is not tried. `opened_with` is the exact block |
 | `thinking` | a normal chat request with the model's usual thinking; long tasks only |
 
-When neither of the first two works and most of the bad replies were thinking, the quick questions are not run (`tasks.skipped: "thinking"`, no score) and the long tasks run
+When none of the first three works and most of the bad replies were thinking, the quick questions are not run (`tasks.skipped: "thinking"`, no score) and the long tasks run
 with thinking. When the replies are bad for another reason, the questions run as a normal chat and the bad replies count. Runs made in different
-ways are not compared. A trailing assistant message is not used to open a reply, because some engines ignore it without saying so.
+ways are not compared, and a different `opened_with` is a different way. A last assistant message is used only with engines whose documentation or source says that they continue it; some ignore it without
+saying so. The others cannot open a reply: PolyStrata, Strata, RustingStrata, NInfer (no raw prompts), Ollama, LM Studio, KoboldCpp, TabbyAPI, TGI, MLX-LM and Merlin (nothing confirmed).
 
 ### 8.1b Challenge-seeded extras and canaries
 When a server challenge is held, the client adds `QuickSeeded` (12) quick questions, chosen from the challenge seed (`suite/tasks.SeededRefs`: a kind and

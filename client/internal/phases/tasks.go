@@ -1,6 +1,7 @@
 package phases
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,7 +52,7 @@ func (t Tasks) Run(ctx context.Context, env *runner.Env) error {
 				return ctx.Err()
 			}
 		}
-		a.way = env.Trial.Way
+		a.way, a.block = env.Trial.Way, env.Trial.Block
 	}
 	note(env, plan(env))
 	if !onlyThinking(env) {
@@ -81,7 +82,7 @@ func askShort(ctx context.Context, a *asker) {
 		out.Skipped = &skip
 		env.Run.Skips = append(env.Run.Skips, schema.Skip{Test: "quick_questions", Reason: skip})
 	default:
-		out.Way = a.way
+		out.Way, out.OpenedWith = a.way, a.block
 		askQuick(ctx, a, out, long)
 	}
 }
@@ -168,6 +169,7 @@ type asker struct {
 	env     *runner.Env
 	slots   int
 	way     string
+	block   string // schema.Tasks.OpenedWith, used with schema.WayOpened
 	open    inFlight
 	ids     atomic.Int64
 	retries atomic.Int64
@@ -221,11 +223,9 @@ func (a *asker) once(ctx context.Context, way string, msgs []adapters.Message, l
 		req.NoCache, req.CacheSalt = true, fmt.Sprintf("%s-q%d", a.env.RunID, a.ids.Add(1))
 	}
 	if way == schema.WayOpened {
-		prompt, err := a.env.OpenReply(ctx, msgs)
-		if err != nil {
+		if err := a.env.OpenReply(ctx, &req, a.block); err != nil {
 			return adapters.GenResult{}, err
 		}
-		req.Raw, req.Prompt, req.Messages = true, prompt, nil
 	}
 	r, err := a.env.Adapter.Complete(ctx, req)
 	if err != nil {
@@ -281,6 +281,7 @@ func (a *asker) each(ctx context.Context, n int, f func(i int)) {
 // probed is what came back for the trial questions.
 type probed struct {
 	answered, bad, thought int
+	block                  string          // the empty form of the thinking block that a reply started with
 	times                  []time.Duration // of the answered ones
 }
 
@@ -297,7 +298,8 @@ func (p probed) latency() time.Duration {
 }
 
 // try asks a few easy questions, to see whether the model answers at once and how long that takes. When most replies are empty, thinking or
-// not in the asked form, it tries with the reply already opened. The way is schema.WayThinking when the model still thinks first. Replies that
+// not in the asked form, it tries with the reply already opened, and then with an empty thinking block at its start, in the form that the
+// template or the replies show. The way is schema.WayThinking when the model still thinks first. Replies that
 // are bad for another reason are no excuse: the questions are then asked in a normal chat, and those replies count.
 func (a *asker) try(ctx context.Context) runner.Trial {
 	chat := a.probe(ctx, schema.WayChat)
@@ -309,6 +311,12 @@ func (a *asker) try(ctx context.Context) runner.Trial {
 		if opened := a.probe(ctx, schema.WayOpened); opened.works() {
 			t.Way, t.Latency = schema.WayOpened, opened.latency()
 			return t
+		} else if a.block = cmp.Or(a.env.ThinkingBlock(ctx, user(probeItems()[0].Prompt)), opened.block, chat.block); a.block != "" {
+			if opened = a.probe(ctx, schema.WayOpened); opened.works() {
+				t.Way, t.Block, t.Latency = schema.WayOpened, a.block, opened.latency()
+				return t
+			}
+			a.block = ""
 		}
 	}
 	if 2*chat.thought > chat.answered {
@@ -346,6 +354,7 @@ func (a *asker) probe(ctx context.Context, way string) (p probed) {
 			return
 		}
 		p.bad++
+		p.block = cmp.Or(p.block, adapters.EmptyThinking(r.Text))
 		if strings.TrimSpace(r.Reasoning) != "" || r.ReasoningTokens > 0 || strings.Contains(r.Text, "<think") || cut && strings.TrimSpace(r.Text) == "" {
 			p.thought++
 		}

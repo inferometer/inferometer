@@ -44,10 +44,16 @@ type Config struct {
 	Opens bool
 	// Stubborn: it thinks even then.
 	Stubborn bool
+	// NeedsBlock: it stops thinking only when the opened reply starts with an empty thinking block. ShowsBlock: its template begins a new reply
+	// with the thinking tag; otherwise only the replies to raw prompts show it.
+	NeedsBlock, ShowsBlock bool
 	// Fail is asked for every generation. n is its number, times how often this prompt has come so far, both from 1. An HTTP status other
 	// than 0 is sent instead of a reply; 200 breaks the reply off in the middle.
 	Fail func(n, times int) int
 }
+
+// EmptyBlock is the empty thinking block that NeedsBlock wants.
+const EmptyBlock = "<think>\n\n</think>\n\n"
 
 // Truth is what the engine really did for one request.
 type Truth struct {
@@ -178,6 +184,12 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, m := range body.Messages {
 			sb.WriteString("<|" + m.Role + "|>" + m.Content + "<|end|>")
 		}
+		if n := len(body.Messages); n > 0 && body.Messages[n-1].Role == "user" {
+			sb.WriteString("<|assistant|>")
+			if e.cfg.ShowsBlock {
+				sb.WriteString("<think>\n")
+			}
+		}
 		writeJSON(w, map[string]string{"prompt": sb.String()})
 	case "/v1/completions", "/v1/chat/completions":
 		e.generate(w, r, strings.Contains(r.URL.Path, "chat"))
@@ -195,28 +207,34 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 		}
 		MaxTokens int  `json:"max_tokens"`
 		IgnoreEOS bool `json:"ignore_eos"`
+		Continue  bool `json:"continue_final_message"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	prompt, think := req.Prompt, e.cfg.Think
+	begun, blocked := strings.CutSuffix(prompt, EmptyBlock)
+	opened := !chat && strings.HasSuffix(begun, "<|assistant|>") // from /apply-template
 	var users []string
 	if chat {
+		if n := len(req.Messages); n > 0 && req.Continue && req.Messages[n-1].Role == "assistant" {
+			opened, blocked = true, req.Messages[n-1].Content == EmptyBlock
+		}
 		for _, m := range req.Messages {
 			if text, _ := m.Content.(string); m.Role != "assistant" {
 				users = append(users, text)
 			}
 		}
-	} else if strings.HasSuffix(prompt, "<|assistant|>") { // from /apply-template
+	} else if opened {
 		for _, part := range strings.Split(prompt, "<|end|>") {
 			if text, ok := strings.CutPrefix(part, "<|user|>"); ok {
 				users = append(users, text)
 			}
 		}
-		if !e.cfg.Stubborn {
-			think = 0
-		}
+	}
+	if opened && !e.cfg.Stubborn && (blocked || !e.cfg.NeedsBlock) {
+		think = 0
 	}
 	if len(users) > 0 {
 		prompt = users[len(users)-1]
@@ -253,6 +271,9 @@ func (e *Engine) generate(w http.ResponseWriter, r *http.Request, chat bool) {
 	pieces := split(text, 4)
 	for i := 0; i < think; i++ {
 		pieces = append([]string{"hmm "}, pieces...)
+	}
+	if think > 0 && !chat && !e.cfg.ShowsBlock {
+		pieces[0] = "<think>\n"
 	}
 	for req.IgnoreEOS && len(pieces) < limit {
 		pieces = append(pieces, "and ")
