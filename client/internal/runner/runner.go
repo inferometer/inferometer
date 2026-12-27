@@ -46,6 +46,8 @@ type Config struct {
 	Depths         []int // explicit deep-context levels; 0 is the base marker and is ignored here
 	// AllowOvercommit runs deep/concurrency tests even when the VRAM estimate says they will spill.
 	AllowOvercommit bool
+	// NoTimeLimit runs the quick questions and the long tasks however long they are predicted to take.
+	NoTimeLimit bool
 	// ContextHint names the way to give the running engine a context of `want` tokens (optional).
 	ContextHint func(nctx, slots, want int) string
 	// UploadBy is when the challenge expires: the depth sweep stops in time to upload before it. Zero = no limit.
@@ -127,7 +129,7 @@ func (r *Runner) Run(ctx context.Context) (*schema.Run, error) {
 		Planner: NewPlanner(c.Clock, def), Profile: def, Progress: c.Progress, Tele: c.Tele,
 		GPUCheck: c.GPUCheck, busy: busy, engine: c.Adapter,
 		MaxConcurrency: c.MaxConcurrency, Concurrency: c.Concurrency,
-		MaxContext: c.MaxContext, Depths: c.Depths, AllowOvercommit: c.AllowOvercommit,
+		MaxContext: c.MaxContext, Depths: c.Depths, AllowOvercommit: c.AllowOvercommit, NoTimeLimit: c.NoTimeLimit,
 		ContextHint: c.ContextHint, UploadBy: c.UploadBy, DepthSwitch: c.DepthSwitch,
 	}
 	// Hold the risky tail's nominal budget back so earlier phases cannot consume the whole cap.

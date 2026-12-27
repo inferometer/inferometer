@@ -129,6 +129,19 @@ func TestSlotsFromFlagsAndEnv(t *testing.T) {
 	}
 }
 
+// The flag lifts a limit and restricts nothing: the run has no mark.
+func TestNoTimeLimitFlag(t *testing.T) {
+	for _, name := range []string{"run", "compare"} {
+		cmd, _, err := rootCmd.Find([]string{name})
+		if err != nil || cmd.Flags().Lookup("no-time-limit") == nil {
+			t.Errorf("%s has no such flag: %v", name, err)
+		}
+	}
+	if p := buildProvenance("", runOpts{noTimeLimit: true}); p != nil && p.Restrictions != nil {
+		t.Errorf("%+v", p.Restrictions)
+	}
+}
+
 func TestProvenanceRecordsSweepRestrictions(t *testing.T) {
 	p := buildProvenance("", runOpts{
 		maxConcurrency: 2, concurrency: []int{1, 2}, maxContext: 16384, depths: []string{"0,4k"},

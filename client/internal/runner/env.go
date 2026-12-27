@@ -91,6 +91,8 @@ type Env struct {
 	// AllowOvercommit skips the conservative VRAM fit gate for deep/concurrency tests. The engine may
 	// spill to system RAM or be OOM-killed; the caller records the failure if it dies.
 	AllowOvercommit bool
+	// NoTimeLimit runs the quick questions and the long tasks however long they are predicted to take. It lifts no other limit.
+	NoTimeLimit bool
 	// ContextHint names the way to give this engine a context of `want` tokens (nil = no advice).
 	ContextHint func(nctx, slots, want int) string
 

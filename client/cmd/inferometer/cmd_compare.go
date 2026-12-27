@@ -27,6 +27,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/phases"
 	"github.com/inferometer/inferometer/client/internal/provenance"
 	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/schema"
 )
 
@@ -52,6 +53,7 @@ type compareOpts struct {
 	pick bool
 	// Sweep restrictions (suite 1.6), applied to every engine and recorded in provenance.
 	maxConcurrency int
+	noTimeLimit    bool
 	concurrency    []int
 	maxContext     int
 	depths         []string
@@ -115,6 +117,7 @@ func init() {
 	f.Var((*tokenCount)(&o.maxContext), "max-context", "deepest context to test, e.g. 32768 or 32k; use it to shorten the depth tests on a slow machine; trims an explicit --depths list too (0 = as deep as the server allows)")
 	f.StringSliceVar(&o.depths, "depths", nil, "explicit depth sweep, e.g. 0,4k,16k,256k (default: profile); --max-context still caps it")
 	f.BoolVar(&o.runModelCode, "run-model-code", false, runModelCodeHelp)
+	f.BoolVar(&o.noTimeLimit, taskgrade.NoTimeLimitFlag, false, noTimeLimitHelp)
 	_ = cmd.MarkFlagRequired("model")
 	rootCmd.AddCommand(cmd)
 }
@@ -357,7 +360,7 @@ func runCompare(ctx context.Context, stdin io.Reader, w io.Writer, o compareOpts
 				baseModel: id.BaseModel, quant: id.Quant, format: id.Format, out: out,
 				maxConcurrency: o.maxConcurrency, concurrency: o.concurrency,
 				maxContext: o.maxContext, depths: o.depths, partialAsError: true, launchContext: &lc,
-				runModelCode: o.runModelCode, onStop: stop}
+				runModelCode: o.runModelCode, noTimeLimit: o.noTimeLimit, onStop: stop}
 			os.Remove(out)
 			ran = true
 			benchmarking.Store(true)

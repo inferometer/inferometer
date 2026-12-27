@@ -48,6 +48,9 @@ The client shows how long is left once it has measured your speed. The depth tes
 allows, which can take hours on a slow machine: it warns you first, `--max-context 16k` limits them, and one Ctrl-C while they run ends
 only them and keeps what is finished.
 
+The quick questions are left out when they are predicted to take more than 60 minutes, and the long tasks above 30: `--no-time-limit` (for `run`
+and `compare`) runs them anyway, and the result counts like any other.
+
 After each run you're asked for the engine's source repository. If you run a **fork**, paste its URL, so fork results are
 shown separately instead of being mixed into upstream.
 

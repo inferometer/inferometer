@@ -782,7 +782,8 @@ not independent.
 - **Ways of asking** (§8.1a). `chat` is compared with every way of asking at once. Two runs with `opened_reply` are compared only when their `opened_with` is equal. Results with thinking are never
   compared with results without.
 
-**Left out.** When the trial predicts more than 60 minutes, the quick questions are not run (`tasks.skipped: "too_slow"`, with the prediction in `predicted_s`).
+**Left out.** When the trial predicts more than 60 minutes, the quick questions are not run (`tasks.skipped: "too_slow"`, with the prediction in `predicted_s`), unless the client was started with `--no-time-limit`: then they
+run however long they are predicted to take, and the result is an ordinary one.
 
 **Requests.** One user message, `temperature` 0, `top_k` 1, seed 1234, thinking off, no prompt cache (as in §5, without the nonce), as many at once
 as the engine has slots. The limit is 2 minutes per request.
@@ -854,7 +855,7 @@ Three tasks of many rounds with longer replies (`suite/longtasks`). They show wh
 - **Score.** A task's score is the mean of its rounds, 0 to 100. The long-task score is the mean of the three.
 - **Order.** The rounds of a task follow each other; the three tasks run side by side when the engine has the slots. Requests in flight together never need more than one
   `n_ctx`, because an engine may share it between its slots. The prompt cache is allowed.
-- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`, with the prediction in `predicted_s`). The 30 minutes are a limit for the prediction, not for the tasks: once started, they run to their end. When the speed tests were too slow for their time budget, the speeds come from the trial questions; the `reasoning` profile asks those questions only then. When the longest conversation does not fit the served
+- **Left out, never cut short.** When the measured speeds predict more than 30 minutes, the tasks are not run (`skipped: "too_slow"`, with the prediction in `predicted_s`). The 30 minutes are a limit for the prediction, not for the tasks: once started, they run to their end. With `--no-time-limit` they run whatever the prediction is, and the result is an ordinary one. When the speed tests were too slow for their time budget, the speeds come from the trial questions; the `reasoning` profile asks those questions only then. When the longest conversation does not fit the served
   context (about 8,000 tokens with its reply, 12,000 with thinking), they are not run either (`skipped: "ctx"`, with the needed tokens in `needs_ctx`).
 - **Stored.** Each round keeps the reply (up to 16 KiB; a longer one keeps its end and is marked `clipped`), whether the limit cut it, the token counts and its timing (§6.7).
   With `way: "thinking"` each round has 4096 more tokens for the thinking, which is not stored. A reply that ends before the thinking does is stored as empty. When the engine leaves the thinking in the text and only the prompt has the opening tag, the client knows this from the trial, or asks one short question when the first such reply is cut. The time prediction then adds 1500 tokens per reply, or what the model wrote before one short
@@ -1030,7 +1031,7 @@ Capped answer text follows qbench's stored snippets (gsm8k/aime tail 300, cruxev
    If a Required headline test still ends as an `error` skip, the run remains uploadable but is marked
    `complete:false` with a warning: the comparison's backbone did not run.
 4. P7 is untimed accuracy work: it asks its questions whatever the phase budget or hard cap, and the planner clock
-   is paused meanwhile. Each part can only be left out as a whole, when it is predicted to take too long: 60 minutes for the quick questions (§8.1), 30 for the long tasks (§8.2). P8 (`full` only, §8.5) has the same
+   is paused meanwhile. Each part can only be left out as a whole, when it is predicted to take too long: 60 minutes for the quick questions (§8.1), 30 for the long tasks (§8.2). `--no-time-limit` lifts these two limits and no other. P8 (`full` only, §8.5) has the same
    untimed treatment: it pauses the planner clock and runs all 1550 qbench items without cap truncation.
 5. Hard wall-clock cap: at the profile's cap, finish the current request and stop. The partial run is still uploadable (`complete:false`).
    P7 and P8 are exempt (see step 4).

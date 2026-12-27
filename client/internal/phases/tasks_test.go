@@ -54,12 +54,12 @@ func outcomeOf(run *schema.Run) (o outcome) {
 		rs = append(rs, tasks.Result{Family: kind, Correct: s.Correct, Total: s.N})
 	}
 	_, o.score = tasks.QuickScore(rs)
-	if (t.PredictedS > quickLimit.Seconds()) != (o.skipped == schema.SkipTooSlow) {
+	if (t.PredictedS > taskgrade.QuickLimit.Seconds()) != (o.skipped == schema.SkipTooSlow) {
 		o.skipped += fmt.Sprintf(", predicted %.0f s", t.PredictedS)
 	}
 	if l := run.LongTasks; l != nil {
 		o.longWay, o.longSkipped, o.retried = l.Way, str(l.Skipped), o.retried || l.Retries > 0
-		if (l.PredictedS > longLimit.Seconds()) != (o.longSkipped == schema.SkipTooSlow) || (l.NeedsCtx > 0) != (o.longSkipped == schema.SkipCtx) {
+		if (l.PredictedS > taskgrade.LongLimit.Seconds()) != (o.longSkipped == schema.SkipTooSlow) || (l.NeedsCtx > 0) != (o.longSkipped == schema.SkipCtx) {
 			o.longSkipped += fmt.Sprintf(", predicted %.0f s, needs %d", l.PredictedS, l.NeedsCtx)
 		}
 		if l.ClientScore != nil {
@@ -187,6 +187,12 @@ func TestTasksRun(t *testing.T) {
 		{"very slow, reasoning profile", fakeengine.Config{Slots: 1, Step: 2 * time.Second, Prefill: 8 * time.Second},
 			func(e *runner.Env) { e.Profile = runner.Profiles(schema.ProfileReasoning) }, outcome{longSkipped: schema.SkipTooSlow, long: -1}},
 		{"fast enough, and the speed tests were left out", fakeengine.Config{Slots: 1, Step: 25 * time.Millisecond, Prefill: 300 * time.Millisecond}, nil, good},
+		{"slow, no time limit", fakeengine.Config{Slots: 1}, func(e *runner.Env) { e.NoTimeLimit = true; e.Planner.ObservePP(0, 500); e.Planner.ObserveTG(0, 5) }, good},
+		{"very slow, no time limit", fakeengine.Config{Slots: 1, Step: 2 * time.Second, Prefill: 8 * time.Second}, func(e *runner.Env) { e.NoTimeLimit = true }, good},
+		{"always thinks, no time limit", fakeengine.Config{Slots: 1, Think: 300, Step: 50 * time.Millisecond}, func(e *runner.Env) { e.NoTimeLimit = true },
+			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
+		{"small context, no time limit", fakeengine.Config{Slots: 4}, func(e *runner.Env) { e.NCtx, e.NoTimeLimit = 4096, true },
+			with(func(o *outcome) { o.longWay, o.longSkipped, o.rounds, o.long = "", schema.SkipCtx, 0, -1 })},
 		{"thinks in the text", fakeengine.Config{Slots: 4, Think: 300, InText: true}, nil,
 			outcome{skipped: schema.SkipThinking, longWay: thinking, rounds: all, long: 100}},
 		{"thinks in the text and needs an empty block", fakeengine.Config{Slots: 4, Think: 300, InText: true, Opens: true, NeedsBlock: true, ShowsBlock: true}, nil,
@@ -668,6 +674,27 @@ func TestTasksEstimate(t *testing.T) {
 		if est, ok := (Tasks{}).Estimate(env); !ok || est.Time > time.Minute {
 			t.Errorf("questions that will not be asked are announced: %s", est.Time)
 		}
+	}
+}
+
+// Both parts are over their limit. Without the flag they are left out and the line names the flag; with it they run and are announced.
+func TestNoTimeLimit(t *testing.T) {
+	env := &runner.Env{Slots: 1, Run: &schema.Run{Profile: schema.ProfileStandard}, Profile: runner.Profiles(schema.ProfileStandard),
+		Planner: runner.NewPlanner(runner.RealClock, runner.Profiles(schema.ProfileStandard)), Trial: &runner.Trial{Way: schema.WayChat, Latency: 9 * time.Second, Together: 1}}
+	env.Planner.ObservePP(0, 500)
+	env.Planner.ObserveTG(0, 5)
+	quick, long := quickTime(env), length(env, false)
+	est, _ := (Tasks{}).Estimate(env)
+	want := "questions: quick questions left out, they would take about 1 h 30 min (limit 60; --no-time-limit runs them anyway); long tasks left out, they would take about " +
+		runner.Approx(long) + " (limit 30; --no-time-limit runs them anyway)"
+	if got := plan(env); len(got) != 1 || got[0] != want || est.Time > 5*time.Minute {
+		t.Errorf("%s announced, %q\nwant %q", est.Time, got, want)
+	}
+	env.NoTimeLimit = true
+	est, _ = (Tasks{}).Estimate(env)
+	want = "questions: 600 quick questions about 1 h 30 min (9.0 s each, 1 at a time); long tasks about " + runner.Approx(long)
+	if got := plan(env); len(got) != 1 || got[0] != want || est.Time < quick+long {
+		t.Errorf("%s announced, %q\nwant %q", est.Time, got, want)
 	}
 }
 

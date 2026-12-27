@@ -16,9 +16,6 @@ import (
 
 // The long tasks (BENCHMARK_SPEC §8.2).
 
-// longLimit is the predicted time above which the long tasks are left out. They are never cut in the middle.
-const longLimit = 30 * time.Minute
-
 // usualReply is the mean number of tokens in a reply, over 52 measured runs of several models and quants.
 var usualReply = map[string]int{longtasks.Faults: 550, longtasks.Boxes: 660, longtasks.Cheaper: 313}
 
@@ -36,7 +33,7 @@ func askLong(ctx context.Context, a *asker) *schema.LongTasks {
 	}
 	thinking := a.way == schema.WayThinking
 	predicted, known := longTime(env, thinking)
-	if known && predicted > longLimit {
+	if known && tooLong(env, predicted, taskgrade.LongLimit) {
 		out := skip(schema.SkipTooSlow)
 		out.PredictedS = math.Round(predicted.Seconds())
 		return out

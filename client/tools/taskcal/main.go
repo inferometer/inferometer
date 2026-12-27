@@ -42,6 +42,7 @@ func main() {
 	label := flag.String("label", "", "name of this configuration")
 	note := flag.String("note", "", "engine commit, model file and flags, stored as given")
 	out := flag.String("out", "", "result file")
+	noLimit := flag.Bool(taskgrade.NoTimeLimitFlag, false, "run the questions however long they are predicted to take")
 	flag.Parse()
 	u, err := url.Parse(*base)
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || *out == "" || *label == "" {
@@ -67,7 +68,7 @@ func main() {
 		parts[id] = runner.StubPhase{Phase: id}
 	}
 	started := time.Now()
-	run, rerr := runner.New(runner.Config{Adapter: ad, Profile: schema.Profile(*profile), Model: model, Phases: parts,
+	run, rerr := runner.New(runner.Config{Adapter: ad, Profile: schema.Profile(*profile), Model: model, Phases: parts, NoTimeLimit: *noLimit,
 		Progress: func(ev runner.Event) {
 			switch at := time.Now().Format("15:04:05"); {
 			case ev.Phase == runner.P7 && ev.Kind == "item":

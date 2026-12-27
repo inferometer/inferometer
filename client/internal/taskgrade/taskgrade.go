@@ -5,9 +5,10 @@ package taskgrade
 
 import (
 	"fmt"
-	"math"
 	"strings"
+	"time"
 
+	"github.com/inferometer/inferometer/client/internal/runner"
 	"github.com/inferometer/inferometer/schema"
 	"github.com/inferometer/inferometer/suite/longtasks"
 	"github.com/inferometer/inferometer/suite/tasks"
@@ -97,14 +98,14 @@ func Summarize(items []schema.TaskItem) map[string]schema.TaskSummary {
 // QuickLines says the result of the quick questions in words, one fact per line.
 func QuickLines(t *schema.Tasks) []string {
 	if t.Skipped != nil {
-		why := *t.Skipped
-		switch why {
+		why := "not run, " + *t.Skipped
+		switch *t.Skipped {
 		case schema.SkipThinking:
-			why = "this model always thinks before it answers"
+			why = "not run, this model always thinks before it answers"
 		case schema.SkipTooSlow:
-			why = tooSlow(t.PredictedS, 60)
+			why = TooSlow(seconds(t.PredictedS), QuickLimit)
 		}
-		return []string{"quick questions: not run, " + why}
+		return []string{"quick questions: " + why}
 	}
 	var rs []tasks.Result
 	n, right, off, errs := 0, 0, 0, 0
@@ -156,28 +157,39 @@ func QuickLines(t *schema.Tasks) []string {
 	return out
 }
 
-// tooSlow says that a part was left out because it was predicted to take longer than limit minutes. A part that runs may take longer than that.
-func tooSlow(seconds float64, limit int) string {
-	if m := math.Round(seconds / 60); m > 0 {
-		return fmt.Sprintf("about %.0f minutes were predicted at this speed, and they are left out above %d", m, limit)
+// The parts are left out when they are predicted to take longer than this. A part that runs may take longer.
+const (
+	QuickLimit = time.Hour
+	LongLimit  = 30 * time.Minute
+	// NoTimeLimitFlag is the flag of the client that runs them anyway.
+	NoTimeLimitFlag = "no-time-limit"
+)
+
+// TooSlow says that a part was left out for its predicted time, 0 = not recorded.
+func TooSlow(predicted, limit time.Duration) string {
+	about := "too long"
+	if predicted > 0 {
+		about = "about " + runner.Approx(predicted)
 	}
-	return fmt.Sprintf("more than %d minutes were predicted at this speed", limit)
+	return fmt.Sprintf("left out, they would take %s (limit %.0f; --%s runs them anyway)", about, limit.Minutes(), NoTimeLimitFlag)
 }
+
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 // LongLines says the result of the long tasks in words.
 func LongLines(l *schema.LongTasks) []string {
 	if l.Skipped != nil {
-		why := *l.Skipped
-		switch why {
+		why := "not run, " + *l.Skipped
+		switch *l.Skipped {
 		case schema.SkipTooSlow:
-			why = tooSlow(l.PredictedS, 30)
+			why = TooSlow(seconds(l.PredictedS), LongLimit)
 		case schema.SkipCtx:
-			why = "they do not fit the served context"
+			why = "not run, they do not fit the served context"
 			if l.NeedsCtx > 0 {
-				why = fmt.Sprintf("they need a context of %d tokens, more than the engine serves", l.NeedsCtx)
+				why = fmt.Sprintf("not run, they need a context of %d tokens, more than the engine serves", l.NeedsCtx)
 			}
 		}
-		return []string{"long tasks: not run, " + why}
+		return []string{"long tasks: " + why}
 	}
 	var parts []string
 	failed := 0

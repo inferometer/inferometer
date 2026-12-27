@@ -96,7 +96,7 @@ func askShort(ctx context.Context, a *asker) {
 	case ctx.Err() != nil:
 	case a.way == schema.WayThinking:
 		skip(schema.SkipThinking)
-	case quick > quickLimit:
+	case tooLong(env, quick, taskgrade.QuickLimit):
 		skip(schema.SkipTooSlow)
 		out.PredictedS = math.Round(quick.Seconds())
 	default:
@@ -105,16 +105,21 @@ func askShort(ctx context.Context, a *asker) {
 	}
 }
 
+// tooLong reports whether a part is left out for its predicted time. A part that has begun is never cut in the middle.
+func tooLong(env *runner.Env, predicted, limit time.Duration) bool {
+	return predicted > limit && !env.NoTimeLimit
+}
+
 // plan says before the first question how long the parts will take.
 func plan(env *runner.Env) []string {
 	var parts []string
-	if t, d := env.Trial, quickTime(env); d > quickLimit {
-		parts = append(parts, "quick questions left out, they would take about "+runner.Approx(d))
+	if t, d := env.Trial, quickTime(env); tooLong(env, d, taskgrade.QuickLimit) {
+		parts = append(parts, "quick questions "+taskgrade.TooSlow(d, taskgrade.QuickLimit))
 	} else if d > 0 {
 		parts = append(parts, fmt.Sprintf("%d quick questions about %s (%s each, %d at a time)", tasks.QuickTotal, runner.Approx(d), each(t.Latency), t.Together))
 	}
-	if d, known := longTime(env, thinks(env)); known && d > longLimit {
-		parts = append(parts, "long tasks left out, they would take about "+runner.Approx(d))
+	if d, known := longTime(env, thinks(env)); known && tooLong(env, d, taskgrade.LongLimit) {
+		parts = append(parts, "long tasks "+taskgrade.TooSlow(d, taskgrade.LongLimit))
 	} else if known {
 		parts = append(parts, "long tasks about "+runner.Approx(d))
 	}
@@ -140,7 +145,7 @@ func thinks(env *runner.Env) bool {
 
 // longShown is the predicted time of the long tasks, 0 when they will be left out.
 func longShown(env *runner.Env) time.Duration {
-	if d, _ := longTime(env, thinks(env)); d <= longLimit {
+	if d, _ := longTime(env, thinks(env)); !tooLong(env, d, taskgrade.LongLimit) {
 		return d
 	}
 	return 0
@@ -148,7 +153,7 @@ func longShown(env *runner.Env) time.Duration {
 
 // quickShown is the predicted time of the quick questions, 0 when they will be left out.
 func quickShown(env *runner.Env) time.Duration {
-	if d := quickTime(env); d <= quickLimit {
+	if d := quickTime(env); !tooLong(env, d, taskgrade.QuickLimit) {
 		return d
 	}
 	return 0

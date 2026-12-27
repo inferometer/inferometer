@@ -36,6 +36,7 @@ import (
 	"github.com/inferometer/inferometer/client/internal/provenance"
 	"github.com/inferometer/inferometer/client/internal/quantdetail"
 	"github.com/inferometer/inferometer/client/internal/runner"
+	"github.com/inferometer/inferometer/client/internal/taskgrade"
 	"github.com/inferometer/inferometer/client/internal/telemetry"
 	"github.com/inferometer/inferometer/client/internal/upload"
 	"github.com/inferometer/inferometer/data"
@@ -149,6 +150,7 @@ type runOpts struct {
 	maxContext      int
 	depths          []string
 	allowOvercommit bool
+	noTimeLimit     bool
 	quantDetail     string
 	gpus            string
 	ngramQuant      string
@@ -210,6 +212,7 @@ func init() {
 	f.StringVar(&o.gpus, "gpus", "", "indices of the GPUs the engine actually used, comma-separated (e.g. 0,1); default: every detected GPU")
 	f.StringVar(&o.ngramQuant, "ngram-quant", "", "engram/ngram table dtype the engine loaded (e.g. q8_0, bf16, f16); recorded as engine.flags.ngram_quant")
 	f.BoolVar(&o.runModelCode, "run-model-code", false, runModelCodeHelp)
+	f.BoolVar(&o.noTimeLimit, taskgrade.NoTimeLimitFlag, false, noTimeLimitHelp)
 	_ = cmd.MarkFlagRequired("endpoint")
 	rootCmd.AddCommand(cmd)
 }
@@ -668,7 +671,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		Model:  schema.ModelInfo{UserConfirmed: &id, QuantDetail: qv},
 		Phases: phaseSet, Tele: tele,
 		MaxConcurrency: o.maxConcurrency, Concurrency: o.concurrency,
-		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit,
+		MaxContext: o.maxContext, Depths: depthLevels, AllowOvercommit: o.allowOvercommit, NoTimeLimit: o.noTimeLimit,
 		GPUCheck:    gpuCheckFor(local, hw),
 		PCIeRefresh: pcieRefreshFor(local, hw),
 	}
@@ -1157,6 +1160,8 @@ func parseGPUIndices(s string, n int) ([]int, error) {
 	}
 	return out, nil
 }
+
+const noTimeLimitHelp = "run the quick questions and the long tasks however long they are predicted to take (default: left out above 60 and 30 minutes)"
 
 func buildProvenance(engineName string, o runOpts) *schema.Provenance {
 	p := &schema.Provenance{LaunchArgv: provenance.ScrubArgv(o.launchArgv), LaunchContext: o.launchContext}
