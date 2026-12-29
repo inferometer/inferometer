@@ -330,3 +330,14 @@ func TestEndOfInputIsANo(t *testing.T) {
 		}
 	}
 }
+
+// A fork that answers with the name of its original is recorded under its own name when its repository is known.
+func TestAskSourceNamesTheFork(t *testing.T) {
+	for repo, want := range map[string]string{"https://github.com/dunkman/Basalt-Ampere": "basalt-ampere", "https://github.com/someone/basalt": "basalt", "": "basalt"} {
+		run := &schema.Run{Engine: schema.EngineInfo{Name: "basalt"}}
+		askSource(bufio.NewReader(strings.NewReader("")), io.Discard, run, runOpts{yes: true, engineRepo: repo}, procinfo.Git{})
+		if run.Engine.Name != want {
+			t.Errorf("repository %q: engine %q, want %q", repo, run.Engine.Name, want)
+		}
+	}
+}

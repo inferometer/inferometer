@@ -868,6 +868,9 @@ func askSource(in *bufio.Reader, w io.Writer, run *schema.Run, o runOpts, g proc
 	}
 	run.Engine.SourceURL, run.Engine.SourceBranch, run.Engine.SourceTag, run.Engine.SourceRef = repo, branch, tag, commit
 	run.Engine.SourceDirty = dirty && repo != ""
+	if cat, err := data.Load(); err == nil {
+		run.Engine.Name = cat.EngineOf(run.Engine.Name, repo) // a fork that answers with the name of its original
+	}
 }
 
 func clearable(s string) string {

@@ -1,0 +1,32 @@
+# Basalt-Ampere (github.com/dunkman/Basalt-Ampere): fork of Basalt for NVIDIA RTX 30 cards, A100 and A30, made from Basalt-Ada.
+id: "basalt-ampere"
+engine: "basalt-ampere"
+name: "Basalt-Ampere"
+repo_url: "https://github.com/dunkman/Basalt-Ampere"
+core_engine: "basalt"
+relation: "fork"
+backends: ["cuda"]
+formats: ["basalt"]
+probe: {detect: [], native_timing: "", tokenize: "", notes: "the program is called basalt and answers as basalt; the source repository tells it apart (EngineOf in data/fork.go)"}
+install: null
+binaries: []
+positional_model: false
+bool_style: ""
+flag_map:   # spellings seen in recorded `basalt serve` commands
+  "--model": "model_file"
+  "--max-context": "ctx_size"
+  "--mtp": "mtp"
+  "--spec": "draft_max"
+  "--gpu": "device"
+  "--gpu-mode": "split_mode"
+negations: {}
+fixed: {}
+value_types: {model_file: "path", ctx_size: "int", mtp: "path", device: "string", split_mode: "string", draft_max: "int"}
+repeatable: []
+ignore: ["--host", "--port", "--alias"]
+env_map: {}
+implies: {mtp: "spec_decoding", draft_max: "spec_decoding"}
+# As in Basalt, a drafter is on by default for most models, so no flag means "not known".
+drafting: {default: "depends", source: "basalt-ampere 9accf945e README.md"}
+
+# No `api:` profile: it answers as Basalt and is measured with the profile of basalt.yaml.
