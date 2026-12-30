@@ -39,6 +39,9 @@ func (DetectPhase) Run(ctx context.Context, e *Env) error {
 	if e.Run.Engine.Slots == 0 {
 		e.Run.Engine.Slots = pre.Slots // launch flags may state the configured limit
 	}
+	if len(pre.GPUsUsed) > 0 {
+		e.Run.Engine.GPUsUsed = pre.GPUsUsed // --gpus, for the memory estimate
+	}
 	if e.Run.Engine.WrapperChain == nil {
 		e.Run.Engine.WrapperChain = []schema.WrapperLink{}
 	}

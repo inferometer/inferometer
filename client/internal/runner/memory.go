@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/inferometer/inferometer/client/internal/adapters"
@@ -125,7 +126,11 @@ func memoryModelFor(e *Env) memoryModel {
 		m.weightsGB = float64(g.ParamsTotal) * 2 / 1e9
 		m.notes = append(m.notes, "weight bytes unknown; assumed 2 bytes/param")
 	}
-	for _, x := range hw.GPUs {
+	for i, x := range hw.GPUs {
+		// A card that --gpus leaves out has no memory for this engine.
+		if used := e.Run.Engine.GPUsUsed; len(used) > 0 && !slices.Contains(used, i) {
+			continue
+		}
 		if x.VRAMGB > 0 {
 			m.usableVRAMGB += x.VRAMGB * memSafety
 		}

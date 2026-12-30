@@ -388,7 +388,7 @@ short**: the client predicts the time, warns, and lets the user decide. The swee
 
 **Memory estimate, only for what is unknown.** A context the server reports is memory it has already allocated, so a depth inside it is
 never skipped on an estimate. Only when the context is unknown does the client estimate `weights + kv(d + gen) + activation_scratch`
-and compare it with usable memory (90% of VRAM, and of RAM for CPU/offloaded layers, split by the offload fraction); a depth that
+and compare it with usable memory (90% of the VRAM of the cards the engine uses, as given with `--gpus`, and of RAM for CPU/offloaded layers, split by the offload fraction); a depth that
 cannot fit is `skipped: vram` without sending a request. KV size comes from the GGUF attention metadata, counting only layers that have a
 KV cache (recurrent layers of hybrid models have none), capping sliding-window layers at their window, and using the KV type of the launch
 flags. Without that metadata 256 KiB/token is assumed, and the recorded detail says so. Every decision is written to

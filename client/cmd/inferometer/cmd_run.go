@@ -617,6 +617,7 @@ func runBenchmark(ctx context.Context, stdin io.Reader, w io.Writer, o runOpts) 
 		if gpusUsed, err = parseGPUIndices(o.gpus, len(hw.GPUs)); err != nil {
 			return err
 		}
+		pre.GPUsUsed = gpusUsed
 	}
 	if len(benchWarnings) > 0 {
 		hw.DetectionWarnings = append(hw.DetectionWarnings, benchWarnings...)

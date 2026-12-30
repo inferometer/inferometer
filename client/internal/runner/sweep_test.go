@@ -409,3 +409,16 @@ func TestAllowOvercommitSkipsVRAMGate(t *testing.T) {
 		t.Fatalf("overcommit should allow concurrency: %+v", v)
 	}
 }
+
+func TestMemoryModelCountsOnlyUsedGPUs(t *testing.T) {
+	r := &schema.Run{Hardware: schema.Hardware{GPUs: []schema.GPU{{VRAMGB: 8}, {VRAMGB: 8}}}}
+	for _, c := range []struct {
+		used []int
+		want float64
+	}{{nil, 16 * memSafety}, {[]int{0}, 8 * memSafety}, {[]int{0, 1}, 16 * memSafety}} {
+		r.Engine.GPUsUsed = c.used
+		if got := memoryModelFor(&Env{Run: r}).usableVRAMGB; got != c.want {
+			t.Errorf("GPUs %v: %.1f GB usable, want %.1f", c.used, got, c.want)
+		}
+	}
+}

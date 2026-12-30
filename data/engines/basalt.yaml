@@ -35,9 +35,10 @@ api:
   logprob_semantics: unknown   # verify
   anthropic_messages_path: /v1/messages
   detect:
+    # Above koboldcpp (96) and llama.cpp: newer builds and forks also answer /api/extra/version as KoboldCpp and fill /props.
     rules:
-      - {get: /v1/models, when: [{path: "data[*].owned_by", regex: '(?i)basalt'}], score: 80}
-      - {get: /health, when: [{path: service, regex: '(?i)basalt'}], score: 80}
+      - {get: /v1/models, when: [{path: "data[*].owned_by", regex: '(?i)basalt'}], score: 97}
+      - {get: /health, when: [{path: service, regex: '(?i)basalt'}], score: 97}
   probe:
     set_model: true
     sources:

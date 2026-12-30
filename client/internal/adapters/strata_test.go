@@ -120,3 +120,31 @@ func TestStrataSingleTokenTTFT(t *testing.T) {
 		t.Fatalf("TFirst=%v T0=%v chunks=%v", res.TFirst, res.T0, res.Chunks)
 	}
 }
+
+// Basalt-Ampere v0.12.0-ampere.1 also answers as KoboldCpp and fills llama.cpp's /props. Taken for KoboldCpp it was measured
+// with the wrong profile: no context length, no switch for thinking.
+func TestDetectBasaltThatAnswersAsOthers(t *testing.T) {
+	replies := map[string]string{
+		"/v1/models":         `{"object":"list","data":[{"id":"m","owned_by":"basalt","meta":{"n_ctx":36864}}]}`,
+		"/health":            `{"status":"ok","max_context":36864,"service":"basalt"}`,
+		"/props":             `{"default_generation_settings":{"n_ctx":36864},"total_slots":1,"model_path":"/m/m.basalt","build_info":"basalt v0.12.0"}`,
+		"/api/extra/version": `{"result":"KoboldCpp","version":"1.122.1-basalt-raw"}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := replies[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	a, scores := DetectBest(context.Background(), srv.URL, srv.Client())
+	if a == nil || a.Name() != "basalt" {
+		t.Fatalf("detected %v, scores %v", a, scores)
+	}
+	if ei, _, err := a.Probe(context.Background()); err != nil || ei.NCtx != 36864 {
+		t.Fatalf("n_ctx %d, err %v", ei.NCtx, err)
+	}
+}
