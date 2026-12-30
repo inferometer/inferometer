@@ -13,10 +13,14 @@ func TestEngineOf(t *testing.T) {
 		{"basalt", "https://github.com/KurrynDev13/Basalt-Ada", "basalt-ada"},
 		{"basalt", "https://github.com/inferometer/tegel", "tegel"},
 		{"strata", "https://github.com/simplexai-labs/PolyStrata", "polystrata"},
-		{"basalt", "https://github.com/jesdga95/basalt", "basalt"}, // the original
-		{"basalt", "https://github.com/someone/basalt", "basalt"},  // someone's own copy
-		{"basalt", "", "basalt"}, // no source
-		{"vllm", "https://github.com/dunkman/Basalt-Ampere", "vllm"}, // not the engine it comes from
+		// the original
+		{"basalt", "https://github.com/jesdga95/basalt", "basalt"},
+		// someone's own copy
+		{"basalt", "https://github.com/someone/basalt", "basalt"},
+		// no source
+		{"basalt", "", "basalt"},
+		// not the engine it comes from
+		{"vllm", "https://github.com/dunkman/Basalt-Ampere", "vllm"},
 		{"basalt-ampere", "https://github.com/dunkman/Basalt-Ampere", "basalt-ampere"},
 		{"", "https://github.com/dunkman/Basalt-Ampere", ""},
 	} {
