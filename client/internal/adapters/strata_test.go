@@ -148,3 +148,30 @@ func TestDetectBasaltThatAnswersAsOthers(t *testing.T) {
 		t.Fatalf("n_ctx %d, err %v", ei.NCtx, err)
 	}
 }
+
+// Without ignore_eos a model that ends at once on filler text gives no tokens, and the run stops at its warmup.
+func TestBasaltIgnoreEOS(t *testing.T) {
+	f := fake(t, map[string]http.HandlerFunc{
+		"/v1/chat/completions": fx(t, "llamacpp/chat_stream.sse", "text/event-stream"),
+		"/v1/completions":      fx(t, "llamacpp/chat_stream.sse", "text/event-stream"),
+	})
+	a := mkAd(t, "basalt", f.URL, "m")
+	for path, req := range map[string]GenRequest{
+		"/v1/chat/completions": {Messages: []Message{{Role: "user", Content: "hi"}}, MaxTokens: 8},
+		"/v1/completions":      {Raw: true, Prompt: "hi", MaxTokens: 8},
+	} {
+		if _, err := a.Complete(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		if _, sent := f.last(path)["ignore_eos"]; sent {
+			t.Fatalf("%s: ignore_eos sent without being asked for: %v", path, f.last(path))
+		}
+		req.IgnoreEOS = true
+		if _, err := a.Complete(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		if f.last(path)["ignore_eos"] != true {
+			t.Fatalf("%s: ignore_eos not sent: %v", path, f.last(path))
+		}
+	}
+}

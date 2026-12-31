@@ -54,6 +54,7 @@ api:
     raw_completions: true
     apply_template: /apply-template   # from the source (basalt 52948855 and its fork Tegel, serve/handler_raw.py), not checked on a running server
   knobs:
+    ignore_eos: {ignore_eos: true}   # Tegel: the reply runs to max_tokens. Basalt and Basalt-Ampere do not know the field
     disable_thinking: {chat_template_kwargs: {enable_thinking: false}}   # verify
     thinking_always_on: possible
   timings: {format: llama_cpp_timings}
