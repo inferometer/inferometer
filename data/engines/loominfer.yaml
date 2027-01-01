@@ -1,0 +1,46 @@
+# LoomInfer 8371871, server/api/src/{routes,telemetry,worker}.rs.
+id: "loominfer"
+engine: "loominfer"
+name: "LoomInfer"
+repo_url: "https://github.com/xiaomin-D/LoomInfer"
+backends: ["cuda", "metal"]
+formats: ["safetensors"]
+probe: {detect: ["GET /"], notes: "OpenAI streaming API, client-side timing"}
+install: null
+binaries: ["loom-server"]
+positional_model: true
+ignore: ["--host", "--port", "--api-key"]
+drafting: {default: "depends", source: "LoomInfer 8371871 server/api/src/worker.rs"}
+
+api:
+  detected_by: "GET / name and endpoints"
+  logprob_semantics: unknown
+  detect:
+    rules:
+      - get: /
+        when:
+          - {path: name, equals: LoomInfer}
+          - {path: "endpoints[*]", equals: /system}
+        score: 95
+  probe:
+    set_model: true
+    sources:
+      - {name: models, get: /v1/models, required: true}
+      - {name: system, get: /system}
+      - {name: health, get: /health}
+    fields:
+      served_ids: [{from: models, path: "data[*].id"}]
+      n_ctx: [{from: models, path: "data[0].max_model_len"}]
+      slots: [{from: system, path: framework.max_active_seqs}, {from: health, path: max_active_seqs}]
+      version: [{from: system, path: framework.version}]
+      backend:
+        - from: system
+          path: framework.backend
+          map:
+            - {match: '^CUDA$', value: cuda}
+            - {match: '^Metal \(Apple UMA\)$', value: metal}  # verify on Metal
+            - {match: '^CPU$', value: cpu}  # verify on CPU
+      # The worker reports its effective setting even when the model supports a larger K.
+      spec_decoding: [{from: system, path: framework.effective_draft_k, definite: true}]
+  endpoints: {chat_prefix: /v1, raw_completions: true}
+  caps: {logprobs: true}
