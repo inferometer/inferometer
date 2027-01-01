@@ -86,6 +86,8 @@ func TestCommands(t *testing.T) {
 		{"merlin", "merlin serve m", unknown},
 		{"ninfer", "ninfer-serve m --spec mtp --draft-tokens 3", on},
 		{"ninfer", "ninfer-serve m", off},
+		{"loominfer", "loom-server model", unknown},             // the loaded model determines the default
+		{"loominfer", "loom-server model --draft-k 7", unknown}, // capped by the actual drafter
 		{"not-in-the-catalog", "x --spec 3", unknown},
 	} {
 		covered[tc.engine] = true

@@ -10,7 +10,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.GPUs) < 140 || len(c.CPUs) < 90 || len(c.Engines) != 22 || len(c.Models) < 28 {
+	if len(c.GPUs) < 140 || len(c.CPUs) < 90 || len(c.Engines) != 23 || len(c.Models) < 28 {
 		t.Fatalf("catalog too small: gpus=%d cpus=%d engines=%d models=%d", len(c.GPUs), len(c.CPUs), len(c.Engines), len(c.Models))
 	}
 }
@@ -183,7 +183,7 @@ func TestAPIProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"strata", "llamacpp", "lmstudio", "sglang", "koboldcpp", "tabbyapi", "rustingstrata", "polystrata", "ninfer", "basalt"} {
+	for _, id := range []string{"strata", "llamacpp", "lmstudio", "sglang", "koboldcpp", "tabbyapi", "rustingstrata", "polystrata", "ninfer", "basalt", "loominfer"} {
 		e, ok := c.Engine(id)
 		if !ok || e.API == nil || len(e.API.Detect.Rules) == 0 {
 			t.Errorf("engine %s lacks an api profile", id)
